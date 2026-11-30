@@ -16,6 +16,7 @@ import {
   Upload,
 } from "lucide-react";
 import SearchableSelect from "./SearchableSelect";
+import PageLoading from "./PageLoading";
 
 const PAGE_SIZE = 20;
 
@@ -25,6 +26,8 @@ interface PopiListProps {
   onNewPopi: () => void;
   onImportPopi: () => void;
   onDeletePopi?: (id: string) => void;
+  /** Lista ainda sincronizando: não mostrar o estado vazio. */
+  loading?: boolean;
 }
 
 function getStatusBadge(status: POPI["status"]) {
@@ -154,6 +157,7 @@ function PopiList({
   onNewPopi,
   onImportPopi,
   onDeletePopi,
+  loading = false,
 }: PopiListProps) {
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -243,7 +247,9 @@ function PopiList({
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        {filteredPopis.length === 0 ? (
+        {filteredPopis.length === 0 && loading ? (
+          <PageLoading label="Carregando POPIs..." />
+        ) : filteredPopis.length === 0 ? (
           <div className="text-center py-16 px-4">
             <div className="bg-slate-50 p-4 rounded-full inline-block mb-3 text-slate-400">
               <FileText className="w-10 h-10 mx-auto" />

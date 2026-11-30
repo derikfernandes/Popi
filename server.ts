@@ -19,7 +19,9 @@ async function startServer() {
     // In production, express serves compiled files in dist/
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (req, res) => {
+    // Fallback SPA só para rotas do app: um chunk inexistente em /assets precisa dar 404,
+    // e não index.html (que o navegador rejeita como módulo JS).
+    app.get(/^(?!\/(?:api|assets)\/).*/, (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

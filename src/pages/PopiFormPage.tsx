@@ -14,6 +14,7 @@ export default function PopiFormPage() {
   const { popiId } = useParams<{ popiId?: string }>();
   const {
     inputs,
+    syncingCloud,
     formSecretarias,
     visiblePopis,
     detailsLoadingId,
@@ -39,6 +40,7 @@ export default function PopiFormPage() {
   }, [selectedPopiId, ensurePopiDetails]);
 
   if (selectedPopiId && !activePopi) {
+    if (syncingCloud) return <PageLoading label="Carregando POPI..." />;
     return (
       <div className="max-w-7xl mx-auto">
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">

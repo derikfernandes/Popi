@@ -451,9 +451,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           if (cancelled || loadGen !== promptsLoadGenRef.current) return;
           setUserProfile(profile);
 
-          // Prompts logo após o perfil — libera a página de admin sem esperar POPIs.
-          await hydratePromptsFromCloudRef.current(user, profile, loadGen);
-          if (cancelled || loadGen !== promptsLoadGenRef.current) return;
+          // Prompts em paralelo (as páginas aguardam via ensurePromptsLoaded): a lista de
+          // POPIs não pode esperar por eles, senão deep links ficam sem o POPI por até 15s.
+          void hydratePromptsFromCloudRef.current(user, profile, loadGen);
 
           if (!profile.active) {
             setCloudSynced(false);

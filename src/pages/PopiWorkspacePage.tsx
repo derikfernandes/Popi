@@ -37,6 +37,7 @@ export default function PopiWorkspacePage() {
   const { popiId } = useParams<{ popiId: string }>();
   const {
     userProfile,
+    syncingCloud,
     visiblePopis,
     inputs,
     documents,
@@ -68,6 +69,8 @@ export default function PopiWorkspacePage() {
 
   const popi = visiblePopis.find((p) => p.id === popiId);
   if (!popi) {
+    // Em link direto/reload a lista ainda está vindo do Firestore.
+    if (syncingCloud) return <PageLoading label="Carregando POPI..." />;
     return (
       <div className="max-w-7xl mx-auto">
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
