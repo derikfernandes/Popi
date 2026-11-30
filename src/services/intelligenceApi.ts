@@ -26,11 +26,12 @@ export interface ResolveAndLinkResponse {
 }
 
 async function parseError(res: Response, fallback: string): Promise<string> {
+  const withStatus = `${fallback} (HTTP ${res.status})`;
   try {
     const body = (await res.json()) as { error?: string };
-    return body.error || fallback;
+    return body.error || withStatus;
   } catch {
-    return fallback;
+    return withStatus;
   }
 }
 

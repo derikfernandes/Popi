@@ -2,7 +2,7 @@ import express from "express";
 import { Type } from "@google/genai";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
-import { registerIntelligenceRoutes } from "./intelligence";
+import { registerIntelligenceRoutes } from "./intelligence.js";
 
 dotenv.config();
 

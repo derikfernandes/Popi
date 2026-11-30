@@ -4,7 +4,7 @@ import {
   type ConfidenceLevel,
   type KnowledgeEntityType,
   type KnowledgeRelationType,
-} from "../types/intelligence";
+} from "../types/intelligence.js";
 
 const ENTITY_TYPE_SET = new Set<string>(KNOWLEDGE_ENTITY_TYPES);
 const RELATION_TYPE_SET = new Set<string>(KNOWLEDGE_RELATION_TYPES);

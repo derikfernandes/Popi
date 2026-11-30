@@ -13,7 +13,7 @@ import {
   type KgEntityResolutionDoc,
   type KnowledgeEntityType,
   type PopiIntelligenceDoc,
-} from "../src/types/intelligence";
+} from "../src/types/intelligence.js";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -25,7 +25,7 @@ import {
   normalizePlainText,
   shortDeterministicHash,
   toFirestoreSafeSlug,
-} from "../src/utils/entityNormalization";
+} from "../src/utils/entityNormalization.js";
 
 export interface VertexIntelligenceDeps {
   generateContentWithFallback: (
