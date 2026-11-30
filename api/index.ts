@@ -2,6 +2,7 @@ import express from "express";
 import { Type } from "@google/genai";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
+import { registerIntelligenceRoutes } from "./intelligence.js";
 
 dotenv.config();
 
@@ -201,8 +202,19 @@ const importPopResponseSchema = {
   required: ["meta", "inputs", "gaps", "confidence", "summary"],
 };
 
+// Cache em memória do access_token OAuth2 do Vertex AI para evitar trocas repetidas em lote
+let cachedVertexToken: { token: string; expiresAtMs: number } | null = null;
+
 // Helper function to obtain a Google OAuth access token using the refresh token for Vertex AI calls
-async function getVertexAccessToken(): Promise<string> {
+async function getVertexAccessToken(forceRefresh = false): Promise<string> {
+  if (
+    !forceRefresh &&
+    cachedVertexToken &&
+    Date.now() < cachedVertexToken.expiresAtMs
+  ) {
+    return cachedVertexToken.token;
+  }
+
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
   const refreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
@@ -229,7 +241,12 @@ async function getVertexAccessToken(): Promise<string> {
     throw new Error(`Falha ao obter token de acesso do Google OAuth: ${errorText}`);
   }
 
-  const data = (await res.json()) as { access_token: string };
+  const data = (await res.json()) as { access_token: string; expires_in?: number };
+  const ttlMs = Math.max(60_000, ((data.expires_in ?? 3600) - 300) * 1000);
+  cachedVertexToken = {
+    token: data.access_token,
+    expiresAtMs: Date.now() + ttlMs,
+  };
   return data.access_token;
 }
 
@@ -297,6 +314,9 @@ async function callVertexAI(
         response = res;
         break; // Successfully got response
       } else {
+        if (res.status === 401) {
+          cachedVertexToken = null;
+        }
         lastStatus = res.status;
         lastErrorText = await res.text();
         console.warn(`Vertex AI apiVersion ${apiVersion} returned status ${lastStatus}: ${lastErrorText}`);
@@ -1033,6 +1053,13 @@ Por favor, faça um diagnóstico crítico detalhado e estruture a resposta no se
     console.error("Erro em /api/qa-popi:", error);
     res.status(500).json({ error: error.message || "Erro no QA" });
   }
+});
+
+// 6. POP Intelligence — Grafo de Conhecimento Organizacional
+registerIntelligenceRoutes(app, {
+  generateContentWithFallback,
+  getVertexAccessToken: () => getVertexAccessToken(),
+  renderPrompt,
 });
 
 export default app;

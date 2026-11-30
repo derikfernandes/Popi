@@ -10,6 +10,7 @@ import { ROUTES } from "./constants/routes";
 const MapeamentoPage = React.lazy(() => import("./pages/MapeamentoPage"));
 const PopiFormPage = React.lazy(() => import("./pages/PopiFormPage"));
 const PopiWorkspacePage = React.lazy(() => import("./pages/PopiWorkspacePage"));
+const PopIntelligencePage = React.lazy(() => import("./pages/PopIntelligencePage"));
 const AdminPage = React.lazy(() => import("./pages/AdminPage"));
 const SecretariasPage = React.lazy(() => import("./pages/admin/SecretariasPage"));
 const UsuariosPage = React.lazy(() => import("./pages/admin/UsuariosPage"));
@@ -62,6 +63,14 @@ export default function App() {
               element={
                 <LazyPage>
                   <PopiFormPage />
+                </LazyPage>
+              }
+            />
+            <Route
+              path={ROUTES.inteligencia}
+              element={
+                <LazyPage>
+                  <PopIntelligencePage />
                 </LazyPage>
               }
             />

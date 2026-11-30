@@ -2,7 +2,7 @@ export interface AIPromptTemplate {
   id: string;
   name: string;
   description: string;
-  category: "classification" | "generation" | "normalization" | "qa";
+  category: "classification" | "generation" | "normalization" | "qa" | "intelligence";
   placeholders: { name: string; description: string }[];
   defaultTemplate: string;
 }
@@ -369,5 +369,50 @@ Documento POPI Completo:
 {{documentMarkdown}}
 
 Por favor, faça um diagnóstico crítico detalhado e estruture a resposta no seguinte JSON:`
+  },
+  {
+    id: "intelligence-extract-popi",
+    name: "POP Intelligence — Extração de Entidades e Relações",
+    description: "Extrai processos, atividades, setores, cargos, sistemas, documentos, normas, dados, riscos, controles, indicadores e entradas/saídas de um POPI individual para alimentar o Grafo de Conhecimento.",
+    category: "intelligence",
+    placeholders: [
+      { name: "popi_context", description: "Contexto consolidado do POPI (metadados, 17 perguntas e documento gerado)." }
+    ],
+    defaultTemplate: `Você é um arquiteto de conhecimento organizacional e gestão pública especialista em análise semântica de Procedimentos Operacionais Padrão (POPs).
+
+Analise rigorosamente os dados reais do procedimento abaixo e extraia o conhecimento estruturado para o Grafo de Conhecimento Organizacional (POP Intelligence).
+
+DADOS DO PROCEDIMENTO:
+{{popi_context}}
+
+REGRAS OBRIGATÓRIAS:
+1. NÃO invente sistemas, setores, leis, cargos ou fatos inexistentes no texto. Extraia apenas o que estiver fundamentado no procedimento.
+2. NÃO cite nomes próprios de pessoas físicas ou servidores; converta sempre para cargos, funções ou setores institucionais.
+3. Extraia entidades relevantes nas categorias: processo, atividade, setor, cargo, responsabilidade, sistema, documento, legislacao, dado, risco, controle, indicador, entrada_saida (com subtype 'entrada' ou 'saida').
+4. Use 'THIS_POPI' nas relações para conectar o procedimento às entidades extraídas e relacione entidades entre si quando aplicável.
+5. Diferencie 'documented' (explícito no POPI) de 'inferred' (deduzido semanticamente pela IA).
+6. Forneça 'source_field' e 'evidence_snippet' fiel para cada entidade e relação.
+7. Retorne estritamente o JSON definido pelo schema.`
+  },
+  {
+    id: "intelligence-resolve-and-link",
+    name: "POP Intelligence — Equivalências e Relações Transversais",
+    description: "Unifica entidades equivalentes entre procedimentos distintos e identifica dependências, fluxos compartilhados, redundâncias, contradições e oportunidades sistêmicas.",
+    category: "intelligence",
+    placeholders: [
+      { name: "catalog_and_digests", description: "Catálogo estruturado de entidades e resumos compactos dos procedimentos candidatos." }
+    ],
+    defaultTemplate: `Você é um especialista sênior em arquitetura organizacional e inteligência sistêmica de processos públicos.
+
+Abaixo estão os resumos estruturados e o catálogo de entidades extraídas de múltiplos Procedimentos Operacionais Padrão (POPIs) da organização.
+
+CATÁLOGO E RESUMOS DOS PROCEDIMENTOS ANALISADOS:
+{{catalog_and_digests}}
+
+REGRAS OBRIGATÓRIAS:
+1. Em 'entity_resolutions', agrupe chaves ('member_keys') da mesma categoria que representem a mesma entidade institucional com grafias diferentes (ex.: Setor Financeiro vs Departamento Financeiro), sinalizando 'needs_human_review: true' quando houver ambiguidade.
+2. Em 'cross_relations', identifique conexões semânticas entre procedimentos ou entidades transversais (DEPENDE_DE, ANTECEDE, COMPARTILHA_DADOS_COM, IMPACTA, POSSIVEL_REDUNDANCIA, POSSIVEL_CONTRADICAO, etc.), diferenciando 'documented' de 'inferred' e citando evidências reais ('popi_id', 'snippet').
+3. Em 'diagnostics', registre oportunidades transversais reais de integração, padronização, automação ou controle, apontando limitações documentais quando existirem.
+4. Retorne estritamente o JSON definido pelo schema.`
   }
 ];

@@ -1,0 +1,213 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { AlertCircle, X } from "lucide-react";
+import { usePopiData } from "../contexts/PopiDataContext";
+import {
+  PopIntelligenceProvider,
+  usePopIntelligence,
+} from "../contexts/PopIntelligenceContext";
+import PageLoading from "../components/PageLoading";
+import IntelligenceTopMetrics from "../components/intelligence/IntelligenceTopMetrics";
+import IntelligenceFilterPanel from "../components/intelligence/IntelligenceFilterPanel";
+import KnowledgeGraphCanvas from "../components/intelligence/KnowledgeGraphCanvas";
+import IntelligenceDetailPanel from "../components/intelligence/IntelligenceDetailPanel";
+import IntelligenceScopeModal from "../components/intelligence/IntelligenceScopeModal";
+import {
+  KNOWLEDGE_ENTITY_TYPES,
+  type KnowledgeEntityType,
+} from "../types/intelligence";
+
+function PopIntelligenceWorkspace() {
+  const { formSecretarias, syncingCloud } = usePopiData();
+  const {
+    loading,
+    graph,
+    subgraph,
+    popiStatuses,
+    filters,
+    setFilters,
+    resetFilters,
+    selectedNodeId,
+    selectedEdgeId,
+    selectedNode,
+    selectedEdge,
+    selectNode,
+    selectEdge,
+    clearSelection,
+    progress,
+    dismissProgressError,
+    cancelAnalysis,
+    analyzePopisByIds,
+    analyzePendingOrOutdatedPopis,
+    runTransversalLinkingOnly,
+    validateRelation,
+    validateEntityResolution,
+    clearValidation,
+  } = usePopIntelligence();
+
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showScopeModal, setShowScopeModal] = useState(false);
+  const [focusRequestNodeId, setFocusRequestNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (showScopeModal) {
+          setShowScopeModal(false);
+        } else if (isFullscreen) {
+          setIsFullscreen(false);
+        } else if (selectedNodeId || selectedEdgeId) {
+          clearSelection();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showScopeModal, isFullscreen, selectedNodeId, selectedEdgeId, clearSelection]);
+
+  const handleFocusNode = useCallback(
+    (nodeId: string) => {
+      selectNode(nodeId, { noToggle: true });
+      setFocusRequestNodeId(nodeId);
+    },
+    [selectNode]
+  );
+
+  const handleToggleLegendCategory = useCallback(
+    (type: KnowledgeEntityType, solo?: boolean) => {
+      setFilters((prev) => {
+        if (solo) {
+          return { ...prev, entityTypes: new Set<KnowledgeEntityType>([type]) };
+        }
+        const next = new Set(prev.entityTypes);
+        if (next.has(type)) {
+          if (next.size > 1) next.delete(type);
+        } else {
+          next.add(type);
+        }
+        return { ...prev, entityTypes: next };
+      });
+    },
+    [setFilters]
+  );
+
+  const handleResetLegendCategories = useCallback(() => {
+    setFilters((prev) => ({
+      ...prev,
+      entityTypes: new Set(KNOWLEDGE_ENTITY_TYPES),
+    }));
+  }, [setFilters]);
+
+  if ((loading || syncingCloud) && graph.nodes.length === 0) {
+    return (
+      <div className="flex-1 flex items-center justify-center">
+        <PageLoading label="Carregando Central POP Intelligence..." />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-50 bg-slate-50 flex flex-col overflow-hidden"
+          : "flex-1 flex flex-col h-full overflow-hidden"
+      }
+      data-testid="pop-intelligence-workspace"
+    >
+      {/* Área A: Indicadores Superiores com dados reais */}
+      <IntelligenceTopMetrics
+        metrics={graph.metrics}
+        progress={progress}
+        onAnalyzePending={analyzePendingOrOutdatedPopis}
+        onOpenScopeModal={() => setShowScopeModal(true)}
+        onCancelAnalysis={cancelAnalysis}
+      />
+
+      {/* Alerta de erro de processamento IA (se houver) */}
+      {progress.error && (
+        <div className="bg-rose-50 border-b border-rose-200 px-5 py-2 flex items-center justify-between gap-3 text-xs text-rose-800 shrink-0">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{progress.error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={dismissProgressError}
+            className="p-1 rounded hover:bg-rose-100 text-rose-700 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Workspace central: Área B (esquerda) + Área C (grafo central) + Área D (direita) */}
+      <div className="flex-1 flex overflow-hidden relative">
+        {!leftCollapsed && (
+          <IntelligenceFilterPanel
+            graph={graph}
+            secretarias={formSecretarias}
+            filters={filters}
+            setFilters={setFilters}
+            onResetFilters={resetFilters}
+            onFocusNode={handleFocusNode}
+            onCollapse={() => setLeftCollapsed(true)}
+          />
+        )}
+
+        <KnowledgeGraphCanvas
+          allNodes={graph.nodes}
+          subgraph={subgraph}
+          metrics={graph.metrics}
+          selectedNodeId={selectedNodeId}
+          selectedEdgeId={selectedEdgeId}
+          activeEntityTypes={filters.entityTypes}
+          leftCollapsed={leftCollapsed}
+          isFullscreen={isFullscreen}
+          isAnalyzing={progress.running}
+          onExpandLeftPanel={() => setLeftCollapsed(false)}
+          onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+          onSelectNode={selectNode}
+          onSelectEdge={selectEdge}
+          onClearSelection={clearSelection}
+          onToggleLegendCategory={handleToggleLegendCategory}
+          onResetLegendCategories={handleResetLegendCategories}
+          onAnalyzeEmptyState={analyzePendingOrOutdatedPopis}
+          onOpenScopeModal={() => setShowScopeModal(true)}
+          focusRequestNodeId={focusRequestNodeId}
+          onFocusHandled={() => setFocusRequestNodeId(null)}
+        />
+
+        <IntelligenceDetailPanel
+          graph={graph}
+          selectedNode={selectedNode}
+          selectedEdge={selectedEdge}
+          onClose={clearSelection}
+          onSelectNode={handleFocusNode}
+          onSelectEdge={selectEdge}
+          onValidateRelation={validateRelation}
+          onValidateResolution={validateEntityResolution}
+          onClearValidation={clearValidation}
+        />
+      </div>
+
+      {showScopeModal && (
+        <IntelligenceScopeModal
+          statuses={popiStatuses}
+          isRunning={progress.running}
+          onClose={() => setShowScopeModal(false)}
+          onAnalyzeIds={analyzePopisByIds}
+          onRunTransversalOnly={runTransversalLinkingOnly}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function PopIntelligencePage() {
+  return (
+    <PopIntelligenceProvider>
+      <PopIntelligenceWorkspace />
+    </PopIntelligenceProvider>
+  );
+}

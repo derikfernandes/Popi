@@ -1,0 +1,493 @@
+import type { POPI } from "../types";
+
+export const KNOWLEDGE_ENTITY_TYPES = [
+  "procedimento",
+  "processo",
+  "atividade",
+  "setor",
+  "cargo",
+  "responsabilidade",
+  "sistema",
+  "documento",
+  "legislacao",
+  "dado",
+  "risco",
+  "controle",
+  "indicador",
+  "entrada_saida",
+] as const;
+
+export type KnowledgeEntityType = (typeof KNOWLEDGE_ENTITY_TYPES)[number];
+
+export interface EntityTypeMeta {
+  label: string;
+  pluralLabel: string;
+  color: string;
+  badgeBg: string;
+  badgeText: string;
+  badgeBorder: string;
+  description: string;
+}
+
+export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
+  procedimento: {
+    label: "Procedimento (POPI)",
+    pluralLabel: "Procedimentos",
+    color: "#2563eb",
+    badgeBg: "bg-blue-50",
+    badgeText: "text-blue-700",
+    badgeBorder: "border-blue-200",
+    description: "Procedimento Operacional Padrão mapeado na organização.",
+  },
+  processo: {
+    label: "Processo",
+    pluralLabel: "Processos",
+    color: "#1d4ed8",
+    badgeBg: "bg-indigo-50",
+    badgeText: "text-indigo-700",
+    badgeBorder: "border-indigo-200",
+    description: "Macroprocesso ou cadeia funcional institucional.",
+  },
+  atividade: {
+    label: "Atividade",
+    pluralLabel: "Atividades",
+    color: "#6366f1",
+    badgeBg: "bg-violet-50",
+    badgeText: "text-violet-700",
+    badgeBorder: "border-violet-200",
+    description: "Etapa ou ação operacional relevante executada na rotina.",
+  },
+  setor: {
+    label: "Setor / Departamento",
+    pluralLabel: "Setores e Departamentos",
+    color: "#4f46e5",
+    badgeBg: "bg-indigo-50",
+    badgeText: "text-indigo-800",
+    badgeBorder: "border-indigo-200",
+    description: "Secretaria, departamento, divisão ou unidade organizacional.",
+  },
+  cargo: {
+    label: "Cargo / Função",
+    pluralLabel: "Cargos e Funções",
+    color: "#7c3aed",
+    badgeBg: "bg-purple-50",
+    badgeText: "text-purple-700",
+    badgeBorder: "border-purple-200",
+    description: "Papel funcional ou função pública envolvida na execução.",
+  },
+  responsabilidade: {
+    label: "Responsabilidade",
+    pluralLabel: "Responsabilidades",
+    color: "#9333ea",
+    badgeBg: "bg-fuchsia-50",
+    badgeText: "text-fuchsia-700",
+    badgeBorder: "border-fuchsia-200",
+    description: "Atribuição ou competência formal de execução ou aprovação.",
+  },
+  sistema: {
+    label: "Sistema / Ferramenta",
+    pluralLabel: "Sistemas e Ferramentas",
+    color: "#0891b2",
+    badgeBg: "bg-cyan-50",
+    badgeText: "text-cyan-700",
+    badgeBorder: "border-cyan-200",
+    description: "Sistema corporativo, plataforma, portal ou planilha operacional.",
+  },
+  documento: {
+    label: "Documento / Registro",
+    pluralLabel: "Documentos",
+    color: "#475569",
+    badgeBg: "bg-slate-100",
+    badgeText: "text-slate-700",
+    badgeBorder: "border-slate-200",
+    description: "Formulário, parecer, relatório, ofício ou comprovante formal.",
+  },
+  legislacao: {
+    label: "Legislação / Norma",
+    pluralLabel: "Legislações e Normas",
+    color: "#d97706",
+    badgeBg: "bg-amber-50",
+    badgeText: "text-amber-800",
+    badgeBorder: "border-amber-200",
+    description: "Lei, decreto, portaria, instrução normativa ou regulamento.",
+  },
+  dado: {
+    label: "Dado / Informação",
+    pluralLabel: "Dados e Informações",
+    color: "#0284c7",
+    badgeBg: "bg-sky-50",
+    badgeText: "text-sky-700",
+    badgeBorder: "border-sky-200",
+    description: "Dado estruturado, cadastro ou informação indispensável.",
+  },
+  risco: {
+    label: "Risco / Gargalo",
+    pluralLabel: "Riscos",
+    color: "#e11d48",
+    badgeBg: "bg-rose-50",
+    badgeText: "text-rose-700",
+    badgeBorder: "border-rose-200",
+    description: "Risco operacional, atraso crítico, falha potencial ou fragilidade.",
+  },
+  controle: {
+    label: "Controle",
+    pluralLabel: "Controles",
+    color: "#059669",
+    badgeBg: "bg-emerald-50",
+    badgeText: "text-emerald-700",
+    badgeBorder: "border-emerald-200",
+    description: "Mecanismo de conferência, validação, auditoria ou mitigação.",
+  },
+  indicador: {
+    label: "Indicador / Meta",
+    pluralLabel: "Indicadores",
+    color: "#0d9488",
+    badgeBg: "bg-teal-50",
+    badgeText: "text-teal-700",
+    badgeBorder: "border-teal-200",
+    description: "Métrica de desempenho, SLA ou meta acompanhada pelo processo.",
+  },
+  entrada_saida: {
+    label: "Entrada / Saída",
+    pluralLabel: "Entradas e Saídas",
+    color: "#ea580c",
+    badgeBg: "bg-orange-50",
+    badgeText: "text-orange-700",
+    badgeBorder: "border-orange-200",
+    description: "Gatilho/insumo inicial recebido ou entrega/produto final gerado.",
+  },
+};
+
+export const KNOWLEDGE_RELATION_TYPES = [
+  "DEPENDE_DE",
+  "ANTECEDE",
+  "EXECUTA",
+  "RESPONSAVEL_POR",
+  "UTILIZA",
+  "GERA",
+  "RECEBE",
+  "REGULAMENTA",
+  "FISCALIZA",
+  "CONTROLA",
+  "COMPARTILHA_DADOS_COM",
+  "IMPACTA",
+  "POSSUI_RISCO",
+  "MITIGA_RISCO",
+  "POSSIVEL_REDUNDANCIA",
+  "POSSIVEL_CONTRADICAO",
+  "RELACIONADO_A",
+] as const;
+
+export type KnowledgeRelationType = (typeof KNOWLEDGE_RELATION_TYPES)[number];
+
+export interface RelationTypeMeta {
+  label: string;
+  color: string;
+  group: "fluxo" | "organizacional" | "sistemas_dados" | "governanca_risco" | "alerta";
+}
+
+export const RELATION_TYPE_META: Record<KnowledgeRelationType, RelationTypeMeta> = {
+  DEPENDE_DE: { label: "Depende de", color: "#2563eb", group: "fluxo" },
+  ANTECEDE: { label: "Antecede", color: "#3b82f6", group: "fluxo" },
+  EXECUTA: { label: "Executa", color: "#6366f1", group: "organizacional" },
+  RESPONSAVEL_POR: { label: "Responsável por", color: "#4f46e5", group: "organizacional" },
+  UTILIZA: { label: "Utiliza", color: "#0891b2", group: "sistemas_dados" },
+  GERA: { label: "Gera", color: "#0d9488", group: "sistemas_dados" },
+  RECEBE: { label: "Recebe", color: "#0284c7", group: "sistemas_dados" },
+  REGULAMENTA: { label: "Regulamenta", color: "#d97706", group: "governanca_risco" },
+  FISCALIZA: { label: "Fiscaliza", color: "#b45309", group: "governanca_risco" },
+  CONTROLA: { label: "Controla", color: "#059669", group: "governanca_risco" },
+  COMPARTILHA_DADOS_COM: { label: "Compartilha dados com", color: "#06b6d4", group: "sistemas_dados" },
+  IMPACTA: { label: "Impacta", color: "#ea580c", group: "fluxo" },
+  POSSUI_RISCO: { label: "Possui risco", color: "#e11d48", group: "governanca_risco" },
+  MITIGA_RISCO: { label: "Mitiga risco", color: "#10b981", group: "governanca_risco" },
+  POSSIVEL_REDUNDANCIA: { label: "Possível redundância", color: "#f59e0b", group: "alerta" },
+  POSSIVEL_CONTRADICAO: { label: "Possível contradição", color: "#dc2626", group: "alerta" },
+  RELACIONADO_A: { label: "Relacionado a", color: "#64748b", group: "fluxo" },
+};
+
+export type RelationOriginKind = "documented" | "inferred";
+export type ConfidenceLevel = "alto" | "medio" | "baixo";
+export type HumanValidationStatus = "pending" | "validated" | "rejected";
+
+export interface EvidenceItem {
+  popi_id: string;
+  popi_report_number: string;
+  popi_title: string;
+  secretaria_id: string;
+  secretaria_name: string;
+  source_field: string;
+  snippet: string;
+}
+
+export interface ExtractedPopiEntity {
+  local_id: string;
+  normalized_key: string;
+  name: string;
+  entity_type: KnowledgeEntityType;
+  subtype?: "entrada" | "saida" | null;
+  description: string;
+  confidence: number;
+  evidences: EvidenceItem[];
+}
+
+export interface ExtractedPopiRelation {
+  local_id: string;
+  source_key: string;
+  target_key: string;
+  relation_type: KnowledgeRelationType;
+  origin_kind: RelationOriginKind;
+  description: string;
+  justification: string;
+  confidence: number;
+  evidences: EvidenceItem[];
+}
+
+export interface ImprovementSignal {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  snippet: string;
+}
+
+export interface PopiIntelligenceDoc {
+  popi_id: string;
+  secretaria_id: string;
+  secretaria_name: string;
+  department: string;
+  division: string;
+  report_number: string;
+  popi_title: string;
+  popi_status: POPI["status"];
+  source_hash: string;
+  popi_updated_at: string;
+  popi_version_count: number;
+  analyzed_at: string;
+  analyzed_by: string;
+  model_used: string;
+  summary_digest: string;
+  embedding?: number[];
+  entities: ExtractedPopiEntity[];
+  relations: ExtractedPopiRelation[];
+  improvement_signals: ImprovementSignal[];
+}
+
+export interface KgEntityResolutionDoc {
+  id: string;
+  canonical_key: string;
+  canonical_name: string;
+  entity_type: KnowledgeEntityType;
+  member_normalized_keys: string[];
+  aliases: string[];
+  justification: string;
+  confidence: number;
+  needs_human_review: boolean;
+  source_popi_ids: string[];
+  secretaria_ids: string[];
+  scope_key: string;
+  analyzed_at: string;
+}
+
+export interface KgCrossRelationDoc {
+  id: string;
+  source_canonical_key: string;
+  source_name: string;
+  source_type: KnowledgeEntityType;
+  target_canonical_key: string;
+  target_name: string;
+  target_type: KnowledgeEntityType;
+  relation_type: KnowledgeRelationType;
+  origin_kind: RelationOriginKind;
+  description: string;
+  justification: string;
+  source_popi_ids: string[];
+  secretaria_ids: string[];
+  scope_key: string;
+  evidences: EvidenceItem[];
+  confidence: number;
+  confidence_level: ConfidenceLevel;
+  analyzed_at: string;
+}
+
+export interface KgValidationDoc {
+  id: string;
+  target_kind: "relation" | "entity_resolution" | "diagnostic";
+  target_id: string;
+  status: "validated" | "rejected";
+  note: string | null;
+  source_popi_ids: string[];
+  secretaria_ids: string[];
+  scope_key: string;
+  validated_by: string;
+  validated_by_name: string;
+  validated_at: string;
+}
+
+export type DiagnosticCategory =
+  | "duplicidade"
+  | "contradicao"
+  | "dependencia_excessiva"
+  | "concentracao_responsabilidade"
+  | "gargalo_recorrente"
+  | "ausencia_controle"
+  | "risco_compartilhado"
+  | "oportunidade_automacao"
+  | "oportunidade_integracao"
+  | "oportunidade_padronizacao"
+  | "lacuna_documental";
+
+export interface KgDiagnosticDoc {
+  id: string;
+  category: DiagnosticCategory;
+  title: string;
+  description: string;
+  justification: string;
+  probable_impacts: string[];
+  recommendations: string[];
+  limitations_note: string | null;
+  related_entity_keys: string[];
+  source_popi_ids: string[];
+  secretaria_ids: string[];
+  scope_key: string;
+  evidences: EvidenceItem[];
+  confidence: number;
+  confidence_level: ConfidenceLevel;
+  analyzed_at: string;
+}
+
+export interface KgRunDoc {
+  id: string;
+  run_type: "single" | "batch" | "transversal";
+  triggered_by: string;
+  triggered_by_name: string;
+  secretaria_ids: string[];
+  scope_key: string;
+  popi_ids: string[];
+  entities_count: number;
+  relations_count: number;
+  status: "completed" | "partial" | "failed";
+  started_at: string;
+  finished_at: string;
+  error_message: string | null;
+}
+
+export interface RelatedPopiSummary {
+  id: string;
+  report_number: string;
+  title: string;
+  secretaria_id: string;
+  secretaria_name: string;
+  department: string;
+  division: string;
+  status: POPI["status"];
+}
+
+export interface GraphNode {
+  id: string;
+  name: string;
+  entity_type: KnowledgeEntityType;
+  subtype?: "entrada" | "saida" | null;
+  description: string;
+  aliases: string[];
+  /** Se este nó representa diretamente um POPI cadastrado. */
+  popi_id: string | null;
+  source_popi_ids: string[];
+  related_popis: RelatedPopiSummary[];
+  secretaria_ids: string[];
+  secretaria_names: string[];
+  departments: string[];
+  evidences: EvidenceItem[];
+  confidence: number;
+  confidence_level: ConfidenceLevel;
+  degree: number;
+  shared_across_popis: boolean;
+  resolution_id: string | null;
+  needs_human_review: boolean;
+  resolution_validation_status: HumanValidationStatus;
+  resolution_justification: string | null;
+  analyzed_at: string;
+}
+
+export interface GraphEdge {
+  id: string;
+  validation_target_id: string;
+  source: string;
+  target: string;
+  source_name: string;
+  source_type: KnowledgeEntityType;
+  target_name: string;
+  target_type: KnowledgeEntityType;
+  relation_type: KnowledgeRelationType;
+  origin_kind: RelationOriginKind;
+  is_cross_popi: boolean;
+  description: string;
+  justification: string;
+  source_popi_ids: string[];
+  related_popis: RelatedPopiSummary[];
+  secretaria_ids: string[];
+  evidences: EvidenceItem[];
+  confidence: number;
+  confidence_level: ConfidenceLevel;
+  validation_status: HumanValidationStatus;
+  validated_by_name: string | null;
+  validated_at: string | null;
+  validation_note: string | null;
+  analyzed_at: string;
+  /** Curvatura atribuída quando há múltiplas arestas entre o mesmo par de nós. */
+  curvature: number;
+}
+
+export interface IntelligenceMetrics {
+  analyzedProceduresCount: number;
+  eligibleProceduresCount: number;
+  outdatedProceduresCount: number;
+  entitiesCount: number;
+  connectionsCount: number;
+  documentedConnectionsCount: number;
+  inferredConnectionsCount: number;
+  relatedSectorsCount: number;
+  procedureDependenciesCount: number;
+  improvementOpportunitiesCount: number;
+}
+
+export interface PopiIndexStatus {
+  popi: POPI;
+  eligible: boolean;
+  eligibilityReason: string | null;
+  state: "not_analyzed" | "up_to_date" | "outdated";
+  analyzedAt: string | null;
+  entitiesCount: number;
+  relationsCount: number;
+}
+
+export interface AssembledKnowledgeGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  nodesById: Map<string, GraphNode>;
+  edgesById: Map<string, GraphEdge>;
+  edgesByNodeId: Map<string, GraphEdge[]>;
+  diagnostics: KgDiagnosticDoc[];
+  metrics: IntelligenceMetrics;
+}
+
+export interface ProjectedSubgraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  highlightedNodeIds: Set<string>;
+  highlightedEdgeIds: Set<string>;
+  searchMatchedNodeIds: Set<string>;
+  hopDistances: Map<string, number>;
+}
+
+export interface GraphFilterState {
+  searchQuery: string;
+  secretariaId: string; // "all" ou ID de secretaria
+  department: string; // "all" ou nome do departamento/setor
+  entityTypes: Set<KnowledgeEntityType>;
+  relationTypes: Set<KnowledgeRelationType>;
+  originFilter: "all" | "documented" | "inferred";
+  minConfidence: "all" | "medio" | "alto";
+  maxDepth: 1 | 2 | 3 | "all";
+  showRejected: boolean;
+}

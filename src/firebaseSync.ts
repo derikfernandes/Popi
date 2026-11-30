@@ -117,6 +117,12 @@ export async function deletePOPIFromFirestore(popiId: string): Promise<void> {
       await deleteSubcollection(popiId, sub);
     }
     await deleteDoc(doc(db, 'popis', popiId));
+    // Limpa eventual extração do POP Intelligence associada a este POPI (best-effort)
+    try {
+      await deleteDoc(doc(db, 'popi_intelligence', popiId));
+    } catch {
+      // Ignora caso a coleção ainda não exista ou não haja extração
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
