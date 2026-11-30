@@ -1,8 +1,10 @@
 import React, { memo } from "react";
-import { Landmark, UserCheck, LogOut, Cloud, CloudOff } from "lucide-react";
+import { Landmark, UserCheck, LogOut, Cloud, CloudOff, ListTodo, Network } from "lucide-react";
 import { logoutUser } from "../../firebase";
 import { roleLabel } from "../../permissions";
 import { usePopiData } from "../../contexts/PopiDataContext";
+import { NavLink } from "../../router";
+import { ROUTES } from "../../constants/routes";
 
 function AppHeader() {
   const { currentUser, userProfile, cloudError, syncingCloud } = usePopiData();
@@ -24,6 +26,31 @@ function AppHeader() {
       </div>
 
       <div className="flex items-center gap-4 text-xs font-bold">
+        <nav className="flex md:hidden items-center gap-1 bg-slate-800 p-1 rounded-xl border border-slate-700">
+          <NavLink
+            to={ROUTES.mapeamento}
+            className={({ isActive }) =>
+              `px-2.5 py-1 rounded-lg flex items-center gap-1 transition ${
+                isActive ? "bg-blue-600 text-white" : "text-slate-300 hover:text-white"
+              }`
+            }
+          >
+            <ListTodo className="w-3.5 h-3.5" />
+            <span>POPIs</span>
+          </NavLink>
+          <NavLink
+            to={ROUTES.inteligencia}
+            className={({ isActive }) =>
+              `px-2.5 py-1 rounded-lg flex items-center gap-1 transition ${
+                isActive ? "bg-blue-600 text-white" : "text-slate-300 hover:text-white"
+              }`
+            }
+          >
+            <Network className="w-3.5 h-3.5" />
+            <span>Intelligence</span>
+          </NavLink>
+        </nav>
+
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
             {currentUser.photoURL ? (

@@ -2,6 +2,7 @@ import React, { memo } from "react";
 import {
   Building2,
   ListTodo,
+  Network,
   Plus,
   Terminal,
   Users,
@@ -37,6 +38,15 @@ function AppSidebar() {
           <NavLink to={ROUTES.mapeamento} className={navClass}>
             <ListTodo className="w-4 h-4" />
             POPIs Mapeados
+          </NavLink>
+
+          <NavLink
+            to={ROUTES.inteligencia}
+            className={navClass}
+            id="btn-nav-intelligence"
+          >
+            <Network className="w-4 h-4" />
+            POP Intelligence
           </NavLink>
 
           {(canManageSecretarias(userProfile) ||

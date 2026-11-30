@@ -1,0 +1,813 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { usePopiData } from "./PopiDataContext";
+import {
+  loadPOPIDocumentFromFirestore,
+  loadPOPIInputFromFirestore,
+} from "../firebaseSync";
+import {
+  deleteValidationFromFirestore,
+  loadIntelligenceStateFromFirestore,
+  readLocalIntelligenceCache,
+  saveKgRunToFirestore,
+  savePopiIntelligenceToFirestore,
+  saveTransversalKnowledgeToFirestore,
+  saveValidationToFirestore,
+  writeLocalIntelligenceCache,
+} from "../firebaseIntelligenceSync";
+import {
+  extractPopiIntelligence,
+  resolveAndLinkKnowledge,
+} from "../services/intelligenceApi";
+import { RequestAbortedError } from "../services/popiApi";
+import type {
+  AssembledKnowledgeGraph,
+  GraphEdge,
+  GraphFilterState,
+  GraphNode,
+  KgCrossRelationDoc,
+  KgDiagnosticDoc,
+  KgEntityResolutionDoc,
+  KgRunDoc,
+  KgValidationDoc,
+  PopiIndexStatus,
+  PopiIntelligenceDoc,
+  ProjectedSubgraph,
+} from "../types/intelligence";
+import { computePopiContentHash, evaluatePopiIndexStatus } from "../utils/contentHash";
+import {
+  buildDeterministicFirestoreId,
+  buildScopeKey,
+} from "../utils/entityNormalization";
+import {
+  assembleKnowledgeGraph,
+  createDefaultGraphFilterState,
+  projectFilteredGraph,
+} from "../utils/knowledgeGraph";
+
+export interface AnalysisProgressState {
+  running: boolean;
+  phase: "idle" | "extracting" | "linking";
+  completedCount: number;
+  totalCount: number;
+  currentLabel: string;
+  error: string | null;
+}
+
+interface PopIntelligenceContextValue {
+  loading: boolean;
+  graph: AssembledKnowledgeGraph;
+  subgraph: ProjectedSubgraph;
+  popiStatuses: PopiIndexStatus[];
+  runs: KgRunDoc[];
+
+  // Seleção e filtros
+  filters: GraphFilterState;
+  setFilters: React.Dispatch<React.SetStateAction<GraphFilterState>>;
+  resetFilters: () => void;
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  selectedNode: GraphNode | null;
+  selectedEdge: GraphEdge | null;
+  selectNode: (nodeId: string | null, options?: { noToggle?: boolean }) => void;
+  selectEdge: (edgeId: string | null) => void;
+  clearSelection: () => void;
+
+  // Execução de IA e curadoria humana
+  progress: AnalysisProgressState;
+  dismissProgressError: () => void;
+  cancelAnalysis: () => void;
+  analyzePopisByIds: (popiIds: string[], options?: { force?: boolean }) => Promise<void>;
+  analyzePendingOrOutdatedPopis: () => Promise<void>;
+  reprocessAllVisiblePopis: () => Promise<void>;
+  runTransversalLinkingOnly: () => Promise<void>;
+  validateRelation: (
+    edge: GraphEdge,
+    status: "validated" | "rejected",
+    note?: string
+  ) => Promise<void>;
+  validateEntityResolution: (
+    node: GraphNode,
+    status: "validated" | "rejected",
+    note?: string
+  ) => Promise<void>;
+  clearValidation: (targetId: string) => Promise<void>;
+}
+
+const PopIntelligenceContext = createContext<PopIntelligenceContextValue | null>(null);
+
+export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
+  const {
+    currentUser,
+    userProfile,
+    visiblePopis,
+    inputs,
+    documents,
+    versions,
+    customPrompts,
+    ensurePopiDetails,
+    ensurePromptsLoaded,
+  } = usePopiData();
+
+  const uid = userProfile?.uid || currentUser?.uid;
+
+  const [loading, setLoading] = useState(true);
+  const [extractions, setExtractions] = useState<Record<string, PopiIntelligenceDoc>>(
+    () => readLocalIntelligenceCache(uid).extractions
+  );
+  const [resolutions, setResolutions] = useState<KgEntityResolutionDoc[]>(
+    () => readLocalIntelligenceCache(uid).resolutions
+  );
+  const [crossRelations, setCrossRelations] = useState<KgCrossRelationDoc[]>(
+    () => readLocalIntelligenceCache(uid).crossRelations
+  );
+  const [validations, setValidations] = useState<Record<string, KgValidationDoc>>(
+    () => readLocalIntelligenceCache(uid).validations
+  );
+  const [diagnostics, setDiagnostics] = useState<KgDiagnosticDoc[]>(
+    () => readLocalIntelligenceCache(uid).diagnostics
+  );
+  const [runs, setRuns] = useState<KgRunDoc[]>(
+    () => readLocalIntelligenceCache(uid).runs
+  );
+
+  const [filters, setFilters] = useState<GraphFilterState>(() =>
+    createDefaultGraphFilterState()
+  );
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+
+  const [progress, setProgress] = useState<AnalysisProgressState>({
+    running: false,
+    phase: "idle",
+    completedCount: 0,
+    totalCount: 0,
+    currentLabel: "",
+    error: null,
+  });
+
+  const abortRef = useRef<AbortController | null>(null);
+  const inputsRef = useRef(inputs);
+  const documentsRef = useRef(documents);
+  const versionsRef = useRef(versions);
+  const extractionsRef = useRef(extractions);
+  const resolutionsRef = useRef(resolutions);
+  const crossRelationsRef = useRef(crossRelations);
+  const validationsRef = useRef(validations);
+  const diagnosticsRef = useRef(diagnostics);
+  const runsRef = useRef(runs);
+  const customPromptsRef = useRef(customPrompts);
+
+  inputsRef.current = inputs;
+  documentsRef.current = documents;
+  versionsRef.current = versions;
+  extractionsRef.current = extractions;
+  resolutionsRef.current = resolutions;
+  crossRelationsRef.current = crossRelations;
+  validationsRef.current = validations;
+  diagnosticsRef.current = diagnostics;
+  runsRef.current = runs;
+  customPromptsRef.current = customPrompts;
+
+  const visiblePopiIdsKey = useMemo(
+    () =>
+      visiblePopis
+        .map((p) => p.id)
+        .sort()
+        .join(","),
+    [visiblePopis]
+  );
+
+  // Hidrata base de conhecimento visível ao usuário
+  useEffect(() => {
+    let cancelled = false;
+    void ensurePromptsLoaded();
+
+    if (!userProfile) {
+      setExtractions({});
+      setResolutions([]);
+      setCrossRelations([]);
+      setValidations({});
+      setDiagnostics([]);
+      setRuns([]);
+      setLoading(false);
+      return;
+    }
+
+    const ids = visiblePopiIdsKey ? visiblePopiIdsKey.split(",").filter(Boolean) : [];
+    setLoading(true);
+
+    loadIntelligenceStateFromFirestore(userProfile, ids)
+      .then((snap) => {
+        if (cancelled) return;
+        setExtractions(snap.extractions);
+        setResolutions(snap.resolutions);
+        setCrossRelations(snap.crossRelations);
+        setValidations(snap.validations);
+        setDiagnostics(snap.diagnostics);
+        setRuns(snap.runs);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile, visiblePopiIdsKey, ensurePromptsLoaded]);
+
+  // Mantém cache local sincronizado por UID
+  useEffect(() => {
+    if (!uid) return;
+    writeLocalIntelligenceCache(uid, {
+      extractions,
+      resolutions,
+      crossRelations,
+      validations,
+      diagnostics,
+      runs,
+    });
+  }, [uid, extractions, resolutions, crossRelations, validations, diagnostics, runs]);
+
+  const popiStatuses = useMemo<PopiIndexStatus[]>(
+    () =>
+      visiblePopis.map((popi) =>
+        evaluatePopiIndexStatus(
+          popi,
+          extractions[popi.id],
+          inputs[popi.id],
+          documents[popi.id]
+        )
+      ),
+    [visiblePopis, extractions, inputs, documents]
+  );
+
+  const graph = useMemo<AssembledKnowledgeGraph>(
+    () =>
+      assembleKnowledgeGraph({
+        visiblePopis,
+        extractions,
+        resolutions,
+        crossRelations,
+        validations,
+        diagnostics,
+        loadedInputs: inputs,
+        loadedDocuments: documents,
+      }),
+    [
+      visiblePopis,
+      extractions,
+      resolutions,
+      crossRelations,
+      validations,
+      diagnostics,
+      inputs,
+      documents,
+    ]
+  );
+
+  const selection = useMemo(
+    () => ({ nodeId: selectedNodeId, edgeId: selectedEdgeId }),
+    [selectedNodeId, selectedEdgeId]
+  );
+
+  const subgraph = useMemo<ProjectedSubgraph>(
+    () => projectFilteredGraph(graph, filters, selection),
+    [graph, filters, selection]
+  );
+
+  const selectedNode = useMemo(
+    () => (selectedNodeId ? graph.nodesById.get(selectedNodeId) || null : null),
+    [graph, selectedNodeId]
+  );
+
+  const selectedEdge = useMemo(
+    () => (selectedEdgeId ? graph.edgesById.get(selectedEdgeId) || null : null),
+    [graph, selectedEdgeId]
+  );
+
+  // Limpa seleção caso o elemento selecionado deixe de existir
+  useEffect(() => {
+    if (selectedNodeId && !graph.nodesById.has(selectedNodeId)) {
+      setSelectedNodeId(null);
+    }
+    if (selectedEdgeId && !graph.edgesById.has(selectedEdgeId)) {
+      setSelectedEdgeId(null);
+    }
+  }, [graph, selectedNodeId, selectedEdgeId]);
+
+  const selectNode = useCallback(
+    (nodeId: string | null, options?: { noToggle?: boolean }) => {
+      setSelectedEdgeId(null);
+      setSelectedNodeId((prev) =>
+        options?.noToggle ? nodeId : prev === nodeId ? null : nodeId
+      );
+    },
+    []
+  );
+
+  const selectEdge = useCallback((edgeId: string | null) => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId((prev) => (prev === edgeId ? null : edgeId));
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+  }, []);
+
+  const resetFilters = useCallback(() => {
+    setFilters(createDefaultGraphFilterState());
+  }, []);
+
+  const dismissProgressError = useCallback(() => {
+    setProgress((prev) => ({ ...prev, error: null }));
+  }, []);
+
+  const cancelAnalysis = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setProgress((prev) => ({
+      ...prev,
+      running: false,
+      phase: "idle",
+      currentLabel: "",
+    }));
+  }, []);
+
+  const executeTransversalStage = useCallback(
+    async (
+      latestExtractionsMap: Record<string, PopiIntelligenceDoc>,
+      signal: AbortSignal
+    ) => {
+      const visibleSet = new Set(visiblePopis.map((p) => p.id));
+      const allVisibleExtractions = Object.values(latestExtractionsMap).filter((e) =>
+        visibleSet.has(e.popi_id)
+      );
+      if (allVisibleExtractions.length < 2) return;
+
+      setProgress((prev) => ({
+        ...prev,
+        phase: "linking",
+        currentLabel: `Cruzando entidades equivalentes e relações entre ${allVisibleExtractions.length} procedimentos...`,
+      }));
+
+      const linked = await resolveAndLinkKnowledge({
+        extractions: allVisibleExtractions,
+        customPrompt: customPromptsRef.current["intelligence-resolve-and-link"],
+        signal,
+      });
+
+      const analyzedPopiSet = new Set(allVisibleExtractions.map((e) => e.popi_id));
+
+      // Preserva itens transversais de outros subconjuntos não envolvidos e atualiza os novos
+      const nextResolutions = [
+        ...resolutionsRef.current.filter(
+          (r) => !r.source_popi_ids.every((id) => analyzedPopiSet.has(id))
+        ),
+        ...linked.entity_resolutions,
+      ];
+      const nextCrossRelations = [
+        ...crossRelationsRef.current.filter(
+          (r) => !r.source_popi_ids.every((id) => analyzedPopiSet.has(id))
+        ),
+        ...linked.cross_relations,
+      ];
+      const nextDiagnostics = [
+        ...diagnosticsRef.current.filter(
+          (d) => !d.source_popi_ids.every((id) => analyzedPopiSet.has(id))
+        ),
+        ...linked.diagnostics,
+      ];
+
+      setResolutions(nextResolutions);
+      setCrossRelations(nextCrossRelations);
+      setDiagnostics(nextDiagnostics);
+
+      await saveTransversalKnowledgeToFirestore({
+        resolutions: linked.entity_resolutions,
+        crossRelations: linked.cross_relations,
+        diagnostics: linked.diagnostics,
+      });
+    },
+    [visiblePopis]
+  );
+
+  const analyzePopisByIds = useCallback(
+    async (targetIds: string[], options?: { force?: boolean }) => {
+      if (!userProfile || progress.running) return;
+      const visibleMap = new Map(visiblePopis.map((p) => [p.id, p]));
+      const popiList = targetIds
+        .map((id) => visibleMap.get(id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p && p.status !== "arquivado"));
+
+      if (popiList.length === 0) return;
+
+      await ensurePromptsLoaded();
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const startedAt = new Date().toISOString();
+
+      setProgress({
+        running: true,
+        phase: "extracting",
+        completedCount: 0,
+        totalCount: popiList.length,
+        currentLabel: `Preparando análise de ${popiList.length} procedimento(s)...`,
+        error: null,
+      });
+
+      const workingExtractions: Record<string, PopiIntelligenceDoc> = {
+        ...extractionsRef.current,
+      };
+      const processedIds: string[] = [];
+      let totalEntitiesExtracted = 0;
+      let totalRelationsExtracted = 0;
+      let lastError: string | null = null;
+
+      try {
+        const CONCURRENCY = 2;
+        let completed = 0;
+        let cursor = 0;
+
+        const worker = async () => {
+          while (cursor < popiList.length) {
+            if (controller.signal.aborted) return;
+            const myIndex = cursor++;
+            const popi = popiList[myIndex];
+
+            setProgress((prev) => ({
+              ...prev,
+              currentLabel: `Analisando "${popi.title}" (${myIndex + 1}/${popiList.length})...`,
+            }));
+
+            // Hidrata inputs e documento diretamente das fontes para evitar closure defasado
+            let inputData = inputsRef.current[popi.id] || null;
+            let docData = documentsRef.current[popi.id] || null;
+            if (!inputData && !docData) {
+              const [cloudInp, cloudDoc] = await Promise.all([
+                loadPOPIInputFromFirestore(popi.id),
+                loadPOPIDocumentFromFirestore(popi.id),
+              ]);
+              inputData = cloudInp;
+              docData = cloudDoc;
+              void ensurePopiDetails(popi.id);
+            }
+
+            const currentHash = computePopiContentHash(popi, inputData, docData);
+            const existingExt = workingExtractions[popi.id];
+            if (
+              !options?.force &&
+              existingExt &&
+              existingExt.source_hash === currentHash
+            ) {
+              completed++;
+              setProgress((prev) => ({ ...prev, completedCount: completed }));
+              continue;
+            }
+
+            const aiResult = await extractPopiIntelligence({
+              popi,
+              inputs: inputData,
+              document: docData,
+              customPrompt: customPromptsRef.current["intelligence-extract-popi"],
+              signal: controller.signal,
+            });
+
+            const nowIso = new Date().toISOString();
+            const intelDoc: PopiIntelligenceDoc = {
+              popi_id: popi.id,
+              secretaria_id: popi.secretaria_id,
+              secretaria_name: popi.secretaria_name,
+              department: popi.department || "",
+              division: popi.division || "",
+              report_number: popi.report_number,
+              popi_title: popi.title,
+              popi_status: popi.status,
+              source_hash: currentHash,
+              popi_updated_at: popi.updated_at,
+              popi_version_count: versionsRef.current[popi.id]?.length || 1,
+              analyzed_at: nowIso,
+              analyzed_by: userProfile.uid,
+              model_used: aiResult.model_used,
+              summary_digest: aiResult.summary_digest,
+              embedding: aiResult.embedding,
+              entities: aiResult.entities,
+              relations: aiResult.relations,
+              improvement_signals: aiResult.improvement_signals,
+            };
+
+            workingExtractions[popi.id] = intelDoc;
+            processedIds.push(popi.id);
+            totalEntitiesExtracted += intelDoc.entities.length;
+            totalRelationsExtracted += intelDoc.relations.length;
+
+            setExtractions((prev) => ({ ...prev, [popi.id]: intelDoc }));
+            await savePopiIntelligenceToFirestore(intelDoc);
+
+            completed++;
+            setProgress((prev) => ({ ...prev, completedCount: completed }));
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(CONCURRENCY, popiList.length) }, () => worker())
+        );
+
+        if (!controller.signal.aborted) {
+          await executeTransversalStage(workingExtractions, controller.signal);
+        }
+      } catch (err: any) {
+        if (!(err instanceof RequestAbortedError)) {
+          console.error("Erro durante análise do POP Intelligence:", err);
+          lastError =
+            err?.message || "Não foi possível concluir a análise de inteligência.";
+        }
+      } finally {
+        abortRef.current = null;
+        const finishedAt = new Date().toISOString();
+
+        if (processedIds.length > 0 && userProfile) {
+          const { secretariaIds, scopeKey } = buildScopeKey(
+            processedIds
+              .map((pid) => visibleMap.get(pid)?.secretaria_id || "")
+              .filter(Boolean)
+          );
+          if (secretariaIds.length > 0) {
+            const runDoc: KgRunDoc = {
+              id: buildDeterministicFirestoreId(
+                "run",
+                `${userProfile.uid}_${startedAt}`
+              ),
+              run_type: popiList.length === 1 ? "single" : "batch",
+              triggered_by: userProfile.uid,
+              triggered_by_name: userProfile.display_name || userProfile.email,
+              secretaria_ids: secretariaIds,
+              scope_key: scopeKey,
+              popi_ids: processedIds,
+              entities_count: totalEntitiesExtracted,
+              relations_count: totalRelationsExtracted,
+              status: lastError ? "partial" : "completed",
+              started_at: startedAt,
+              finished_at: finishedAt,
+              error_message: lastError,
+            };
+            setRuns((prev) => [runDoc, ...prev].slice(0, 30));
+            void saveKgRunToFirestore(runDoc);
+          }
+        }
+
+        setProgress({
+          running: false,
+          phase: "idle",
+          completedCount: 0,
+          totalCount: 0,
+          currentLabel: "",
+          error: lastError,
+        });
+      }
+    },
+    [
+      userProfile,
+      progress.running,
+      visiblePopis,
+      ensurePromptsLoaded,
+      ensurePopiDetails,
+      executeTransversalStage,
+    ]
+  );
+
+  const analyzePendingOrOutdatedPopis = useCallback(async () => {
+    const ids = popiStatuses
+      .filter((s) => s.eligible && (s.state === "not_analyzed" || s.state === "outdated"))
+      .map((s) => s.popi.id);
+
+    if (ids.length > 0) {
+      await analyzePopisByIds(ids, { force: true });
+    } else if (Object.keys(extractionsRef.current).length >= 2) {
+      // Se todos já estão extraídos, atualiza o cruzamento transversal
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setProgress({
+        running: true,
+        phase: "linking",
+        completedCount: 0,
+        totalCount: 1,
+        currentLabel: "Atualizando conexões transversais...",
+        error: null,
+      });
+      try {
+        await executeTransversalStage(extractionsRef.current, controller.signal);
+        setProgress({
+          running: false,
+          phase: "idle",
+          completedCount: 0,
+          totalCount: 0,
+          currentLabel: "",
+          error: null,
+        });
+      } catch (err: any) {
+        setProgress({
+          running: false,
+          phase: "idle",
+          completedCount: 0,
+          totalCount: 0,
+          currentLabel: "",
+          error: err?.message || "Falha ao atualizar conexões transversais.",
+        });
+      } finally {
+        abortRef.current = null;
+      }
+    }
+  }, [popiStatuses, analyzePopisByIds, executeTransversalStage]);
+
+  const reprocessAllVisiblePopis = useCallback(async () => {
+    const ids = popiStatuses.filter((s) => s.eligible).map((s) => s.popi.id);
+    await analyzePopisByIds(ids, { force: true });
+  }, [popiStatuses, analyzePopisByIds]);
+
+  const runTransversalLinkingOnly = useCallback(async () => {
+    if (progress.running) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setProgress({
+      running: true,
+      phase: "linking",
+      completedCount: 0,
+      totalCount: 1,
+      currentLabel: "Reprocessando equivalências e conexões transversais...",
+      error: null,
+    });
+    try {
+      await ensurePromptsLoaded();
+      await executeTransversalStage(extractionsRef.current, controller.signal);
+      setProgress({
+        running: false,
+        phase: "idle",
+        completedCount: 0,
+        totalCount: 0,
+        currentLabel: "",
+        error: null,
+      });
+    } catch (err: any) {
+      setProgress({
+        running: false,
+        phase: "idle",
+        completedCount: 0,
+        totalCount: 0,
+        currentLabel: "",
+        error: err instanceof RequestAbortedError ? null : err?.message || "Erro na análise transversal.",
+      });
+    } finally {
+      abortRef.current = null;
+    }
+  }, [progress.running, ensurePromptsLoaded, executeTransversalStage]);
+
+  const validateRelation = useCallback(
+    async (edge: GraphEdge, status: "validated" | "rejected", note?: string) => {
+      if (!userProfile) return;
+      const { secretariaIds, scopeKey } = buildScopeKey(edge.secretaria_ids);
+      if (secretariaIds.length === 0) return;
+
+      const valDoc: KgValidationDoc = {
+        id: edge.validation_target_id,
+        target_kind: "relation",
+        target_id: edge.validation_target_id,
+        status,
+        note: note?.trim() || null,
+        source_popi_ids: edge.source_popi_ids,
+        secretaria_ids: secretariaIds,
+        scope_key: scopeKey,
+        validated_by: userProfile.uid,
+        validated_by_name: userProfile.display_name || userProfile.email,
+        validated_at: new Date().toISOString(),
+      };
+
+      setValidations((prev) => ({
+        ...prev,
+        [valDoc.target_id]: valDoc,
+      }));
+      await saveValidationToFirestore(valDoc);
+    },
+    [userProfile]
+  );
+
+  const validateEntityResolution = useCallback(
+    async (node: GraphNode, status: "validated" | "rejected", note?: string) => {
+      if (!userProfile || !node.resolution_id) return;
+      const { secretariaIds, scopeKey } = buildScopeKey(node.secretaria_ids);
+      if (secretariaIds.length === 0) return;
+
+      const valDoc: KgValidationDoc = {
+        id: node.resolution_id,
+        target_kind: "entity_resolution",
+        target_id: node.resolution_id,
+        status,
+        note: note?.trim() || null,
+        source_popi_ids: node.source_popi_ids,
+        secretaria_ids: secretariaIds,
+        scope_key: scopeKey,
+        validated_by: userProfile.uid,
+        validated_by_name: userProfile.display_name || userProfile.email,
+        validated_at: new Date().toISOString(),
+      };
+
+      setValidations((prev) => ({
+        ...prev,
+        [valDoc.target_id]: valDoc,
+      }));
+      await saveValidationToFirestore(valDoc);
+    },
+    [userProfile]
+  );
+
+  const clearValidation = useCallback(async (targetId: string) => {
+    setValidations((prev) => {
+      const next = { ...prev };
+      delete next[targetId];
+      return next;
+    });
+    await deleteValidationFromFirestore(targetId);
+  }, []);
+
+  const value = useMemo<PopIntelligenceContextValue>(
+    () => ({
+      loading,
+      graph,
+      subgraph,
+      popiStatuses,
+      runs,
+      filters,
+      setFilters,
+      resetFilters,
+      selectedNodeId,
+      selectedEdgeId,
+      selectedNode,
+      selectedEdge,
+      selectNode,
+      selectEdge,
+      clearSelection,
+      progress,
+      dismissProgressError,
+      cancelAnalysis,
+      analyzePopisByIds,
+      analyzePendingOrOutdatedPopis,
+      reprocessAllVisiblePopis,
+      runTransversalLinkingOnly,
+      validateRelation,
+      validateEntityResolution,
+      clearValidation,
+    }),
+    [
+      loading,
+      graph,
+      subgraph,
+      popiStatuses,
+      runs,
+      filters,
+      resetFilters,
+      selectedNodeId,
+      selectedEdgeId,
+      selectedNode,
+      selectedEdge,
+      selectNode,
+      selectEdge,
+      clearSelection,
+      progress,
+      dismissProgressError,
+      cancelAnalysis,
+      analyzePopisByIds,
+      analyzePendingOrOutdatedPopis,
+      reprocessAllVisiblePopis,
+      runTransversalLinkingOnly,
+      validateRelation,
+      validateEntityResolution,
+      clearValidation,
+    ]
+  );
+
+  return (
+    <PopIntelligenceContext.Provider value={value}>
+      {children}
+    </PopIntelligenceContext.Provider>
+  );
+}
+
+export function usePopIntelligence(): PopIntelligenceContextValue {
+  const ctx = useContext(PopIntelligenceContext);
+  if (!ctx) {
+    throw new Error(
+      "usePopIntelligence deve ser usado dentro de <PopIntelligenceProvider>."
+    );
+  }
+  return ctx;
+}

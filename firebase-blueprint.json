@@ -156,6 +156,30 @@
     "/users/{userId}/prompts/current": {
       "schema": "CustomPrompts",
       "description": "Prompts customizados vinculados a cada usuário."
+    },
+    "/popi_intelligence/{popiId}": {
+      "schema": "PopiIntelligenceDoc",
+      "description": "Entidades, relacionamentos documentados/inferidos e hash de versão extraídos por POPI."
+    },
+    "/kg_entity_resolutions/{resolutionId}": {
+      "schema": "KgEntityResolutionDoc",
+      "description": "Resoluções semânticas de entidades equivalentes entre múltiplos POPIs."
+    },
+    "/kg_cross_relations/{relationId}": {
+      "schema": "KgCrossRelationDoc",
+      "description": "Relacionamentos semânticos transversais entre procedimentos e entidades."
+    },
+    "/kg_validations/{validationId}": {
+      "schema": "KgValidationDoc",
+      "description": "Validações e rejeições humanas sobre inferências e equivalências da IA."
+    },
+    "/kg_diagnostics/{diagnosticId}": {
+      "schema": "KgDiagnosticDoc",
+      "description": "Diagnósticos organizacionais e oportunidades transversais identificadas pela IA."
+    },
+    "/kg_runs/{runId}": {
+      "schema": "KgRunDoc",
+      "description": "Histórico auditável de execuções de análise do POP Intelligence."
     }
   }
 }

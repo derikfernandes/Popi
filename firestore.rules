@@ -43,6 +43,15 @@ service cloud.firestore {
       return isAdmin() || (isActiveUser() && secretariaId in userSecretariaIds());
     }
 
+    function canAccessAllSecretarias(secIds) {
+      return isAdmin()
+        || (isActiveUser()
+            && secIds is list
+            && secIds.size() > 0
+            && secIds.size() <= 50
+            && userSecretariaIds().hasAll(secIds));
+    }
+
     function canAccessPopiDoc(popiId) {
       return isAdmin()
         || (isActiveUser()
@@ -231,6 +240,63 @@ service cloud.firestore {
     }
     match /{path=**}/versions/{versionId} {
       allow read, delete: if isAdmin();
+    }
+
+    // 4. POP Intelligence — Grafo de Conhecimento Organizacional
+    match /popi_intelligence/{popiId} {
+      allow read: if canAccessSecretaria(resource.data.secretaria_id);
+      allow create, update: if isActiveUser()
+        && isValidId(popiId)
+        && request.resource.data.popi_id == popiId
+        && canAccessSecretaria(request.resource.data.secretaria_id);
+      allow delete: if canAccessSecretaria(resource.data.secretaria_id);
+    }
+
+    match /kg_entity_resolutions/{resolutionId} {
+      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow create, update: if isActiveUser()
+        && isValidId(resolutionId)
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+    }
+
+    match /kg_cross_relations/{relationId} {
+      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow create, update: if isActiveUser()
+        && isValidId(relationId)
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+    }
+
+    match /kg_validations/{validationId} {
+      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow create, update: if isActiveUser()
+        && isValidId(validationId)
+        && request.resource.data.validated_by == request.auth.uid
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+    }
+
+    match /kg_diagnostics/{diagnosticId} {
+      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow create, update: if isActiveUser()
+        && isValidId(diagnosticId)
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+    }
+
+    match /kg_runs/{runId} {
+      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow create, update: if isActiveUser()
+        && isValidId(runId)
+        && request.resource.data.triggered_by == request.auth.uid
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow delete: if isAdmin();
     }
   }
 }

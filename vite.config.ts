@@ -18,6 +18,15 @@ export default defineConfig(() => {
             if (!id.includes('node_modules')) return;
             // Mermaid faz code-split interno — não forçar chunk único.
             if (id.includes('mermaid') || id.includes('@mermaid-js')) return;
+            if (
+              id.includes('react-force-graph') ||
+              id.includes('force-graph') ||
+              id.includes('react-kapsule') ||
+              id.includes('kapsule') ||
+              id.includes('d3-')
+            ) {
+              return 'graph-vendor';
+            }
             if (id.includes('firebase')) return 'firebase';
             if (id.includes('lucide-react')) return 'lucide';
             if (id.includes('react-dom') || id.includes('/react/')) return 'react-vendor';
