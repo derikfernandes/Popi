@@ -17,6 +17,7 @@ export default function MapeamentoPage() {
   const {
     userProfile,
     isAdmin,
+    syncingCloud,
     visiblePopis,
     formSecretarias,
     customPrompts,
@@ -74,6 +75,7 @@ export default function MapeamentoPage() {
         )}
         <PopiList
           popis={visiblePopis}
+          loading={syncingCloud}
           onSelectPopi={(id) => navigate(ROUTES.mapeamentoPopi(id))}
           onNewPopi={() => navigate(ROUTES.mapeamentoNovo)}
           onImportPopi={() => setShowImport(true)}
