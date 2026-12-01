@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { Type } from "@google/genai";
+import { buildExtractPopiPrompt } from "../src/constants/intelligencePromptGuide.js";
 import {
   KNOWLEDGE_ENTITY_TYPES,
   KNOWLEDGE_RELATION_TYPES,
@@ -340,25 +341,7 @@ const resolveAndLinkSchema = {
 };
 
 export function buildDefaultExtractPopiPrompt(popiContext: string): string {
-  return `Você é um arquiteto de conhecimento organizacional e gestão pública especialista em análise semântica de Procedimentos Operacionais Padrão (POPs).
-
-Analise rigorosamente os dados reais do procedimento abaixo e extraia o conhecimento estruturado para o Grafo de Conhecimento Organizacional (POP Intelligence).
-
-DADOS DO PROCEDIMENTO:
-${popiContext}
-
-REGRAS OBRIGATÓRIAS:
-1. NÃO invente sistemas, setores, leis, cargos ou fatos inexistentes no texto. Extraia apenas o que estiver fundamentado no procedimento.
-2. NÃO cite nomes próprios de pessoas físicas ou servidores; converta sempre para cargos, funções ou setores institucionais.
-3. Extraia entidades relevantes nas categorias:
-   - processo, atividade, setor, cargo, responsabilidade, sistema, documento, legislacao, dado, risco, controle, indicador, entrada_saida (com subtype 'entrada' ou 'saida').
-4. O próprio procedimento já é representado automaticamente como 'THIS_POPI'. Nas relações ('relations'), use 'THIS_POPI' para conectá-lo aos seus setores, cargos, sistemas, documentos, normas, entradas/saídas, riscos, controles e indicadores, além de relacionar entidades entre si quando aplicável (ex: Cargo -> EXECUTA -> Atividade; Controle -> MITIGA_RISCO -> Risco; Atividade -> UTILIZA -> Sistema; Atividade -> GERA -> Documento).
-5. Diferencie com rigor 'origin_kind':
-   - 'documented': relação declarada explicitamente nos campos ou texto do POPI.
-   - 'inferred': relação deduzida semanticamente pela IA a partir do contexto operacional (ex: vulnerabilidade implícita num controle paralelo em planilha, ou dependência operacional implícita).
-6. Em 'evidence_snippet', copie ou sintetize fielmente o trecho curto do procedimento (até 220 caracteres) e informe 'source_field' (ex: 'Q8 - Participantes', 'Q11 - Sistemas', 'Q14 - Gargalos', 'POP AS-IS §5').
-7. Evite pulverizar dezenas de micro-atividades triviais: priorize as macro-etapas significativas e as entidades estruturantes que possam se conectar a outros procedimentos da organização.
-8. Retorne estritamente o JSON definido pelo schema.`;
+  return buildExtractPopiPrompt(popiContext);
 }
 
 export function buildDefaultResolveAndLinkPrompt(catalogAndDigests: string): string {
