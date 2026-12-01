@@ -5,6 +5,7 @@ import {
   type KnowledgeEntityType,
   type KnowledgeRelationType,
 } from "../types/intelligence.js";
+import { DIAGNOSTIC_CATEGORIES, DIAGNOSTIC_CATEGORY_META } from "./intelligencePerspectives.js";
 
 /** Categorias que a IA pode extrair (o procedimento em si é representado por 'THIS_POPI'). */
 export type ExtractableEntityType = Exclude<KnowledgeEntityType, "procedimento">;
@@ -163,4 +164,39 @@ ${buildRelationTypeGuide()}
 6. Em 'evidence_snippet', copie ou sintetize fielmente o trecho curto do procedimento (até 220 caracteres) e informe 'source_field' (ex: 'Q8 - Participantes', 'Q11 - Sistemas', 'Q14 - Gargalos', 'POP AS-IS §5').
 7. Evite pulverizar dezenas de micro-atividades triviais: priorize as macro-etapas significativas e as entidades estruturantes que possam se conectar a outros procedimentos da organização.
 8. Retorne estritamente o JSON definido pelo schema.`;
+}
+
+export function buildDiagnosticCategoryGuide(): string {
+  return DIAGNOSTIC_CATEGORIES.map((category) => {
+    const meta = DIAGNOSTIC_CATEGORY_META[category];
+    return `   - ${category} (${meta.label}): ${meta.description} Critério: ${meta.criterion}`;
+  }).join("\n");
+}
+
+/**
+ * Prompt do diagnóstico organizacional do POP Intelligence (fonte única).
+ * `diagnosticContext` é o contexto fechado serializado ou o placeholder '{{diagnostic_context}}'.
+ */
+export function buildDiagnosticsPrompt(diagnosticContext: string): string {
+  return `Você é um consultor sênior de gestão pública e arquitetura organizacional. Sua tarefa é produzir o diagnóstico organizacional a partir de um contexto fechado, extraído do Grafo de Conhecimento do POP Intelligence.
+
+CONTEXTO (JSON). Use apenas as referências deste contexto: procedimentos 'P*', entidades 'N*', evidências 'V*' e indícios estruturais 'S*'. Os indícios foram calculados de forma determinística sobre os procedimentos visíveis; cada um traz 'basis' ('documented' quando os fatos constam expressamente nos POPIs; 'inferred' quando decorrem de ausência ou de dedução).
+${diagnosticContext}
+
+REGRAS OBRIGATÓRIAS:
+1. NÃO invente fatos, sistemas, setores, normas, números, prazos ou procedimentos. Cada afirmação deve poder ser sustentada pelas evidências ('V*') citadas. Se o contexto não basta, não crie o diagnóstico.
+2. NÃO cite nomes de pessoas; refira-se sempre a cargos, funções, setores ou procedimentos.
+3. Todo diagnóstico deve citar pelo menos uma evidência real em 'evidence_refs' e os procedimentos que o fundamentam em 'supporting_popi_refs'. Referencie apenas códigos existentes no contexto. Quando o contexto tiver um procedimento de foco ('focus_popi_ref'), use 'THIS_POPI' em 'supporting_popi_refs' para se referir a ele.
+4. Classifique cada diagnóstico em uma 'category' da lista abaixo, escolhendo a cuja definição melhor se aplica:
+${buildDiagnosticCategoryGuide()}
+5. Diferencie 'origin_kind':
+   - 'documented': o achado decorre diretamente do que está escrito nos procedimentos (todos os indícios citados são 'documented').
+   - 'inferred': o achado é interpretação ou dedução sua, inclusive qualquer achado baseado em ausência de informação.
+6. Use os indícios ('signal_refs') como ponto de partida: você pode agrupar vários indícios em um único diagnóstico, descartar os que forem fracos ou triviais e acrescentar achados próprios desde que sustentados pelas evidências do contexto.
+7. 'severity': 'alta' quando afeta vários procedimentos ou setores, ou envolve conformidade, continuidade ou prejuízo ao cidadão com evidência clara; 'media' quando afeta mais de um procedimento com evidência moderada; 'baixa' nos demais casos.
+8. 'confidence' (0.0 a 1.0) deve ser honesta: reduza quando o achado se apoiar em ausência de informação ou em poucas evidências.
+9. 'limitations_note' deve declarar o que a documentação analisada não permite afirmar (por exemplo, que a ausência de um controle no texto não prova que ele não existe na prática). Considere também a cobertura informada em 'coverage'.
+10. 'probable_impacts' e 'recommendations' devem ser concretos, acionáveis e coerentes com o contexto; não proponha sistemas ou normas específicas que não constem nele.
+11. Escreva tudo em português do Brasil, com linguagem objetiva. Não repita o mesmo achado em mais de um diagnóstico e entregue no máximo 25 diagnósticos, priorizando qualidade.
+12. Retorne estritamente o JSON definido pelo schema.`;
 }

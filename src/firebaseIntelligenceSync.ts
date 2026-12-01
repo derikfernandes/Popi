@@ -428,3 +428,23 @@ export async function deletePopiIntelligenceFromFirestore(popiId: string): Promi
     // Best-effort cleanup
   }
 }
+
+/** Remove diagnósticos substituídos por uma nova geração (as validações humanas são preservadas). */
+export async function deleteDiagnosticsFromFirestore(diagnosticIds: string[]): Promise<void> {
+  if (topLevelCollectionsBlocked || diagnosticIds.length === 0) return;
+  try {
+    for (let i = 0; i < diagnosticIds.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const id of diagnosticIds.slice(i, i + 400)) {
+        batch.delete(doc(db, "kg_diagnostics", id));
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      topLevelCollectionsBlocked = true;
+    } else {
+      console.warn("Aviso ao remover diagnósticos substituídos do Firestore:", err);
+    }
+  }
+}

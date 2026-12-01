@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { usePopiData } from "../contexts/PopiDataContext";
 import {
@@ -11,10 +11,17 @@ import IntelligenceFilterPanel from "../components/intelligence/IntelligenceFilt
 import KnowledgeGraphCanvas from "../components/intelligence/KnowledgeGraphCanvas";
 import IntelligenceDetailPanel from "../components/intelligence/IntelligenceDetailPanel";
 import IntelligenceScopeModal from "../components/intelligence/IntelligenceScopeModal";
+import IntelligencePerspectiveBar, {
+  type IntelligenceMainView,
+} from "../components/intelligence/IntelligencePerspectiveBar";
+import IntelligenceDiagnosticsPanel from "../components/intelligence/IntelligenceDiagnosticsPanel";
+import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
 import {
   KNOWLEDGE_ENTITY_TYPES,
+  type DiagnosticView,
   type KnowledgeEntityType,
 } from "../types/intelligence";
+import { computePerspectiveInsights } from "../utils/perspectiveInsights";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
@@ -42,12 +49,38 @@ function PopIntelligenceWorkspace() {
     validateRelation,
     validateEntityResolution,
     clearValidation,
+    perspective,
+    setPerspective,
+    diagnosticViews,
+    highlightNodeIds,
+    highlightNodes,
+    runDiagnostics,
+    validateDiagnostic,
+    lastDiagnosticsNote,
   } = usePopIntelligence();
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showScopeModal, setShowScopeModal] = useState(false);
   const [focusRequestNodeId, setFocusRequestNodeId] = useState<string | null>(null);
+  const [mainView, setMainView] = useState<IntelligenceMainView>("grafo");
+  const [selectedDiagnosticId, setSelectedDiagnosticId] = useState<string | null>(null);
+
+  const perspectiveInsights = useMemo(
+    () => computePerspectiveInsights(graph, diagnosticViews, perspective),
+    [graph, diagnosticViews, perspective]
+  );
+
+  const legendNodes = useMemo(() => {
+    const allowed = PERSPECTIVE_META[perspective].entityTypes;
+    if (allowed.length === 0) return graph.nodes;
+    return graph.nodes.filter((n) => allowed.includes(n.entity_type));
+  }, [graph.nodes, perspective]);
+
+  const openDiagnosticsCount = useMemo(
+    () => diagnosticViews.filter((d) => d.validation_status !== "rejected").length,
+    [diagnosticViews]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -71,6 +104,41 @@ function PopIntelligenceWorkspace() {
       setFocusRequestNodeId(nodeId);
     },
     [selectNode]
+  );
+
+  const handleFocusNodeFromDiagnostic = useCallback(
+    (nodeId: string) => {
+      setMainView("grafo");
+      handleFocusNode(nodeId);
+    },
+    [handleFocusNode]
+  );
+
+  const handleOpenDiagnostic = useCallback((diagnosticId: string) => {
+    setSelectedDiagnosticId(diagnosticId);
+    setMainView("diagnosticos");
+  }, []);
+
+  const handleGenerateDiagnostics = useCallback(() => {
+    setMainView("diagnosticos");
+    void runDiagnostics();
+  }, [runDiagnostics]);
+
+  const handleDiagnoseProcedure = useCallback(
+    (popiId: string) => {
+      setMainView("diagnosticos");
+      void runDiagnostics({ focusPopiId: popiId });
+    },
+    [runDiagnostics]
+  );
+
+  const handleHighlightDiagnostic = useCallback(
+    (view: DiagnosticView) => {
+      resetFilters();
+      setMainView("grafo");
+      highlightNodes(view.related_nodes.map((n) => n.id));
+    },
+    [resetFilters, highlightNodes]
   );
 
   const handleToggleLegendCategory = useCallback(
@@ -124,6 +192,19 @@ function PopIntelligenceWorkspace() {
         onCancelAnalysis={cancelAnalysis}
       />
 
+      <IntelligencePerspectiveBar
+        perspective={perspective}
+        onChangePerspective={setPerspective}
+        mainView={mainView}
+        onChangeMainView={setMainView}
+        openDiagnosticsCount={openDiagnosticsCount}
+        insights={perspectiveInsights}
+        onHighlightNodes={highlightNodes}
+        canGenerate={graph.metrics.analyzedProceduresCount > 0}
+        isRunning={progress.running}
+        onGenerateDiagnostics={handleGenerateDiagnostics}
+      />
+
       {/* Alerta de erro de processamento IA (se houver) */}
       {progress.error && (
         <div className="bg-rose-50 border-b border-rose-200 px-5 py-2 flex items-center justify-between gap-3 text-xs text-rose-800 shrink-0">
@@ -141,55 +222,77 @@ function PopIntelligenceWorkspace() {
         </div>
       )}
 
-      {/* Workspace central: Área B (esquerda) + Área C (grafo central) + Área D (direita) */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {!leftCollapsed && (
-          <IntelligenceFilterPanel
-            graph={graph}
-            secretarias={formSecretarias}
-            filters={filters}
-            setFilters={setFilters}
-            onResetFilters={resetFilters}
-            onFocusNode={handleFocusNode}
-            onCollapse={() => setLeftCollapsed(true)}
-          />
-        )}
-
-        <KnowledgeGraphCanvas
-          allNodes={graph.nodes}
-          subgraph={subgraph}
-          metrics={graph.metrics}
-          selectedNodeId={selectedNodeId}
-          selectedEdgeId={selectedEdgeId}
-          activeEntityTypes={filters.entityTypes}
-          leftCollapsed={leftCollapsed}
-          isFullscreen={isFullscreen}
-          isAnalyzing={progress.running}
-          onExpandLeftPanel={() => setLeftCollapsed(false)}
-          onToggleFullscreen={() => setIsFullscreen((v) => !v)}
-          onSelectNode={selectNode}
-          onSelectEdge={selectEdge}
-          onClearSelection={clearSelection}
-          onToggleLegendCategory={handleToggleLegendCategory}
-          onResetLegendCategories={handleResetLegendCategories}
-          onAnalyzeEmptyState={analyzePendingOrOutdatedPopis}
-          onOpenScopeModal={() => setShowScopeModal(true)}
-          focusRequestNodeId={focusRequestNodeId}
-          onFocusHandled={() => setFocusRequestNodeId(null)}
-        />
-
-        <IntelligenceDetailPanel
-          graph={graph}
-          selectedNode={selectedNode}
-          selectedEdge={selectedEdge}
-          onClose={clearSelection}
-          onSelectNode={handleFocusNode}
-          onSelectEdge={selectEdge}
-          onValidateRelation={validateRelation}
-          onValidateResolution={validateEntityResolution}
+      {mainView === "diagnosticos" ? (
+        <IntelligenceDiagnosticsPanel
+          views={diagnosticViews}
+          perspective={perspective}
+          selectedDiagnosticId={selectedDiagnosticId}
+          onSelectDiagnostic={setSelectedDiagnosticId}
+          isRunning={progress.running}
+          canGenerate={graph.metrics.analyzedProceduresCount > 0}
+          lastNote={lastDiagnosticsNote}
+          onGenerate={handleGenerateDiagnostics}
+          onHighlightInGraph={handleHighlightDiagnostic}
+          onFocusNode={handleFocusNodeFromDiagnostic}
+          onValidate={validateDiagnostic}
           onClearValidation={clearValidation}
         />
-      </div>
+      ) : (
+        // Workspace central: Área B (esquerda) + Área C (grafo central) + Área D (direita)
+        <div className="flex-1 flex overflow-hidden relative">
+          {!leftCollapsed && (
+            <IntelligenceFilterPanel
+              graph={graph}
+              secretarias={formSecretarias}
+              filters={filters}
+              setFilters={setFilters}
+              onResetFilters={resetFilters}
+              onFocusNode={handleFocusNode}
+              onCollapse={() => setLeftCollapsed(true)}
+            />
+          )}
+
+          <KnowledgeGraphCanvas
+            allNodes={legendNodes}
+            subgraph={subgraph}
+            metrics={graph.metrics}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            highlightActive={highlightNodeIds.length > 0}
+            activeEntityTypes={filters.entityTypes}
+            leftCollapsed={leftCollapsed}
+            isFullscreen={isFullscreen}
+            isAnalyzing={progress.running}
+            onExpandLeftPanel={() => setLeftCollapsed(false)}
+            onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+            onSelectNode={selectNode}
+            onSelectEdge={selectEdge}
+            onClearSelection={clearSelection}
+            onToggleLegendCategory={handleToggleLegendCategory}
+            onResetLegendCategories={handleResetLegendCategories}
+            onAnalyzeEmptyState={analyzePendingOrOutdatedPopis}
+            onOpenScopeModal={() => setShowScopeModal(true)}
+            focusRequestNodeId={focusRequestNodeId}
+            onFocusHandled={() => setFocusRequestNodeId(null)}
+          />
+
+          <IntelligenceDetailPanel
+            graph={graph}
+            selectedNode={selectedNode}
+            selectedEdge={selectedEdge}
+            onClose={clearSelection}
+            onSelectNode={handleFocusNode}
+            onSelectEdge={selectEdge}
+            onValidateRelation={validateRelation}
+            onValidateResolution={validateEntityResolution}
+            onClearValidation={clearValidation}
+            diagnosticViews={diagnosticViews}
+            diagnosticsRunning={progress.running}
+            onOpenDiagnostic={handleOpenDiagnostic}
+            onDiagnoseProcedure={handleDiagnoseProcedure}
+          />
+        </div>
+      )}
 
       {showScopeModal && (
         <IntelligenceScopeModal

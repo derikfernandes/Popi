@@ -1,5 +1,6 @@
 import type { POPI, POPIInput, POPIDocument } from "../types";
 import type {
+  DiagnosticContext,
   ExtractedPopiEntity,
   ExtractedPopiRelation,
   ImprovementSignal,
@@ -86,6 +87,28 @@ export async function resolveAndLinkKnowledge(params: {
     "/api/intelligence/resolve-and-link",
     {
       extractions: params.extractions,
+      customPrompt: params.customPrompt,
+    },
+    params.signal
+  );
+}
+
+export interface GenerateDiagnosticsResponse {
+  diagnostics: KgDiagnosticDoc[];
+  dropped: Record<string, number>;
+  model_used: string | null;
+  note?: string;
+}
+
+export async function generateOrganizationalDiagnostics(params: {
+  context: DiagnosticContext;
+  customPrompt?: string;
+  signal?: AbortSignal;
+}): Promise<GenerateDiagnosticsResponse> {
+  return postIntelligenceJson<GenerateDiagnosticsResponse>(
+    "/api/intelligence/diagnostics",
+    {
+      context: params.context,
       customPrompt: params.customPrompt,
     },
     params.signal
