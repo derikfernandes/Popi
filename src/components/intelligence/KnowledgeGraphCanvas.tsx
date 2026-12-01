@@ -54,6 +54,8 @@ interface KnowledgeGraphCanvasProps {
   metrics: IntelligenceMetrics;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  /** Há destaque múltiplo ativo (ex.: elementos de um diagnóstico) sem nó ou conexão selecionada. */
+  highlightActive?: boolean;
   activeEntityTypes: Set<KnowledgeEntityType>;
   leftCollapsed: boolean;
   isFullscreen: boolean;
@@ -92,6 +94,7 @@ function KnowledgeGraphCanvas({
   metrics,
   selectedNodeId,
   selectedEdgeId,
+  highlightActive = false,
   activeEntityTypes,
   leftCollapsed,
   isFullscreen,
@@ -216,11 +219,11 @@ function KnowledgeGraphCanvas({
   }, [focusRequestNodeId, graphData.nodes, onFocusHandled]);
 
   const hasFocusContext = Boolean(
-    selectedNodeId || selectedEdgeId || hoveredNodeId || hoveredEdgeId
+    selectedNodeId || selectedEdgeId || highlightActive || hoveredNodeId || hoveredEdgeId
   );
 
   const activeNeighborSet = useMemo(() => {
-    if (selectedNodeId || selectedEdgeId) {
+    if (selectedNodeId || selectedEdgeId || highlightActive) {
       return subgraph.highlightedNodeIds;
     }
     if (hoveredNodeId) {
@@ -239,6 +242,7 @@ function KnowledgeGraphCanvas({
   }, [
     selectedNodeId,
     selectedEdgeId,
+    highlightActive,
     hoveredNodeId,
     hoveredEdgeId,
     subgraph.highlightedNodeIds,
@@ -246,7 +250,7 @@ function KnowledgeGraphCanvas({
   ]);
 
   const activeEdgeSet = useMemo(() => {
-    if (selectedNodeId || selectedEdgeId) {
+    if (selectedNodeId || selectedEdgeId || highlightActive) {
       return subgraph.highlightedEdgeIds;
     }
     if (hoveredNodeId) {
@@ -265,6 +269,7 @@ function KnowledgeGraphCanvas({
   }, [
     selectedNodeId,
     selectedEdgeId,
+    highlightActive,
     hoveredNodeId,
     hoveredEdgeId,
     subgraph.highlightedEdgeIds,

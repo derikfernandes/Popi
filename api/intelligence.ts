@@ -4,7 +4,6 @@ import { buildExtractPopiPrompt } from "../src/constants/intelligencePromptGuide
 import {
   KNOWLEDGE_ENTITY_TYPES,
   KNOWLEDGE_RELATION_TYPES,
-  type DiagnosticCategory,
   type EvidenceItem,
   type ExtractedPopiEntity,
   type ExtractedPopiRelation,
@@ -15,6 +14,7 @@ import {
   type KnowledgeEntityType,
   type PopiIntelligenceDoc,
 } from "../src/types/intelligence.js";
+import { coerceDiagnosticCategory, registerDiagnosticsRoute } from "./intelligenceDiagnostics.js";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -35,40 +35,6 @@ export interface VertexIntelligenceDeps {
   ) => Promise<{ text: string; modelUsed?: string }>;
   getVertexAccessToken: () => Promise<string>;
   renderPrompt: (template: string, values: Record<string, any>) => string;
-}
-
-const VALID_DIAGNOSTIC_CATEGORIES = new Set<DiagnosticCategory>([
-  "duplicidade",
-  "contradicao",
-  "dependencia_excessiva",
-  "concentracao_responsabilidade",
-  "gargalo_recorrente",
-  "ausencia_controle",
-  "risco_compartilhado",
-  "oportunidade_automacao",
-  "oportunidade_integracao",
-  "oportunidade_padronizacao",
-  "lacuna_documental",
-]);
-
-function coerceDiagnosticCategory(raw: unknown): DiagnosticCategory {
-  const norm = normalizePlainText(String(raw || "")).replace(/\s+/g, "_");
-  if (VALID_DIAGNOSTIC_CATEGORIES.has(norm as DiagnosticCategory)) {
-    return norm as DiagnosticCategory;
-  }
-  if (norm.includes("duplic") || norm.includes("redund")) return "duplicidade";
-  if (norm.includes("contrad") || norm.includes("conflit")) return "contradicao";
-  if (norm.includes("depend")) return "dependencia_excessiva";
-  if (norm.includes("concentra") || norm.includes("responsab")) return "concentracao_responsabilidade";
-  if (norm.includes("gargalo") || norm.includes("atraso")) return "gargalo_recorrente";
-  if (norm.includes("control")) return "ausencia_controle";
-  if (norm.includes("risco")) return "risco_compartilhado";
-  if (norm.includes("integrac") || norm.includes("api") || norm.includes("sistem")) {
-    return "oportunidade_integracao";
-  }
-  if (norm.includes("padroniz")) return "oportunidade_padronizacao";
-  if (norm.includes("lacuna")) return "lacuna_documental";
-  return "oportunidade_automacao";
 }
 
 const extractPopiSchema = {
@@ -782,6 +748,8 @@ export function registerIntelligenceRoutes(
   app: Express,
   deps: VertexIntelligenceDeps
 ): void {
+  registerDiagnosticsRoute(app, { generateContentWithFallback: deps.generateContentWithFallback });
+
   // 1. Extrai entidades e relacionamentos de UM procedimento real
   app.post("/api/intelligence/extract-popi", async (req, res) => {
     try {
@@ -1177,6 +1145,8 @@ export function registerIntelligenceRoutes(
             confidence,
             confidence_level: confidenceToLevel(confidence),
             analyzed_at: nowIso,
+            origin_kind: "inferred",
+            generated_by: "resolve_and_link",
           });
         }
       }
