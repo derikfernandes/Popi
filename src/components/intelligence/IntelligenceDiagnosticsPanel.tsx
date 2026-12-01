@@ -12,6 +12,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { Link } from "../../router";
+import IntelligenceAreaSelector, { type DiagnosticScopeSummary } from "./IntelligenceAreaSelector";
+import type { DiagnosticScope, DiagnosticScopeOptions } from "../../utils/organizationalDiagnostics";
 import { ROUTES } from "../../constants/routes";
 import {
   DIAGNOSTIC_CATEGORIES,
@@ -36,6 +38,9 @@ interface IntelligenceDiagnosticsPanelProps {
   isRunning: boolean;
   canGenerate: boolean;
   lastNote: string | null;
+  scope: DiagnosticScopeSummary & { popiIds: Set<string> };
+  scopeOptions: DiagnosticScopeOptions;
+  onChangeScope: (scope: DiagnosticScope) => void;
   onGenerate: () => void;
   onHighlightInGraph: (view: DiagnosticView) => void;
   onFocusNode: (nodeId: string) => void;
@@ -100,6 +105,9 @@ function IntelligenceDiagnosticsPanel({
   isRunning,
   canGenerate,
   lastNote,
+  scope,
+  scopeOptions,
+  onChangeScope,
   onGenerate,
   onHighlightInGraph,
   onFocusNode,
@@ -119,6 +127,7 @@ function IntelligenceDiagnosticsPanel({
   const filtered = useMemo(
     () =>
       views.filter((v) => {
+        if (scope.active && !v.related_popis.every((p) => scope.popiIds.has(p.id))) return false;
         if (statusFilter === "abertos" && v.validation_status === "rejected") return false;
         if (statusFilter === "validated" && v.validation_status !== "validated") return false;
         if (statusFilter === "rejected" && v.validation_status !== "rejected") return false;
@@ -128,7 +137,7 @@ function IntelligenceDiagnosticsPanel({
         if (perspectiveActive && !v.perspectives.includes(perspective)) return false;
         return true;
       }),
-    [views, statusFilter, categoryFilter, severityFilter, originFilter, perspectiveActive, perspective]
+    [views, scope, statusFilter, categoryFilter, severityFilter, originFilter, perspectiveActive, perspective]
   );
 
   const selected = useMemo(
@@ -151,6 +160,13 @@ function IntelligenceDiagnosticsPanel({
   return (
     <div className="flex-1 flex overflow-hidden bg-slate-50" data-testid="intelligence-diagnostics-panel">
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <IntelligenceAreaSelector
+          scope={scope}
+          options={scopeOptions}
+          onChange={onChangeScope}
+          onGenerate={onGenerate}
+          isRunning={isRunning}
+        />
         <div className="bg-white border-b border-slate-200 px-4 lg:px-6 py-2.5 flex flex-wrap items-center gap-2 shrink-0">
           <select
             aria-label="Filtrar por situação"
@@ -209,7 +225,7 @@ function IntelligenceDiagnosticsPanel({
             </label>
           )}
           <span className="ml-auto text-xs text-slate-500 font-medium">
-            {filtered.length} de {views.length} diagnóstico(s)
+            {filtered.length} de {views.length} diagnóstico(s){scope.active ? " · filtrado pela área" : ""}
           </span>
         </div>
 
@@ -248,7 +264,9 @@ function IntelligenceDiagnosticsPanel({
             </div>
           ) : filtered.length === 0 ? (
             <p className="text-sm text-slate-500 text-center mt-10">
-              Nenhum diagnóstico corresponde aos filtros selecionados.
+              {scope.active
+                ? `Nenhum diagnóstico para a área escolhida (${scope.label}) com os filtros atuais. Use "Gerar para esta área" para criar um.`
+                : "Nenhum diagnóstico corresponde aos filtros selecionados."}
             </p>
           ) : (
             filtered.map((view) => {

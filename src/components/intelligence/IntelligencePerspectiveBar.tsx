@@ -20,6 +20,7 @@ interface IntelligencePerspectiveBarProps {
   canGenerate: boolean;
   isRunning: boolean;
   onGenerateDiagnostics: () => void;
+  scopeLabel?: string;
 }
 
 function IntelligencePerspectiveBar({
@@ -33,6 +34,7 @@ function IntelligencePerspectiveBar({
   canGenerate,
   isRunning,
   onGenerateDiagnostics,
+  scopeLabel,
 }: IntelligencePerspectiveBarProps) {
   const meta = PERSPECTIVE_META[perspective];
 
@@ -113,7 +115,7 @@ function IntelligencePerspectiveBar({
             disabled={!canGenerate || isRunning}
             title={
               canGenerate
-                ? "Gera o diagnóstico organizacional com IA a partir dos procedimentos analisados"
+                ? `Gera o diagnóstico organizacional com IA para: ${scopeLabel || "todas as áreas visíveis"}`
                 : "Analise ao menos um procedimento para gerar diagnósticos"
             }
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"

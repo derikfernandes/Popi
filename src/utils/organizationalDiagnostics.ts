@@ -1,5 +1,8 @@
 import type { POPI } from "../types";
-import { getPerspectivesForCategory } from "../constants/intelligencePerspectives";
+import {
+  MAX_DIAGNOSTIC_SECRETARIAS,
+  getPerspectivesForCategory,
+} from "../constants/intelligencePerspectives";
 import type {
   AssembledKnowledgeGraph,
   DiagnosticCategory,
@@ -14,13 +17,16 @@ import type {
   GraphEdge,
   GraphNode,
   HumanValidationStatus,
+  KgCrossRelationDoc,
   KgDiagnosticDoc,
+  KgEntityResolutionDoc,
   KgValidationDoc,
   KnowledgeEntityType,
   PopiIntelligenceDoc,
   RelationOriginKind,
 } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
+import { assembleKnowledgeGraph } from "./knowledgeGraph";
 
 const MAX_SIGNALS_TOTAL = 40;
 const MAX_SIGNALS_PER_CATEGORY = 6;
@@ -734,4 +740,142 @@ export function buildDiagnosticViews(params: BuildDiagnosticViewsParams): Diagno
       a.doc.title.localeCompare(b.doc.title, "pt-BR")
   );
   return views;
+}
+
+/** Área escolhida para o diagnóstico: secretarias (até o limite) e, opcionalmente, categoria da rotina. */
+export interface DiagnosticScope {
+  secretariaIds: string[];
+  routineCategory: string;
+}
+
+export const EMPTY_DIAGNOSTIC_SCOPE: DiagnosticScope = { secretariaIds: [], routineCategory: "" };
+
+export function isDiagnosticScopeActive(scope: DiagnosticScope): boolean {
+  return scope.secretariaIds.length > 0 || Boolean(scope.routineCategory);
+}
+
+export interface ResolvedDiagnosticScope {
+  active: boolean;
+  /** POPIs ativos (não arquivados) dentro da área, entre os visíveis ao usuário. */
+  popis: POPI[];
+  popiIds: Set<string>;
+  label: string;
+}
+
+/** Restringe os POPIs visíveis à área escolhida e descreve a área em português. */
+export function resolveDiagnosticScope(
+  visiblePopis: POPI[],
+  scope: DiagnosticScope
+): ResolvedDiagnosticScope {
+  const secretariaIds = scope.secretariaIds.slice(0, MAX_DIAGNOSTIC_SECRETARIAS);
+  const active = secretariaIds.length > 0 || Boolean(scope.routineCategory);
+  const popis = visiblePopis.filter(
+    (p) =>
+      p.status !== "arquivado" &&
+      (secretariaIds.length === 0 || secretariaIds.includes(p.secretaria_id)) &&
+      (!scope.routineCategory || p.routine_category === scope.routineCategory)
+  );
+
+  if (!active) {
+    return {
+      active,
+      popis,
+      popiIds: new Set(popis.map((p) => p.id)),
+      label: "Todas as áreas visíveis",
+    };
+  }
+
+  const names = new Map<string, string>();
+  for (const p of visiblePopis) names.set(p.secretaria_id, p.secretaria_name);
+  const parts: string[] = [];
+  if (secretariaIds.length > 0) {
+    parts.push(secretariaIds.map((id) => names.get(id) || id).join(", "));
+  }
+  if (scope.routineCategory) parts.push(`Rotina: ${scope.routineCategory}`);
+  return {
+    active,
+    popis,
+    popiIds: new Set(popis.map((p) => p.id)),
+    label: parts.join(" · "),
+  };
+}
+
+export interface BuildScopedDiagnosticContextParams {
+  /** Grafo completo dos POPIs visíveis (usado quando não há área escolhida ou há foco). */
+  fullGraph: AssembledKnowledgeGraph;
+  visiblePopis: POPI[];
+  extractions: Record<string, PopiIntelligenceDoc>;
+  resolutions: KgEntityResolutionDoc[];
+  crossRelations: KgCrossRelationDoc[];
+  validations: Record<string, KgValidationDoc>;
+  scope: DiagnosticScope;
+  focusPopiId?: string | null;
+}
+
+/**
+ * Monta o contexto do diagnóstico usando somente os POPIs da área escolhida: o grafo é remontado
+ * apenas com esses procedimentos, de modo que entidades, relações e evidências de outras áreas
+ * nunca entram no contexto enviado à IA. O diagnóstico focado em um procedimento ignora a área.
+ */
+export function buildScopedDiagnosticContext(
+  params: BuildScopedDiagnosticContextParams
+): { context: DiagnosticContext; resolved: ResolvedDiagnosticScope } {
+  const { fullGraph, visiblePopis, extractions, scope } = params;
+  const focusPopiId = params.focusPopiId || null;
+  const resolved = resolveDiagnosticScope(visiblePopis, focusPopiId ? EMPTY_DIAGNOSTIC_SCOPE : scope);
+
+  if (!resolved.active) {
+    return {
+      resolved,
+      context: buildDiagnosticContext({ graph: fullGraph, extractions, visiblePopis, focusPopiId }),
+    };
+  }
+
+  const scopedGraph = assembleKnowledgeGraph({
+    visiblePopis: resolved.popis,
+    extractions,
+    resolutions: params.resolutions,
+    crossRelations: params.crossRelations,
+    validations: params.validations,
+  });
+  return {
+    resolved,
+    context: buildDiagnosticContext({
+      graph: scopedGraph,
+      extractions,
+      visiblePopis: resolved.popis,
+      focusPopiId: null,
+    }),
+  };
+}
+
+export interface DiagnosticScopeOptions {
+  secretarias: Array<{ id: string; name: string; popiCount: number; analyzedCount: number }>;
+  categories: string[];
+}
+
+/** Opções de área disponíveis, calculadas somente sobre os POPIs visíveis ao usuário. */
+export function buildDiagnosticScopeOptions(
+  visiblePopis: POPI[],
+  extractions: Record<string, PopiIntelligenceDoc>
+): DiagnosticScopeOptions {
+  const bySec = new Map<string, { id: string; name: string; popiCount: number; analyzedCount: number }>();
+  const categories = new Set<string>();
+  for (const p of visiblePopis) {
+    if (p.status === "arquivado") continue;
+    const entry = bySec.get(p.secretaria_id) || {
+      id: p.secretaria_id,
+      name: p.secretaria_name,
+      popiCount: 0,
+      analyzedCount: 0,
+    };
+    entry.popiCount++;
+    if (extractions[p.id]) entry.analyzedCount++;
+    bySec.set(p.secretaria_id, entry);
+    if (p.routine_category?.trim()) categories.add(p.routine_category.trim());
+  }
+  return {
+    secretarias: Array.from(bySec.values()).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+    categories: Array.from(categories).sort((a, b) => a.localeCompare(b, "pt-BR")),
+  };
 }

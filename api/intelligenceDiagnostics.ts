@@ -3,6 +3,7 @@ import { Type } from "@google/genai";
 import { buildDiagnosticsPrompt } from "../src/constants/intelligencePromptGuide.js";
 import {
   DIAGNOSTIC_CATEGORIES,
+  MAX_DIAGNOSTIC_SECRETARIAS,
 } from "../src/constants/intelligencePerspectives.js";
 import type {
   DiagnosticCategory,
@@ -33,8 +34,7 @@ export interface DiagnosticsRouteDeps {
 
 const VALID_DIAGNOSTIC_CATEGORIES = new Set<DiagnosticCategory>(DIAGNOSTIC_CATEGORIES);
 
-/** Máximo de secretarias por diagnóstico: acima disso o `scope_key` deixa de ser consultável por usuários comuns. */
-export const MAX_DIAGNOSTIC_SECRETARIAS = 3;
+export { MAX_DIAGNOSTIC_SECRETARIAS };
 const MAX_DIAGNOSTICS_PER_RUN = 25;
 const MAX_CONTEXT_POPIS = 80;
 const MAX_CONTEXT_NODES = 250;

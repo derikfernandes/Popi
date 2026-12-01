@@ -57,6 +57,9 @@ function PopIntelligenceWorkspace() {
     runDiagnostics,
     validateDiagnostic,
     lastDiagnosticsNote,
+    diagnosticScope,
+    diagnosticScopeOptions,
+    setDiagnosticScope,
   } = usePopIntelligence();
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -203,6 +206,7 @@ function PopIntelligenceWorkspace() {
         canGenerate={graph.metrics.analyzedProceduresCount > 0}
         isRunning={progress.running}
         onGenerateDiagnostics={handleGenerateDiagnostics}
+        scopeLabel={diagnosticScope.label}
       />
 
       {/* Alerta de erro de processamento IA (se houver) */}
@@ -231,6 +235,9 @@ function PopIntelligenceWorkspace() {
           isRunning={progress.running}
           canGenerate={graph.metrics.analyzedProceduresCount > 0}
           lastNote={lastDiagnosticsNote}
+          scope={diagnosticScope}
+          scopeOptions={diagnosticScopeOptions}
+          onChangeScope={setDiagnosticScope}
           onGenerate={handleGenerateDiagnostics}
           onHighlightInGraph={handleHighlightDiagnostic}
           onFocusNode={handleFocusNodeFromDiagnostic}

@@ -20,8 +20,12 @@ import {
   projectFilteredGraph,
 } from "../src/utils/knowledgeGraph";
 import {
+  EMPTY_DIAGNOSTIC_SCOPE,
   buildDiagnosticContext,
+  buildDiagnosticScopeOptions,
   buildDiagnosticViews,
+  buildScopedDiagnosticContext,
+  resolveDiagnosticScope,
 } from "../src/utils/organizationalDiagnostics";
 import { computePerspectiveInsights, findRisksWithoutControl } from "../src/utils/perspectiveInsights";
 import { registerIntelligenceRoutes } from "../api/intelligence";
@@ -179,6 +183,88 @@ async function runTests() {
   assert.ok(!serializedContext.includes("(p4)"), "Nenhuma evidência restrita no contexto");
   const saudeImpacto = saudeContext.signals.find((s) => s.category === "impacto_alteracao" && /SEI/.test(s.summary))!;
   assert.equal(saudeImpacto.popi_refs.length, 3, "Impacto do SEI considera só os procedimentos visíveis");
+
+  console.log("3b. Área escolhida para o diagnóstico (secretaria e categoria da rotina)...");
+  const scopeParams = {
+    fullGraph: graph,
+    visiblePopis: fx.popis,
+    extractions: fx.extractions,
+    resolutions: [],
+    crossRelations: [fx.redundancy],
+    validations: {},
+  };
+  const options = buildDiagnosticScopeOptions(fx.popis, fx.extractions);
+  assert.deepEqual(
+    options.secretarias.map((s) => [s.id, s.popiCount, s.analyzedCount]),
+    [
+      ["sec-gestao", 1, 1],
+      ["sec-saude", 3, 3],
+    ]
+  );
+  assert.deepEqual(options.categories, ["Atendimento"]);
+
+  const noScope = buildScopedDiagnosticContext({ ...scopeParams, scope: EMPTY_DIAGNOSTIC_SCOPE });
+  assert.equal(noScope.resolved.active, false);
+  assert.equal(noScope.resolved.label, "Todas as áreas visíveis");
+  assert.equal(noScope.context.popis.length, context.popis.length, "Sem área = escopo geral");
+
+  const saudeScope = buildScopedDiagnosticContext({
+    ...scopeParams,
+    scope: { secretariaIds: ["sec-saude"], routineCategory: "" },
+  });
+  assert.equal(saudeScope.resolved.active, true);
+  assert.equal(saudeScope.resolved.label, "Saúde");
+  assert.equal(saudeScope.resolved.popis.length, 3);
+  assert.ok(!saudeScope.context.popis.some((p) => p.popi_id === "p4"), "Só POPIs da área vão para a IA");
+  const saudeSerialized = JSON.stringify(saudeScope.context);
+  assert.ok(!saudeSerialized.includes("Liquidação") && !saudeSerialized.includes("(p4)"));
+  const scopedSei = saudeScope.context.signals.find(
+    (s) => s.category === "impacto_alteracao" && /SEI/.test(s.summary)
+  )!;
+  assert.equal(scopedSei.popi_refs.length, 3, "Contagens refletem apenas a área");
+  assert.ok(
+    saudeScope.context.signals.every((s) => s.popi_refs.length > 0),
+    "Indícios existem somente com POPIs da área"
+  );
+  assert.ok(
+    saudeScope.context.signals.some((s) => s.kind === "relacao_redundancia"),
+    "Relações transversais internas à área são mantidas"
+  );
+
+  const gestaoScope = buildScopedDiagnosticContext({
+    ...scopeParams,
+    scope: { secretariaIds: ["sec-gestao"], routineCategory: "" },
+  });
+  assert.equal(gestaoScope.context.popis.every((p) => p.popi_id === "p4"), true);
+  assert.equal(
+    gestaoScope.context.signals.some((s) => s.kind === "relacao_redundancia"),
+    false,
+    "Relação transversal que depende de POPI fora da área não entra"
+  );
+
+  const categoryOther = resolveDiagnosticScope(fx.popis, { secretariaIds: [], routineCategory: "Outra" });
+  assert.equal(categoryOther.popis.length, 0);
+  assert.equal(categoryOther.label, "Rotina: Outra");
+  const categoryMatch = resolveDiagnosticScope(fx.popis, {
+    secretariaIds: ["sec-saude"],
+    routineCategory: "Atendimento",
+  });
+  assert.equal(categoryMatch.popis.length, 3);
+  assert.equal(categoryMatch.label, "Saúde · Rotina: Atendimento");
+
+  const capped = resolveDiagnosticScope(fx.popis, {
+    secretariaIds: ["sec-saude", "sec-gestao", "sec-a", "sec-b"],
+    routineCategory: "",
+  });
+  assert.equal(capped.popis.length, 4, "Limite de secretarias por área é respeitado");
+
+  const focusIgnoresScope = buildScopedDiagnosticContext({
+    ...scopeParams,
+    scope: { secretariaIds: ["sec-gestao"], routineCategory: "" },
+    focusPopiId: "p1",
+  });
+  assert.ok(focusIgnoresScope.context.focus_popi_ref, "Diagnóstico focado ignora a área escolhida");
+  assert.equal(focusIgnoresScope.resolved.active, false);
 
   console.log("4. Sanitização da resposta da IA: referências fechadas, evidências reais e escopo...");
   const refOf = (popiId: string) => context.popis.find((p) => p.popi_id === popiId)!.ref;

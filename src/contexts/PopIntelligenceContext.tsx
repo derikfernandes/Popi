@@ -47,7 +47,16 @@ import type {
   ProjectedSubgraph,
 } from "../types/intelligence";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
-import { buildDiagnosticContext, buildDiagnosticViews } from "../utils/organizationalDiagnostics";
+import {
+  EMPTY_DIAGNOSTIC_SCOPE,
+  buildDiagnosticScopeOptions,
+  buildDiagnosticViews,
+  buildScopedDiagnosticContext,
+  resolveDiagnosticScope,
+  type DiagnosticScope,
+  type DiagnosticScopeOptions,
+} from "../utils/organizationalDiagnostics";
+import { MAX_DIAGNOSTIC_SECRETARIAS } from "../constants/intelligencePerspectives";
 import { computePopiContentHash, evaluatePopiIndexStatus } from "../utils/contentHash";
 import {
   buildDeterministicFirestoreId,
@@ -100,6 +109,16 @@ interface PopIntelligenceContextValue {
     note?: string
   ) => Promise<void>;
   lastDiagnosticsNote: string | null;
+  diagnosticScope: DiagnosticScope & {
+    active: boolean;
+    label: string;
+    popiCount: number;
+    analyzedCount: number;
+    popiIds: Set<string>;
+    maxSecretarias: number;
+  };
+  diagnosticScopeOptions: DiagnosticScopeOptions;
+  setDiagnosticScope: (scope: DiagnosticScope) => void;
 
   // Execução de IA e curadoria humana
   progress: AnalysisProgressState;
@@ -166,6 +185,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [highlightNodeIds, setHighlightNodeIds] = useState<string[]>([]);
   const [lastDiagnosticsNote, setLastDiagnosticsNote] = useState<string | null>(null);
+  const [scopeSelection, setScopeSelection] = useState<DiagnosticScope>(EMPTY_DIAGNOSTIC_SCOPE);
 
   const [progress, setProgress] = useState<AnalysisProgressState>({
     running: false,
@@ -300,6 +320,42 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     () => ({ nodeId: selectedNodeId, edgeId: selectedEdgeId, highlightNodeIds }),
     [selectedNodeId, selectedEdgeId, highlightNodeIds]
   );
+
+  const diagnosticScopeOptions = useMemo(
+    () => buildDiagnosticScopeOptions(visiblePopis, extractions),
+    [visiblePopis, extractions]
+  );
+
+  // Descarta secretarias ou categoria que deixaram de estar visíveis ao usuário
+  const effectiveScope = useMemo<DiagnosticScope>(() => {
+    const visibleSecretarias = new Set(diagnosticScopeOptions.secretarias.map((s) => s.id));
+    return {
+      secretariaIds: scopeSelection.secretariaIds.filter((id) => visibleSecretarias.has(id)),
+      routineCategory: diagnosticScopeOptions.categories.includes(scopeSelection.routineCategory)
+        ? scopeSelection.routineCategory
+        : "",
+    };
+  }, [scopeSelection, diagnosticScopeOptions]);
+
+  const diagnosticScope = useMemo(() => {
+    const resolved = resolveDiagnosticScope(visiblePopis, effectiveScope);
+    return {
+      ...effectiveScope,
+      active: resolved.active,
+      label: resolved.label,
+      popiCount: resolved.popis.length,
+      analyzedCount: resolved.popis.filter((p) => Boolean(extractions[p.id])).length,
+      popiIds: resolved.popiIds,
+      maxSecretarias: MAX_DIAGNOSTIC_SECRETARIAS,
+    };
+  }, [visiblePopis, effectiveScope, extractions]);
+
+  const setDiagnosticScope = useCallback((next: DiagnosticScope) => {
+    setScopeSelection({
+      secretariaIds: Array.from(new Set(next.secretariaIds)).slice(0, MAX_DIAGNOSTIC_SECRETARIAS),
+      routineCategory: next.routineCategory,
+    });
+  }, []);
 
   const diagnosticViews = useMemo<DiagnosticView[]>(
     () =>
@@ -737,17 +793,23 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       if (!userProfile || progress.running) return;
       const focusPopiId = options?.focusPopiId || null;
 
-      const context = buildDiagnosticContext({
-        graph,
-        extractions: extractionsRef.current,
+      const { context, resolved: resolvedScope } = buildScopedDiagnosticContext({
+        fullGraph: graph,
         visiblePopis,
+        extractions: extractionsRef.current,
+        resolutions: resolutionsRef.current,
+        crossRelations: crossRelationsRef.current,
+        validations: validationsRef.current,
+        scope: effectiveScope,
         focusPopiId,
       });
 
       if (context.coverage.analyzed_popis === 0) {
         setProgress((prev) => ({
           ...prev,
-          error: "Analise ao menos um procedimento antes de gerar o diagnóstico organizacional.",
+          error: resolvedScope.active
+            ? `Nenhum procedimento analisado na área escolhida (${resolvedScope.label}). Analise os procedimentos dessa área antes de gerar o diagnóstico.`
+            : "Analise ao menos um procedimento antes de gerar o diagnóstico organizacional.",
         }));
         return;
       }
@@ -765,7 +827,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         totalCount: 1,
         currentLabel: focusPopiId
           ? "Gerando diagnóstico do procedimento selecionado..."
-          : `Gerando diagnóstico organizacional a partir de ${context.signals.length} indício(s)...`,
+          : `Gerando diagnóstico de ${resolvedScope.label} a partir de ${context.signals.length} indício(s)...`,
         error: null,
       });
 
@@ -790,6 +852,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
           const sameScope =
             d.generated_by === "diagnostics" &&
             (d.focus_popi_id || null) === focusPopiId &&
+            (focusPopiId || !resolvedScope.active ||
+              d.source_popi_ids.every((id) => resolvedScope.popiIds.has(id))) &&
             !validationsNow[d.id];
           if (sameScope) {
             staleIds.push(d.id);
@@ -863,7 +927,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [userProfile, progress.running, graph, visiblePopis, ensurePromptsLoaded]
+    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded]
   );
 
   const validateDiagnostic = useCallback(
@@ -985,6 +1049,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       runDiagnostics,
       validateDiagnostic,
       lastDiagnosticsNote,
+      diagnosticScope,
+      diagnosticScopeOptions,
+      setDiagnosticScope,
       progress,
       dismissProgressError,
       cancelAnalysis,
@@ -1019,6 +1086,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       runDiagnostics,
       validateDiagnostic,
       lastDiagnosticsNote,
+      diagnosticScope,
+      diagnosticScopeOptions,
+      setDiagnosticScope,
       progress,
       dismissProgressError,
       cancelAnalysis,

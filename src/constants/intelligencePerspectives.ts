@@ -240,3 +240,9 @@ export function getPerspectivesForCategory(category: DiagnosticCategory): Perspe
     (id) => id !== "geral" && PERSPECTIVE_META[id].diagnosticCategories.includes(category)
   );
 }
+
+/**
+ * Máximo de secretarias por diagnóstico (e por área escolhida). Acima disso o `scope_key`
+ * deixa de ser consultável por usuários comuns, conforme `buildAllowedScopeKeys`.
+ */
+export const MAX_DIAGNOSTIC_SECRETARIAS = 3;
