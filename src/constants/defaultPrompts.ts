@@ -1,3 +1,5 @@
+import { buildExtractPopiPrompt } from "./intelligencePromptGuide";
+
 export interface AIPromptTemplate {
   id: string;
   name: string;
@@ -378,21 +380,7 @@ Por favor, faça um diagnóstico crítico detalhado e estruture a resposta no se
     placeholders: [
       { name: "popi_context", description: "Contexto consolidado do POPI (metadados, 17 perguntas e documento gerado)." }
     ],
-    defaultTemplate: `Você é um arquiteto de conhecimento organizacional e gestão pública especialista em análise semântica de Procedimentos Operacionais Padrão (POPs).
-
-Analise rigorosamente os dados reais do procedimento abaixo e extraia o conhecimento estruturado para o Grafo de Conhecimento Organizacional (POP Intelligence).
-
-DADOS DO PROCEDIMENTO:
-{{popi_context}}
-
-REGRAS OBRIGATÓRIAS:
-1. NÃO invente sistemas, setores, leis, cargos ou fatos inexistentes no texto. Extraia apenas o que estiver fundamentado no procedimento.
-2. NÃO cite nomes próprios de pessoas físicas ou servidores; converta sempre para cargos, funções ou setores institucionais.
-3. Extraia entidades relevantes nas categorias: processo, atividade, setor, cargo, responsabilidade, sistema, documento, legislacao, dado, risco, controle, indicador, entrada_saida (com subtype 'entrada' ou 'saida').
-4. Use 'THIS_POPI' nas relações para conectar o procedimento às entidades extraídas e relacione entidades entre si quando aplicável.
-5. Diferencie 'documented' (explícito no POPI) de 'inferred' (deduzido semanticamente pela IA).
-6. Forneça 'source_field' e 'evidence_snippet' fiel para cada entidade e relação.
-7. Retorne estritamente o JSON definido pelo schema.`
+    defaultTemplate: buildExtractPopiPrompt("{{popi_context}}")
   },
   {
     id: "intelligence-resolve-and-link",
