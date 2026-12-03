@@ -14,7 +14,9 @@ import {
 import { inspectFirestoreStructure } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.js";
 import {
   loadExistingCatalog,
+  listSnapshotSummaries,
   upsertCatalogDocuments,
+  writeArchitectureSnapshot,
   writeScanRun,
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import { reconcileCatalog } from "../src/modules/data-architecture/core/discovery/reconciler.js";
@@ -25,9 +27,18 @@ import {
   applyFieldSuggestionsToCatalog,
   buildSanitizedArchitectureDigest,
 } from "../src/modules/data-architecture/core/ai/semanticEnrichment.js";
+import {
+  buildSnapshotPayload,
+  diffSnapshots,
+  type ArchitectureSnapshotPayload,
+} from "../src/modules/data-architecture/core/versioning/snapshotDiff.js";
 import { VertexSemanticEnricher } from "../src/modules/data-architecture/adapters/vertex-ai/vertexSemanticEnricher.js";
 import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.js";
-import { scanRunId, glossaryTermId } from "../src/modules/data-architecture/core/model/stableIds.js";
+import {
+  scanRunId,
+  glossaryTermId,
+  snapshotId,
+} from "../src/modules/data-architecture/core/model/stableIds.js";
 import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.js";
 import type { DaScanRunDoc } from "../src/modules/data-architecture/core/model/metadata.types.js";
 
@@ -447,6 +458,83 @@ export function registerDataArchitectureRoutes(
       } catch (err: any) {
         console.error("[data-architecture] enrich-semantics error:", err);
         res.status(500).json({ error: err?.message || "Falha no enriquecimento semântico" });
+      }
+    }
+  );
+
+  app.post(
+    "/api/data-architecture/snapshot",
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const admin = getGuardedAdmin({
+          catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
+        });
+        const catalog = await loadExistingCatalog(admin.db);
+        if (!catalog.entities.length && !catalog.fields.length) {
+          res.status(400).json({
+            error: "Catálogo vazio. Execute um scan antes de publicar snapshot.",
+          });
+          return;
+        }
+
+        const previous = await listSnapshotSummaries(admin.db);
+        const nextVersion = (previous[0]?.version || 0) + 1;
+        const createdAt = new Date().toISOString();
+        const id = snapshotId(nextVersion, createdAt);
+        const label =
+          typeof req.body?.label === "string" && req.body.label.trim()
+            ? req.body.label.trim().slice(0, 120)
+            : null;
+
+        const payload = buildSnapshotPayload({
+          version: nextVersion,
+          created_at: createdAt,
+          label,
+          entities: catalog.entities,
+          fields: catalog.fields,
+          relationships: catalog.relationships,
+          issues: catalog.issues,
+        });
+
+        let diff_from_previous: Record<string, unknown> | null = null;
+        const prevPayload = previous[0]?.payload
+          ? (previous[0].payload as unknown as ArchitectureSnapshotPayload)
+          : null;
+        if (prevPayload && prevPayload.entities && prevPayload.fields) {
+          diff_from_previous = diffSnapshots(
+            prevPayload,
+            payload
+          ) as unknown as Record<string, unknown>;
+        }
+
+        const written = await writeArchitectureSnapshot(admin, {
+          id,
+          version: nextVersion,
+          created_at: createdAt,
+          created_by: req.daUser!.uid,
+          created_by_email: req.daUser!.email || null,
+          label,
+          metrics: payload.metrics,
+          diff_from_previous,
+          payload: payload as unknown as Record<string, unknown>,
+        });
+
+        res.json({
+          ok: true,
+          snapshot: {
+            id: written.id,
+            version: nextVersion,
+            created_at: createdAt,
+            label,
+            chunked: written.chunked,
+            metrics: payload.metrics,
+            has_diff: !!diff_from_previous,
+          },
+        });
+      } catch (err: any) {
+        console.error("[data-architecture] snapshot error:", err);
+        res.status(500).json({ error: err?.message || "Falha ao publicar snapshot" });
       }
     }
   );

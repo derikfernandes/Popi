@@ -1,0 +1,35 @@
+---
+description: Governança obrigatória ao alterar tipos, Firestore, rules ou APIs do POPi
+globs:
+  - src/types*.ts
+  - src/types/**
+  - src/firebase*.ts
+  - firestore.rules
+  - firebase-blueprint.json
+  - firestore.indexes.json
+  - api/**
+alwaysApply: false
+---
+
+# Data Architecture — Governança de desenvolvimento
+
+Antes de **criar ou editar** coleções, campos, entidades, relacionamentos, rules ou endpoints que afetem dados, siga os 8 passos:
+
+1. **Consultar o catálogo** existente (`da_*`, `generated/data-architecture-code-manifest.json`, `docs/DATA_ARCHITECTURE_SUMMARY.md` se houver).
+2. **Verificar equivalência** — já existe estrutura, campo ou relação equivalente?
+3. **Analisar nomenclatura** — seguir padrões da coleção (preferir `snake_case` no Firestore).
+4. **Identificar dependências e impacto** — UI, serviços, APIs, rules, linhagem.
+5. **Justificar a necessidade** — documentar o motivo da mudança.
+6. **Atualizar schemas e validações** — TypeScript, `firestore.rules`, blueprint/índices.
+7. **Atualizar a documentação da arquitetura** — catálogo/`da:scan-code`/`da:export-context`.
+8. **Executar verificações de consistência** — testes `test:da-*`, typecheck; nunca afirmar ausência absoluta com amostra parcial.
+
+## Regras absolutas
+
+- A documentação **nunca** substitui o código-fonte nem a verificação do banco.
+- O módulo Data Architecture é **read-only** sobre coleções de negócio; escreve apenas `da_*`.
+- **Proibido** enviar valores de documentos, PII, tokens ou secrets para a IA / catálogo.
+- Subcoleções ≠ objetos aninhados.
+- Desnormalização pode ser intencional (`knownIntentionalDenormalizations`).
+
+Use a skill `skills/data-architecture-guardian/skill.md` quando a mudança estrutural for não trivial.

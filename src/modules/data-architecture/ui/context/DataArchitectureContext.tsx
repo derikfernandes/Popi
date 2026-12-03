@@ -26,6 +26,7 @@ import type {
 import {
   fetchManifestStatus,
   triggerArchitectureScan,
+  triggerArchitectureSnapshot,
   triggerSemanticEnrichment,
 } from "../../adapters/firestore-client/firestoreMetadataClient";
 
@@ -43,6 +44,7 @@ export interface DataArchitectureContextValue {
   loading: boolean;
   scanning: boolean;
   enriching: boolean;
+  snapshotting: boolean;
   error: string | null;
   catalog: CatalogState | null;
   overview: CatalogOverviewMetrics | null;
@@ -60,6 +62,7 @@ export interface DataArchitectureContextValue {
   refresh: () => Promise<void>;
   runScan: (mode: "code_only" | "full" | "collection") => Promise<void>;
   enrichSemantics: () => Promise<void>;
+  createSnapshot: (label?: string) => Promise<void>;
   saveFieldManual: (fieldId: string, patch: ManualFieldMetadata) => Promise<void>;
   saveEntityManual: (entityId: string, patch: ManualEntityMetadata) => Promise<void>;
   reviewRelationship: (relId: string, decision: ReviewDecision) => Promise<void>;
@@ -80,7 +83,7 @@ function normalize(text: string): string {
     .toLowerCase();
 }
 
-const PHASE4A_TABS: DataArchitectureTabId[] = [
+const PHASE4_TABS: DataArchitectureTabId[] = [
   "overview",
   "catalog",
   "dictionary",
@@ -88,6 +91,7 @@ const PHASE4A_TABS: DataArchitectureTabId[] = [
   "matrix",
   "lineage",
   "diagnostics",
+  "history",
 ];
 
 export function DataArchitectureProvider({
@@ -95,7 +99,7 @@ export function DataArchitectureProvider({
   actor,
   getIdToken,
   children,
-  enabledTabs = PHASE4A_TABS,
+  enabledTabs = PHASE4_TABS,
 }: {
   repository: MetadataRepositoryPort;
   actor: ActorRef;
@@ -106,6 +110,7 @@ export function DataArchitectureProvider({
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [snapshotting, setSnapshotting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogState | null>(null);
   const [manifestStatus, setManifestStatus] = useState<Record<string, unknown> | null>(null);
@@ -171,6 +176,23 @@ export function DataArchitectureProvider({
       setEnriching(false);
     }
   }, [getIdToken, refresh]);
+
+  const createSnapshot = useCallback(
+    async (label?: string) => {
+      setSnapshotting(true);
+      setError(null);
+      try {
+        const token = await getIdToken();
+        await triggerArchitectureSnapshot(token, { label });
+        await refresh();
+      } catch (err: any) {
+        setError(err?.message || String(err));
+      } finally {
+        setSnapshotting(false);
+      }
+    },
+    [getIdToken, refresh]
+  );
 
   const saveFieldManual = useCallback(
     async (fieldId: string, patch: ManualFieldMetadata) => {
@@ -252,6 +274,7 @@ export function DataArchitectureProvider({
     loading,
     scanning,
     enriching,
+    snapshotting,
     error,
     catalog,
     overview,
@@ -269,6 +292,7 @@ export function DataArchitectureProvider({
     refresh,
     runScan,
     enrichSemantics,
+    createSnapshot,
     saveFieldManual,
     saveEntityManual,
     reviewRelationship,
