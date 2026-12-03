@@ -29,21 +29,26 @@ Below are the 12 exploitation vectors targeted by the system:
 11. **T11_IMMUTABLE_FIELD_OVERRIDE**: Attacker attempts to rewrite `created_at` or `sequential_number` of an existing active POPI document during update.
 12. **T12_SPOOF_EMAIL_VERIFIED**: User attempts to fetch/write data passing an unverified email token where verification is required.
 
-### Organizações (fase A) — vetores T13+
+### Organizações (fase B) — vetores T13+
 
 13. **T13_ADMIN_CREATE_ORG**: Admin global cria organização.
-14. **T14_USER_CREATE_ORG_DENIED**: Usuário comum não cria organização.
+14. **T14_USER_CREATE_ORG_DENIED**: Usuário comum / admin de org não cria organização.
 15. **T15_MEMBER_CROSS_ORG_READ**: Membro da org A não lê org B sem vínculo.
 16. **T16_GLOBAL_ADMIN_READ_ALL_ORGS**: Admin global lê todas as organizações.
 17. **T17_COLLECTION_GROUP_OWN_MEMBERSHIPS**: Collection group `membros` só retorna o próprio `uid`.
 18. **T18_ORG_ADMIN_MANAGE_MEMBERS**: Só admin da org (ou global) nomeia membros.
-19. **T19_POPI_ORG_ID_IMMUTABLE**: Update que muda `organizacao_id` do POPI é negado.
+19. **T19_POPI_ORG_ID_IMMUTABLE**: Usuário não muda `organizacao_id` do POPI.
 20. **T20_POPI_ORG_ID_PRESERVED**: Update que mantém `organizacao_id` é permitido.
 21. **T21_SECRETARIA_ORG_ID_IMMUTABLE**: Update que muda `organizacao_id` da secretaria é negado.
 22. **T22_OWNER_ULTIMA_ORG**: Dono do perfil pode gravar `ultima_organizacao_id`.
-23. **T23–T24**: Acesso legado a POPIs por `secretaria_id` permanece intacto na fase A.
-24. **T25–T26**: Consultas `where('organizacao_id','==',…)` passam no emulador (prova de infra §2.3; isolamento estrito com `get(membro)` fica na fase B).
-25. **T27_PENDING_NO_ORG**: Usuário pendente não lê organizações.
+23. **T23–T24**: Isolamento de POPI por organização + secretaria do membro.
+24. **T28**: Admin global pode mover POPI para outra org (secretaria da destino); secretaria errada → negado.
+25. **T29–T32**: Listagens exigem `where(organizacao_id==)`; sem filtro ou filtro alheio → negado.
+26. **T33**: Criar POPI na org A com secretaria da org B → negado.
+27. **T34–T37**: Intelligence / `kg_*` isolados por organização.
+28. **T38–T39**: Admin de org não edita prompts globais nem membros de outra org.
+29. **T27_PENDING_NO_ORG**: Usuário pendente não lê organizações.
+30. **T40**: Subcoleções (`inputs`) seguem a organização do POPI pai.
 
 Rodar: `npm run test:rules` (requer Java + emulador Firestore).
 
