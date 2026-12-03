@@ -29,6 +29,24 @@ Below are the 12 exploitation vectors targeted by the system:
 11. **T11_IMMUTABLE_FIELD_OVERRIDE**: Attacker attempts to rewrite `created_at` or `sequential_number` of an existing active POPI document during update.
 12. **T12_SPOOF_EMAIL_VERIFIED**: User attempts to fetch/write data passing an unverified email token where verification is required.
 
+### Organizações (fase A) — vetores T13+
+
+13. **T13_ADMIN_CREATE_ORG**: Admin global cria organização.
+14. **T14_USER_CREATE_ORG_DENIED**: Usuário comum não cria organização.
+15. **T15_MEMBER_CROSS_ORG_READ**: Membro da org A não lê org B sem vínculo.
+16. **T16_GLOBAL_ADMIN_READ_ALL_ORGS**: Admin global lê todas as organizações.
+17. **T17_COLLECTION_GROUP_OWN_MEMBERSHIPS**: Collection group `membros` só retorna o próprio `uid`.
+18. **T18_ORG_ADMIN_MANAGE_MEMBERS**: Só admin da org (ou global) nomeia membros.
+19. **T19_POPI_ORG_ID_IMMUTABLE**: Update que muda `organizacao_id` do POPI é negado.
+20. **T20_POPI_ORG_ID_PRESERVED**: Update que mantém `organizacao_id` é permitido.
+21. **T21_SECRETARIA_ORG_ID_IMMUTABLE**: Update que muda `organizacao_id` da secretaria é negado.
+22. **T22_OWNER_ULTIMA_ORG**: Dono do perfil pode gravar `ultima_organizacao_id`.
+23. **T23–T24**: Acesso legado a POPIs por `secretaria_id` permanece intacto na fase A.
+24. **T25–T26**: Consultas `where('organizacao_id','==',…)` passam no emulador (prova de infra §2.3; isolamento estrito com `get(membro)` fica na fase B).
+25. **T27_PENDING_NO_ORG**: Usuário pendente não lê organizações.
+
+Rodar: `npm run test:rules` (requer Java + emulador Firestore).
+
 ---
 
 ## 3. Test Runner Design
@@ -36,7 +54,7 @@ Below are the 12 exploitation vectors targeted by the system:
 All "Dirty Dozen" scenarios would terminate with `PERMISSION_DENIED` in a local emulator runtime environment:
 
 ```ts
-// firestore.rules.test.ts mock structure
+// scripts/test-firestore-rules.mts
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
 
 describe("Fortress FireStore Rules - Red Team Audit Suite", () => {
