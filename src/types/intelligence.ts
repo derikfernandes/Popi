@@ -343,7 +343,13 @@ export type DiagnosticCategory =
   | "oportunidade_automacao"
   | "oportunidade_integracao"
   | "oportunidade_padronizacao"
-  | "lacuna_documental";
+  | "lacuna_documental"
+  | "impacto_alteracao";
+
+export type DiagnosticSeverity = "alta" | "media" | "baixa";
+
+/** Origem do registro em `kg_diagnostics`. Registros antigos (Fase 1) não possuem o campo. */
+export type DiagnosticGeneratedBy = "resolve_and_link" | "diagnostics";
 
 export interface KgDiagnosticDoc {
   id: string;
@@ -364,11 +370,17 @@ export interface KgDiagnosticDoc {
   confidence: number;
   confidence_level: ConfidenceLevel;
   analyzed_at: string;
+  /** Campos adicionados na Fase 2 (opcionais para manter compatibilidade com a Fase 1). */
+  severity?: DiagnosticSeverity;
+  origin_kind?: RelationOriginKind;
+  generated_by?: DiagnosticGeneratedBy;
+  /** Procedimento de foco quando o diagnóstico foi gerado para um único POPI. */
+  focus_popi_id?: string | null;
 }
 
 export interface KgRunDoc {
   id: string;
-  run_type: "single" | "batch" | "transversal";
+  run_type: "single" | "batch" | "transversal" | "diagnostics";
   triggered_by: string;
   triggered_by_name: string;
   secretaria_ids: string[];
@@ -492,7 +504,17 @@ export interface ProjectedSubgraph {
   hopDistances: Map<string, number>;
 }
 
+export type PerspectiveId =
+  | "geral"
+  | "processos"
+  | "organizacional"
+  | "sistemas"
+  | "riscos"
+  | "eficiencia";
+
 export interface GraphFilterState {
+  /** Perspectiva de análise ativa: lente sobre a mesma base de conhecimento. */
+  perspective: PerspectiveId;
   searchQuery: string;
   secretariaId: string; // "all" ou ID de secretaria
   department: string; // "all" ou nome do departamento/setor
@@ -502,4 +524,74 @@ export interface GraphFilterState {
   minConfidence: "all" | "medio" | "alto";
   maxDepth: 1 | 2 | 3 | "all";
   showRejected: boolean;
+}
+
+export interface DiagnosticContextPopi {
+  ref: string;
+  popi_id: string;
+  report_number: string;
+  title: string;
+  secretaria_id: string;
+  secretaria_name: string;
+  department: string;
+  summary_digest: string;
+}
+
+export interface DiagnosticContextNode {
+  ref: string;
+  key: string;
+  name: string;
+  entity_type: KnowledgeEntityType;
+  popi_refs: string[];
+  degree: number;
+  aliases: string[];
+}
+
+export interface DiagnosticContextEvidence {
+  ref: string;
+  popi_ref: string;
+  source_field: string;
+  snippet: string;
+}
+
+/** Indício estrutural calculado de forma determinística sobre o grafo visível. */
+export interface DiagnosticSignal {
+  ref: string;
+  category: DiagnosticCategory;
+  kind: string;
+  summary: string;
+  /** `documented` quando os fatos que sustentam o indício constam expressamente nos POPIs. */
+  basis: RelationOriginKind;
+  node_refs: string[];
+  popi_refs: string[];
+  evidence_refs: string[];
+  score: number;
+}
+
+export interface DiagnosticContext {
+  /** Referência do procedimento de foco (equivale a THIS_POPI), ou null para análise geral. */
+  focus_popi_ref: string | null;
+  popis: DiagnosticContextPopi[];
+  nodes: DiagnosticContextNode[];
+  evidences: DiagnosticContextEvidence[];
+  signals: DiagnosticSignal[];
+  coverage: {
+    analyzed_popis: number;
+    eligible_popis: number;
+    entities: number;
+    connections: number;
+  };
+}
+
+export interface DiagnosticView {
+  doc: KgDiagnosticDoc;
+  severity: DiagnosticSeverity;
+  origin_kind: RelationOriginKind;
+  validation_status: HumanValidationStatus;
+  validated_by_name: string | null;
+  validated_at: string | null;
+  validation_note: string | null;
+  related_popis: RelatedPopiSummary[];
+  related_nodes: Array<{ id: string; name: string; entity_type: KnowledgeEntityType }>;
+  perspectives: PerspectiveId[];
 }

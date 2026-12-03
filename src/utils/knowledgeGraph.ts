@@ -18,6 +18,7 @@ import {
   type ProjectedSubgraph,
   type RelatedPopiSummary,
 } from "../types/intelligence";
+import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
 import { evaluatePopiIndexStatus } from "./contentHash";
 import {
   buildDeterministicFirestoreId,
@@ -29,6 +30,7 @@ import {
 
 export function createDefaultGraphFilterState(): GraphFilterState {
   return {
+    perspective: "geral",
     searchQuery: "",
     secretariaId: "all",
     department: "all",
@@ -839,9 +841,21 @@ export type { ProjectedSubgraph };
 export function projectFilteredGraph(
   graph: AssembledKnowledgeGraph,
   filters: GraphFilterState,
-  selection: { nodeId: string | null; edgeId: string | null }
+  selection: {
+    nodeId: string | null;
+    edgeId: string | null;
+    /** Nós de partida para destaque múltiplo (ex.: elementos de um diagnóstico). */
+    highlightNodeIds?: readonly string[];
+  }
 ): ProjectedSubgraph {
   const normQuery = normalizePlainText(filters.searchQuery);
+  const perspective = PERSPECTIVE_META[filters.perspective ?? "geral"] ?? PERSPECTIVE_META.geral;
+  const perspectiveEntityTypes =
+    perspective.entityTypes.length > 0 ? new Set<KnowledgeEntityType>(perspective.entityTypes) : null;
+  const perspectiveRelationTypes =
+    perspective.relationTypes.length > 0
+      ? new Set<KnowledgeRelationType>(perspective.relationTypes)
+      : null;
 
   // 1. Filtra nós elegíveis por secretaria, departamento e categoria
   const baseAllowedNodes = new Set<string>();
@@ -849,6 +863,7 @@ export function projectFilteredGraph(
 
   for (const node of graph.nodes) {
     if (!filters.entityTypes.has(node.entity_type)) continue;
+    if (perspectiveEntityTypes && !perspectiveEntityTypes.has(node.entity_type)) continue;
 
     if (
       filters.secretariaId !== "all" &&
@@ -894,6 +909,9 @@ export function projectFilteredGraph(
       return false;
     }
     if (!filters.relationTypes.has(edge.relation_type)) return false;
+    if (perspectiveRelationTypes && !perspectiveRelationTypes.has(edge.relation_type)) {
+      return false;
+    }
     if (filters.originFilter !== "all" && edge.origin_kind !== filters.originFilter) {
       return false;
     }
@@ -941,6 +959,10 @@ export function projectFilteredGraph(
   const seedNodes: string[] = [];
   if (selection.nodeId && baseAllowedNodes.has(selection.nodeId)) {
     seedNodes.push(selection.nodeId);
+  } else if (!selection.edgeId && selection.highlightNodeIds?.length) {
+    for (const nid of selection.highlightNodeIds) {
+      if (baseAllowedNodes.has(nid)) seedNodes.push(nid);
+    }
   } else if (selection.edgeId) {
     const selEdge = candidateEdges.find((e) => e.id === selection.edgeId);
     if (selEdge) {
@@ -1003,6 +1025,7 @@ export function projectFilteredGraph(
 
   // Remove nós isolados quando filtros de aresta (origem, relação ou confiança) estão restringindo conexões
   const hasEdgeFilter =
+    perspectiveRelationTypes !== null ||
     filters.originFilter !== "all" ||
     filters.minConfidence !== "all" ||
     filters.relationTypes.size < KNOWLEDGE_RELATION_TYPES.length;

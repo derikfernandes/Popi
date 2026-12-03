@@ -15,10 +15,12 @@ import {
 } from "lucide-react";
 import { Link } from "../../router";
 import { ROUTES } from "../../constants/routes";
+import { DIAGNOSTIC_CATEGORY_META } from "../../constants/intelligencePerspectives";
 import {
   ENTITY_TYPE_META,
   RELATION_TYPE_META,
   type AssembledKnowledgeGraph,
+  type DiagnosticView,
   type GraphEdge,
   type GraphNode,
 } from "../../types/intelligence";
@@ -41,6 +43,10 @@ interface IntelligenceDetailPanelProps {
     note?: string
   ) => Promise<void>;
   onClearValidation: (targetId: string) => Promise<void>;
+  diagnosticViews: DiagnosticView[];
+  diagnosticsRunning: boolean;
+  onOpenDiagnostic: (diagnosticId: string) => void;
+  onDiagnoseProcedure: (popiId: string) => void;
 }
 
 function formatConfidenceLabel(conf: number, level: string): string {
@@ -77,8 +83,21 @@ function IntelligenceDetailPanel({
   onValidateRelation,
   onValidateResolution,
   onClearValidation,
+  diagnosticViews,
+  diagnosticsRunning,
+  onOpenDiagnostic,
+  onDiagnoseProcedure,
 }: IntelligenceDetailPanelProps) {
   const [validationNote, setValidationNote] = useState("");
+
+  const relatedDiagnostics = useMemo(() => {
+    if (!selectedNode) return [];
+    return diagnosticViews.filter(
+      (d) =>
+        d.validation_status !== "rejected" &&
+        d.doc.related_entity_keys.includes(selectedNode.id)
+    );
+  }, [diagnosticViews, selectedNode]);
 
   const directEdges = useMemo<GraphEdge[]>(() => {
     if (!selectedNode) return [];
@@ -293,6 +312,39 @@ function IntelligenceDetailPanel({
                 ))}
               </div>
             </section>
+
+            {(relatedDiagnostics.length > 0 || selectedNode.popi_id) && (
+              <section className="space-y-2" data-testid="node-diagnostics-section">
+                <h4 className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Diagnósticos Relacionados ({relatedDiagnostics.length})
+                </h4>
+                {relatedDiagnostics.map((d) => (
+                  <button
+                    key={d.doc.id}
+                    type="button"
+                    onClick={() => onOpenDiagnostic(d.doc.id)}
+                    className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 transition cursor-pointer"
+                  >
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      {DIAGNOSTIC_CATEGORY_META[d.doc.category].label}
+                    </p>
+                    <p className="text-xs font-bold text-slate-800 leading-snug">{d.doc.title}</p>
+                  </button>
+                ))}
+                {selectedNode.popi_id && (
+                  <button
+                    type="button"
+                    data-testid="btn-diagnose-procedure"
+                    disabled={diagnosticsRunning}
+                    onClick={() => onDiagnoseProcedure(selectedNode.popi_id!)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Diagnosticar este procedimento
+                  </button>
+                )}
+              </section>
+            )}
 
             {/* Conexões diretas */}
             <section className="space-y-2">
