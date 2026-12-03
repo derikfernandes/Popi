@@ -9,7 +9,8 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:rules": "firebase emulators:exec --only firestore \"npx tsx scripts/test-firestore-rules.mts\""
+    "test:rules": "firebase emulators:exec --only firestore \"npx tsx scripts/test-firestore-rules.mts\"",
+    "migrate:organizacoes": "tsx scripts/migrate-organizacoes.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -47,6 +48,7 @@
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
+    "firebase-admin": "^14.5.1",
     "firebase-tools": "^14.0.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
