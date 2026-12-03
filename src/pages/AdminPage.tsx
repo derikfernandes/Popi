@@ -1,5 +1,5 @@
 import React from "react";
-import { Building2, Users, Terminal, Shield, Landmark } from "lucide-react";
+import { Building2, Users, Terminal, Shield, Landmark, ArrowRightLeft } from "lucide-react";
 import { Link, Navigate } from "../router";
 import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
@@ -8,6 +8,7 @@ import {
   canManageUsers,
   canManagePrompts,
   canManageOrganizacoes,
+  canMovePopiOrganizacao,
 } from "../permissions";
 
 export default function AdminPage() {
@@ -21,6 +22,12 @@ export default function AdminPage() {
       title: "Organizações",
       description: "Criar e ativar organizações da plataforma.",
       icon: Landmark,
+    },
+    canMovePopiOrganizacao(userProfile) && {
+      to: ROUTES.adminMoverPopi,
+      title: "Mover POPI",
+      description: "Transferir um POPI para outra organização (admin global).",
+      icon: ArrowRightLeft,
     },
     canManageSecretarias(userProfile, membroAtivo) && {
       to: ROUTES.adminSecretarias,
