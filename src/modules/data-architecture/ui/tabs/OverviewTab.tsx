@@ -76,6 +76,21 @@ export default function OverviewTab() {
         <MetricCard label="Campos" value={overview.fields} icon={FileText} />
         <MetricCard label="Entidades" value={overview.entities} icon={Activity} />
         <MetricCard
+          label="Relacionamentos"
+          value={overview.relationships ?? catalog?.relationships?.length ?? 0}
+          icon={Activity}
+        />
+        <MetricCard
+          label="Dependências"
+          value={overview.dependencies ?? catalog?.dependencies?.length ?? 0}
+          icon={Layers}
+        />
+        <MetricCard
+          label="Usos no código"
+          value={overview.usages ?? catalog?.usages?.length ?? 0}
+          icon={FileText}
+        />
+        <MetricCard
           label="Documentados"
           value={`${overview.documented_fields_pct}%`}
           icon={FileText}

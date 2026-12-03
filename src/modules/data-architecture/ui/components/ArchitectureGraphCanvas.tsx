@@ -54,6 +54,10 @@ export interface ArchitectureGraphCanvasProps {
   focusNodeId?: string | null;
   hopDistances?: Map<string, number>;
   height?: number | string;
+  /** `lr` = linhagem esquerda→direita; omitido = física Obsidian. */
+  dagMode?: "lr" | "td" | null;
+  dagLevelDistance?: number;
+  footerHint?: string;
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
 }
@@ -82,6 +86,9 @@ function ArchitectureGraphCanvas({
   focusNodeId = null,
   hopDistances,
   height = 520,
+  dagMode = null,
+  dagLevelDistance = 120,
+  footerHint,
   onSelectNode,
   onSelectEdge,
 }: ArchitectureGraphCanvasProps) {
@@ -111,20 +118,29 @@ function ArchitectureGraphCanvas({
   }, [isFullscreen, height]);
 
   useEffect(() => {
+    coordsCacheRef.current.clear();
+    hasFittedRef.current = false;
+  }, [dagMode]);
+
+  useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
     const charge = fg.d3Force("charge");
     if (charge && typeof charge.strength === "function") {
-      charge.strength(-180);
+      charge.strength(dagMode ? -80 : -180);
       if (typeof charge.distanceMax === "function") charge.distanceMax(480);
     }
     const link = fg.d3Force("link");
     if (link && typeof link.distance === "function") {
       link.distance((l: LinkObject<CanvasNode, CanvasLink>) =>
-        l.relation_type === "CONTAINS" || l.relation_type === "BELONGS_TO" ? 70 : 100
+        dagMode
+          ? dagLevelDistance
+          : l.relation_type === "CONTAINS" || l.relation_type === "BELONGS_TO"
+            ? 70
+            : 100
       );
     }
-  }, [nodes.length, edges.length]);
+  }, [nodes.length, edges.length, dagMode, dagLevelDistance]);
 
   const graphData = useMemo(() => {
     const gNodes: NodeObject<CanvasNode>[] = nodes.map((n, index) => {
@@ -292,7 +308,9 @@ function ArchitectureGraphCanvas({
           linkSource="source"
           linkTarget="target"
           backgroundColor="#f8fafc"
-          cooldownTicks={90}
+          cooldownTicks={dagMode ? 40 : 90}
+          dagMode={dagMode || undefined}
+          dagLevelDistance={dagMode ? dagLevelDistance : undefined}
           onEngineTick={handleTick}
           nodeCanvasObject={paintNode}
           linkCanvasObject={paintLink}
@@ -369,7 +387,10 @@ function ArchitectureGraphCanvas({
       </div>
 
       <div className="absolute bottom-3 left-3 text-[10px] font-semibold text-slate-500 bg-white/90 border border-slate-200 rounded-lg px-2 py-1">
-        Contínua = confirmada · Tracejada = inferida/potencial · {edges.length} arestas
+        {footerHint ||
+          (dagMode
+            ? `Linhagem ${dagMode.toUpperCase()} · ${edges.length} arestas`
+            : `Contínua = confirmada · Tracejada = inferida/potencial · ${edges.length} arestas`)}
       </div>
     </div>
   );

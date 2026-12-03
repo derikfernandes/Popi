@@ -73,12 +73,13 @@ function normalize(text: string): string {
     .toLowerCase();
 }
 
-const PHASE2_TABS: DataArchitectureTabId[] = [
+const PHASE3_TABS: DataArchitectureTabId[] = [
   "overview",
   "catalog",
   "dictionary",
   "relationships",
   "matrix",
+  "lineage",
 ];
 
 export function DataArchitectureProvider({
@@ -86,7 +87,7 @@ export function DataArchitectureProvider({
   actor,
   getIdToken,
   children,
-  enabledTabs = PHASE2_TABS,
+  enabledTabs = PHASE3_TABS,
 }: {
   repository: MetadataRepositoryPort;
   actor: ActorRef;
