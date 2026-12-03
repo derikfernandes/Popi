@@ -21,12 +21,6 @@ import {
   POPIVersion,
   UserProfile,
 } from "../types";
-import {
-  DEFAULT_SECRETARIAS,
-  INITIAL_POPIS,
-  INITIAL_INPUTS,
-  INITIAL_DOCUMENTS,
-} from "../data";
 import { auth } from "../firebase";
 import {
   saveSecretariaToFirestore,
@@ -47,7 +41,6 @@ import {
   loadGlobalPromptsFromFirestore,
   loadLegacyUserPromptsFromFirestore,
   buildDefaultPromptsMap,
-  syncLocalToFirestore,
   ensureUserProfile,
 } from "../firebaseSync";
 import { setFirestoreErrorObserver } from "../firebaseErrors";
@@ -69,8 +62,13 @@ import {
   type QaPopiResponse,
 } from "../services/popiApi";
 import { cacheGet, cacheSet, cacheInvalidate, dedupeAsync } from "../utils/cache";
+import {
+  orgScopedKey,
+  secretariasMemoryCacheKey,
+  clearOrgScopedLocalStorage,
+} from "../utils/orgStorage";
 
-const SECRETARIAS_CACHE_KEY = "secretarias";
+const SECRETARIAS_CACHE_KEY = secretariasMemoryCacheKey();
 const PROMPTS_CACHE_KEY = "global-prompts";
 const SECRETARIAS_TTL_MS = 5 * 60 * 1000;
 const PROMPTS_TTL_MS = 10 * 60 * 1000;
@@ -204,69 +202,29 @@ function readLocalJson<T>(key: string, fallback: T): T {
   }
 }
 
-function buildSeedVersions(): Record<string, POPIVersion[]> {
-  const seedVersions: Record<string, POPIVersion[]> = {};
-  INITIAL_POPIS.forEach((popi) => {
-    seedVersions[popi.id] = [
-      {
-        id: `v-${popi.id}-1`,
-        popi_id: popi.id,
-        version_number: 1,
-        changed_by: "Servidor Municipal",
-        change_type: "ai",
-        status_at_change: popi.status,
-        changed_fields: ["final_markdown"],
-        snapshot: {
-          popi,
-          input: INITIAL_INPUTS[popi.id],
-          document: INITIAL_DOCUMENTS[popi.id],
-          classification: null,
-        },
-        note: "Emissão inicial estruturada por Inteligência Artificial.",
-        created_at: popi.created_at,
-      },
-    ];
-  });
-  return seedVersions;
-}
-
 export function PopiDataProvider({ children }: { children: ReactNode }) {
-  const [secretarias, setSecretarias] = useState<Secretaria[]>(() => {
-    const saved = localStorage.getItem("popi_secretarias");
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved) as Secretaria[];
-        if (parsed.length >= 15) return parsed;
-      } catch {
-        // fallback
-      }
-    }
-    return DEFAULT_SECRETARIAS;
-  });
+  // Estado inicial vazio: a fonte da verdade é o Firestore.
+  // Seed automático / DEFAULT_SECRETARIAS foram desativados para não vazar
+  // dados entre organizações via localStorage.
+  const [secretarias, setSecretarias] = useState<Secretaria[]>(() =>
+    readLocalJson("popi_secretarias", [] as Secretaria[])
+  );
 
   const [popis, setPopis] = useState<POPI[]>(() =>
-    readLocalJson("popi_list", INITIAL_POPIS)
+    readLocalJson("popi_list", [] as POPI[])
   );
   const [inputs, setInputs] = useState<Record<string, POPIInput>>(() =>
-    readLocalJson("popi_inputs", INITIAL_INPUTS)
+    readLocalJson("popi_inputs", {} as Record<string, POPIInput>)
   );
   const [documents, setDocuments] = useState<Record<string, POPIDocument>>(() =>
-    readLocalJson("popi_documents", INITIAL_DOCUMENTS)
+    readLocalJson("popi_documents", {} as Record<string, POPIDocument>)
   );
   const [classifications, setClassifications] = useState<
     Record<string, POPIClassification>
   >(() => readLocalJson("popi_classifications", {}));
-  const [versions, setVersions] = useState<Record<string, POPIVersion[]>>(() => {
-    const saved = localStorage.getItem("popi_versions");
-    if (saved) {
-      try {
-        return JSON.parse(saved) as Record<string, POPIVersion[]>;
-      } catch {
-        // fallback
-      }
-    }
-    return buildSeedVersions();
-  });
+  const [versions, setVersions] = useState<Record<string, POPIVersion[]>>(() =>
+    readLocalJson("popi_versions", {} as Record<string, POPIVersion[]>)
+  );
 
   const [customPrompts, setCustomPrompts] = useState<Record<string, string>>(
     () => {
@@ -477,11 +435,11 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           if (cloudSecs && cloudSecs.length > 0) {
             setSecretarias(cloudSecs);
             cacheSet(SECRETARIAS_CACHE_KEY, cloudSecs, SECRETARIAS_TTL_MS);
-          } else if (profile.role === "admin" && !cachedSecs) {
-            for (const sec of secretarias) {
-              await saveSecretariaToFirestore(sec);
-            }
-            cacheSet(SECRETARIAS_CACHE_KEY, secretarias, SECRETARIAS_TTL_MS);
+          } else {
+            // Organização nova / Firestore vazio: não semear modelo municipal
+            // nem empurrar localStorage (evita vazamento entre organizações).
+            setSecretarias([]);
+            cacheInvalidate(SECRETARIAS_CACHE_KEY);
           }
 
           // Lista de POPIs (metadados) — detalhes sob demanda em ensurePopiDetails
@@ -495,18 +453,12 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
 
           if (cloudPopis && cloudPopis.length > 0) {
             setPopis(cloudPopis);
-          } else if (profile.role === "admin") {
-            await syncLocalToFirestore(
-              secretarias,
-              popis,
-              inputs,
-              documents,
-              classifications,
-              versions,
-              user.uid
-            );
           } else {
             setPopis([]);
+            setInputs({});
+            setDocuments({});
+            setClassifications({});
+            setVersions({});
           }
 
           setCloudSynced(true);
@@ -542,6 +494,13 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         promptsReadyRef.current = false;
         setPromptsReady(false);
         cacheInvalidate(PROMPTS_CACHE_KEY);
+        clearOrgScopedLocalStorage();
+        setSecretarias([]);
+        setPopis([]);
+        setInputs({});
+        setDocuments({});
+        setClassifications({});
+        setVersions({});
       }
     });
 
@@ -551,29 +510,52 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem("popi_secretarias", JSON.stringify(secretarias));
-  }, [secretarias]);
+  // Persistência local com chave escopada quando houver uid + última organização.
+  // Sem organização ativa (pré PR-4), mantém as chaves legadas para offline.
+  const persistScopeUid = currentUser?.uid;
+  const persistScopeOrg = userProfile?.ultima_organizacao_id;
 
   useEffect(() => {
-    localStorage.setItem("popi_list", JSON.stringify(popis));
-  }, [popis]);
+    localStorage.setItem(
+      orgScopedKey("popi_secretarias", persistScopeUid, persistScopeOrg),
+      JSON.stringify(secretarias)
+    );
+  }, [secretarias, persistScopeUid, persistScopeOrg]);
 
   useEffect(() => {
-    localStorage.setItem("popi_inputs", JSON.stringify(inputs));
-  }, [inputs]);
+    localStorage.setItem(
+      orgScopedKey("popi_list", persistScopeUid, persistScopeOrg),
+      JSON.stringify(popis)
+    );
+  }, [popis, persistScopeUid, persistScopeOrg]);
 
   useEffect(() => {
-    localStorage.setItem("popi_documents", JSON.stringify(documents));
-  }, [documents]);
+    localStorage.setItem(
+      orgScopedKey("popi_inputs", persistScopeUid, persistScopeOrg),
+      JSON.stringify(inputs)
+    );
+  }, [inputs, persistScopeUid, persistScopeOrg]);
 
   useEffect(() => {
-    localStorage.setItem("popi_classifications", JSON.stringify(classifications));
-  }, [classifications]);
+    localStorage.setItem(
+      orgScopedKey("popi_documents", persistScopeUid, persistScopeOrg),
+      JSON.stringify(documents)
+    );
+  }, [documents, persistScopeUid, persistScopeOrg]);
 
   useEffect(() => {
-    localStorage.setItem("popi_versions", JSON.stringify(versions));
-  }, [versions]);
+    localStorage.setItem(
+      orgScopedKey("popi_classifications", persistScopeUid, persistScopeOrg),
+      JSON.stringify(classifications)
+    );
+  }, [classifications, persistScopeUid, persistScopeOrg]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      orgScopedKey("popi_versions", persistScopeUid, persistScopeOrg),
+      JSON.stringify(versions)
+    );
+  }, [versions, persistScopeUid, persistScopeOrg]);
 
   const handleAddSecretaria = useCallback(
     async (newSec: Omit<Secretaria, "id" | "created_at" | "updated_at">) => {
@@ -679,6 +661,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const creatorName =
         currentUser?.displayName || currentUser?.email || "Servidor Municipal";
 
+      const organizacaoId =
+        existing?.organizacao_id || matchedSec?.organizacao_id;
+
       const popiObj: POPI = {
         id: targetId,
         report_number: reportNumber,
@@ -686,6 +671,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         year: currentYear,
         secretaria_id: meta.secretariaId,
         secretaria_name: secName,
+        ...(organizacaoId ? { organizacao_id: organizacaoId } : {}),
         title: meta.title,
         department: meta.department,
         division: meta.division,
@@ -1017,8 +1003,19 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       if (!targetVer) return;
 
       const snap = targetVer.snapshot;
+      const currentPopi = popis.find((p) => p.id === id);
+      // Versões antigas podem não ter organizacao_id; preserva o do POPI atual.
+      const restoredPopi: POPI = {
+        ...snap.popi,
+        ...(currentPopi?.organizacao_id
+          ? { organizacao_id: currentPopi.organizacao_id }
+          : snap.popi.organizacao_id
+            ? { organizacao_id: snap.popi.organizacao_id }
+            : {}),
+      };
+      const restoredSnap = { ...snap, popi: restoredPopi };
 
-      setPopis((prev) => prev.map((p) => (p.id === id ? snap.popi : p)));
+      setPopis((prev) => prev.map((p) => (p.id === id ? restoredPopi : p)));
       setInputs((prev) => ({ ...prev, [id]: snap.input }));
       setDocuments((prev) => ({ ...prev, [id]: snap.document }));
       if (snap.classification) {
@@ -1031,9 +1028,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         version_number: matchedVersions.length + 1,
         changed_by: "Sistema de Restauração",
         change_type: "restore",
-        status_at_change: snap.popi.status,
+        status_at_change: restoredPopi.status,
         changed_fields: ["all"],
-        snapshot: snap,
+        snapshot: restoredSnap,
         note: `Versão restaurada com sucesso de volta para o Snapshot da Versão #${targetVer.version_number}.`,
         created_at: new Date().toISOString(),
       };
@@ -1044,7 +1041,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       }));
 
       if (currentUser) {
-        await savePOPIToFirestore(snap.popi);
+        await savePOPIToFirestore(restoredPopi);
         await savePOPIInputToFirestore(id, snap.input);
         await savePOPIDocumentToFirestore(id, snap.document);
         if (snap.classification) {
@@ -1057,7 +1054,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         `Snapshot da Versão #${targetVer.version_number} restaurado na área corporativa de trabalho.`
       );
     },
-    [versions, currentUser]
+    [versions, popis, currentUser]
   );
 
   const handleDeletePopi = useCallback(

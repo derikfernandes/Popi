@@ -21,9 +21,11 @@ import type {
   PopiIntelligenceDoc,
 } from "./types/intelligence";
 import { buildAllowedScopeKeys } from "./utils/entityNormalization";
+import { intelligenceLocalCacheKey } from "./utils/orgStorage";
 
 const FALLBACK_CLASSIFICATION_DOC_ID = "kg_extraction";
-const LOCAL_CACHE_PREFIX = "popi_intel_store_v1_";
+/** Prefixo legado (pré-organizações). Novas gravações usam `intelligenceLocalCacheKey`. */
+const LOCAL_CACHE_PREFIX_LEGACY = "popi_intel_store_v1_";
 
 let topLevelCollectionsBlocked = false;
 
@@ -69,10 +71,17 @@ function isPermissionDeniedError(err: unknown): boolean {
   return msg.includes("permission") || msg.includes("insufficient");
 }
 
-export function readLocalIntelligenceCache(uid: string | undefined): LocalIntelligenceSnapshot {
+export function readLocalIntelligenceCache(
+  uid: string | undefined,
+  organizacaoId?: string | null
+): LocalIntelligenceSnapshot {
   if (!uid) return emptySnapshot();
   try {
-    const raw = localStorage.getItem(`${LOCAL_CACHE_PREFIX}${uid}`);
+    const scopedKey = intelligenceLocalCacheKey(uid, organizacaoId);
+    const raw =
+      localStorage.getItem(scopedKey) ||
+      // Fallback legado até o PR de contexto gravar só chaves por organização
+      localStorage.getItem(`${LOCAL_CACHE_PREFIX_LEGACY}${uid}`);
     if (!raw) return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<LocalIntelligenceSnapshot>;
     return {
@@ -90,7 +99,8 @@ export function readLocalIntelligenceCache(uid: string | undefined): LocalIntell
 
 export function writeLocalIntelligenceCache(
   uid: string | undefined,
-  snapshot: LocalIntelligenceSnapshot
+  snapshot: LocalIntelligenceSnapshot,
+  organizacaoId?: string | null
 ): void {
   if (!uid) return;
   try {
@@ -101,7 +111,7 @@ export function writeLocalIntelligenceCache(
       compactExtractions[k] = rest;
     }
     localStorage.setItem(
-      `${LOCAL_CACHE_PREFIX}${uid}`,
+      intelligenceLocalCacheKey(uid, organizacaoId),
       JSON.stringify({
         ...snapshot,
         extractions: compactExtractions,

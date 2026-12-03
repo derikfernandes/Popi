@@ -1,3 +1,33 @@
+export type UserRole = 'admin' | 'usuario';
+export type OrganizacaoTipo = 'prefeitura' | 'empresa' | 'outro';
+
+/** Organização acima das secretarias (prefeitura, empresa, etc.). */
+export interface Organizacao {
+  id: string;
+  nome: string;
+  nome_oficial: string;
+  sigla: string;
+  tipo: OrganizacaoTipo;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+  created_by: string;
+}
+
+/** Vínculo do usuário com uma organização (`organizacoes/{orgId}/membros/{uid}`). */
+export interface MembroOrganizacao {
+  uid: string;
+  organizacao_id: string;
+  email: string;
+  display_name: string;
+  role: UserRole;
+  secretaria_ids: string[];
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+  added_by: string;
+}
+
 export interface Secretaria {
   id: string;
   name: string;
@@ -6,6 +36,8 @@ export interface Secretaria {
   active: boolean;
   created_at: string;
   updated_at: string;
+  /** Organização dona da secretaria. Opcional até a migração. Imutável depois de gravado. */
+  organizacao_id?: string;
 }
 
 export interface Participant {
@@ -90,6 +122,8 @@ export interface POPI {
   year: number;
   secretaria_id: string;
   secretaria_name: string;
+  /** Organização do POPI (copiada da secretaria). Opcional até a migração. */
+  organizacao_id?: string;
   title: string;
   department: string;
   division: string;
@@ -134,18 +168,25 @@ export interface Counter {
   updated_at: string;
 }
 
-export type UserRole = 'admin' | 'usuario';
-
 /** Perfil de acesso persistido em `users/{uid}` (não é o User do Firebase Auth). */
 export interface UserProfile {
   uid: string;
   email: string;
   display_name: string;
   photo_url: string | null;
+  /**
+   * Papel global da plataforma (`admin` = admin global).
+   * Papel e secretarias por organização ficam em `MembroOrganizacao`.
+   */
   role: UserRole;
-  /** Secretarias cujo usuário pode ver/editar POPIs. Vazio = nenhuma (até o admin atribuir). */
+  /**
+   * Legado: secretarias do perfil global (pré-organizações).
+   * Mantido até a limpeza final; o vínculo ativo usa `MembroOrganizacao.secretaria_ids`.
+   */
   secretaria_ids: string[];
   active: boolean;
   created_at: string;
   updated_at: string;
+  /** Última organização usada no seletor (memorizada). */
+  ultima_organizacao_id?: string;
 }
