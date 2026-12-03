@@ -35,6 +35,11 @@ service cloud.firestore {
       return isActiveUser() && userProfile().role == 'admin';
     }
 
+    // Alias explícito: admin global da plataforma (users.role == admin)
+    function isGlobalAdmin() {
+      return isAdmin();
+    }
+
     function userSecretariaIds() {
       return userProfile().secretaria_ids;
     }
@@ -59,12 +64,75 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/popis/$(popiId)).data.secretaria_id in userSecretariaIds());
     }
 
+    // --- ORGANIZAÇÕES (fase A: aditivo; isolamento estrito na fase B) ---
+    function orgPath(orgId) {
+      return /databases/$(database)/documents/organizacoes/$(orgId);
+    }
+
+    function memberPath(orgId) {
+      return /databases/$(database)/documents/organizacoes/$(orgId)/membros/$(request.auth.uid);
+    }
+
+    function member(orgId) {
+      return get(memberPath(orgId)).data;
+    }
+
+    function isMember(orgId) {
+      return isActiveUser()
+        && orgId is string
+        && exists(memberPath(orgId))
+        && member(orgId).active == true
+        && get(orgPath(orgId)).data.active == true;
+    }
+
+    function hasOrgAccess(orgId) {
+      return isGlobalAdmin() || isMember(orgId);
+    }
+
+    function isOrgAdmin(orgId) {
+      return isGlobalAdmin() || (isMember(orgId) && member(orgId).role == 'admin');
+    }
+
+    /** Imutabilidade de organizacao_id quando o campo já existe no documento. */
+    function orgImutavelQuandoPresente() {
+      return !('organizacao_id' in resource.data)
+        || request.resource.data.organizacao_id == resource.data.organizacao_id;
+    }
+
+    function isValidOrganizacao(data) {
+      return data.id is string && data.id.size() <= 128
+          && data.nome is string && data.nome.size() <= 256
+          && data.nome_oficial is string && data.nome_oficial.size() <= 256
+          && data.sigla is string && data.sigla.size() <= 32
+          && data.tipo in ['prefeitura', 'empresa', 'outro']
+          && data.active is bool
+          && data.created_at is string
+          && data.updated_at is string
+          && data.created_by is string;
+    }
+
+    function isValidMembro(data, orgId, memberUid) {
+      return data.uid == memberUid
+          && data.organizacao_id == orgId
+          && data.email is string && data.email.size() <= 320
+          && data.display_name is string && data.display_name.size() <= 256
+          && data.role in ['admin', 'usuario']
+          && data.secretaria_ids is list
+          && data.secretaria_ids.size() <= 50
+          && data.active is bool
+          && data.created_at is string
+          && data.updated_at is string
+          && data.added_by is string;
+    }
+
     function isValidSecretaria(data) {
       return data.id is string && data.id.size() <= 128
           && data.name is string && data.name.size() <= 256
           && data.official_name is string && data.official_name.size() <= 256
           && data.acronym is string && data.acronym.size() <= 32
-          && data.active is bool;
+          && data.active is bool
+          && (!('organizacao_id' in data)
+              || (data.organizacao_id is string && data.organizacao_id.size() <= 128));
     }
 
     function isValidPOPI(data) {
@@ -75,7 +143,9 @@ service cloud.firestore {
           && data.report_number is string && data.report_number.size() <= 256
           // SDK web grava números como float — use `number`, não `int`
           && data.sequential_number is number
-          && data.year is number;
+          && data.year is number
+          && (!('organizacao_id' in data)
+              || (data.organizacao_id is string && data.organizacao_id.size() <= 128));
     }
 
     function isValidPOPIInput(data) {
@@ -97,7 +167,10 @@ service cloud.firestore {
           && data.secretaria_ids.size() <= 50
           && data.active is bool
           && data.created_at is string
-          && data.updated_at is string;
+          && data.updated_at is string
+          && (!('ultima_organizacao_id' in data)
+              || data.ultima_organizacao_id == null
+              || (data.ultima_organizacao_id is string && data.ultima_organizacao_id.size() <= 128));
     }
 
     function isPendingSelfRegistration() {
@@ -143,7 +216,7 @@ service cloud.firestore {
         && isValidUserProfile(request.resource.data)
         && (isPendingSelfRegistration() || isBootstrapAdminRegistration());
 
-      // Dono pode atualizar dados de exibição; admin gerencia role/secretaria/ativo
+      // Dono: display + ultima_organizacao_id; admin: role/secretaria/ativo
       allow update: if isValidUserProfile(request.resource.data)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.created_at == resource.data.created_at
@@ -166,12 +239,58 @@ service cloud.firestore {
       }
     }
 
-    // 2. Municipal Secretariats
+    // 1b. Organizações e membros (fase A)
+    // Decisão do usuário: qualquer admin (global) cria organização.
+    match /organizacoes/{orgId} {
+      allow read: if hasOrgAccess(orgId);
+      allow create: if isAdmin()
+        && isValidId(orgId)
+        && isValidOrganizacao(request.resource.data)
+        && request.resource.data.created_by == request.auth.uid;
+      allow delete: if isGlobalAdmin();
+      allow update: if isValidOrganizacao(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.created_by == resource.data.created_by
+        && (
+          isGlobalAdmin()
+          || (isOrgAdmin(orgId)
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['nome', 'nome_oficial', 'sigla', 'updated_at']))
+        );
+
+      match /membros/{memberUid} {
+        allow read: if isOwner(memberUid) || isOrgAdmin(orgId);
+        allow create, update: if isOrgAdmin(orgId)
+          && isValidId(memberUid)
+          && isValidMembro(request.resource.data, orgId, memberUid);
+        allow delete: if isOrgAdmin(orgId);
+      }
+    }
+
+    // Descoberta das organizações do próprio usuário (collection group)
+    match /{path=**}/membros/{memberUid} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Probe §2.3 (fase A): prova que list query com where(organizacao_id==)
+    // consegue avaliar get(membros) a partir de resource.data. Removido na fase B
+    // quando popis/secretarias usarem o mesmo padrão.
+    match /org_probe/{docId} {
+      allow read: if hasOrgAccess(resource.data.organizacao_id);
+      allow write: if false;
+    }
+
+    // 2. Municipal Secretariats (acesso legado intacto na fase A)
     match /secretarias/{secretariaId} {
       allow read: if isSignedIn();
-      allow create, update: if isAdmin()
+      allow create: if isAdmin()
         && isValidId(secretariaId)
         && isValidSecretaria(request.resource.data);
+      allow update: if isAdmin()
+        && isValidId(secretariaId)
+        && isValidSecretaria(request.resource.data)
+        && orgImutavelQuandoPresente();
       allow delete: if isAdmin();
     }
 
@@ -191,6 +310,7 @@ service cloud.firestore {
         && request.resource.data.sequential_number == resource.data.sequential_number
         && request.resource.data.year == resource.data.year
         && request.resource.data.id == resource.data.id
+        && orgImutavelQuandoPresente()
         && canAccessSecretaria(resource.data.secretaria_id)
         && canAccessSecretaria(request.resource.data.secretaria_id);
 
@@ -245,57 +365,89 @@ service cloud.firestore {
     // 4. POP Intelligence — Grafo de Conhecimento Organizacional
     match /popi_intelligence/{popiId} {
       allow read: if canAccessSecretaria(resource.data.secretaria_id);
-      allow create, update: if isActiveUser()
+      allow create: if isActiveUser()
         && isValidId(popiId)
         && request.resource.data.popi_id == popiId
         && canAccessSecretaria(request.resource.data.secretaria_id);
+      allow update: if isActiveUser()
+        && isValidId(popiId)
+        && request.resource.data.popi_id == popiId
+        && canAccessSecretaria(request.resource.data.secretaria_id)
+        && orgImutavelQuandoPresente();
       allow delete: if canAccessSecretaria(resource.data.secretaria_id);
     }
 
     match /kg_entity_resolutions/{resolutionId} {
       allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
-      allow create, update: if isActiveUser()
+      allow create: if isActiveUser()
         && isValidId(resolutionId)
         && request.resource.data.scope_key is string
         && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow update: if isActiveUser()
+        && isValidId(resolutionId)
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
+        && orgImutavelQuandoPresente();
       allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
     }
 
     match /kg_cross_relations/{relationId} {
       allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
-      allow create, update: if isActiveUser()
+      allow create: if isActiveUser()
         && isValidId(relationId)
         && request.resource.data.scope_key is string
         && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow update: if isActiveUser()
+        && isValidId(relationId)
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
+        && orgImutavelQuandoPresente();
       allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
     }
 
     match /kg_validations/{validationId} {
       allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
-      allow create, update: if isActiveUser()
+      allow create: if isActiveUser()
         && isValidId(validationId)
         && request.resource.data.validated_by == request.auth.uid
         && request.resource.data.scope_key is string
         && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow update: if isActiveUser()
+        && isValidId(validationId)
+        && request.resource.data.validated_by == request.auth.uid
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
+        && orgImutavelQuandoPresente();
       allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
     }
 
     match /kg_diagnostics/{diagnosticId} {
       allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
-      allow create, update: if isActiveUser()
+      allow create: if isActiveUser()
         && isValidId(diagnosticId)
         && request.resource.data.scope_key is string
         && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow update: if isActiveUser()
+        && isValidId(diagnosticId)
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
+        && orgImutavelQuandoPresente();
       allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
     }
 
     match /kg_runs/{runId} {
       allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
-      allow create, update: if isActiveUser()
+      allow create: if isActiveUser()
         && isValidId(runId)
         && request.resource.data.triggered_by == request.auth.uid
         && request.resource.data.scope_key is string
         && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+      allow update: if isActiveUser()
+        && isValidId(runId)
+        && request.resource.data.triggered_by == request.auth.uid
+        && request.resource.data.scope_key is string
+        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
+        && orgImutavelQuandoPresente();
       allow delete: if isAdmin();
     }
   }
