@@ -24,6 +24,7 @@ import {
   confidenceToLevel,
   normalizePlainText,
 } from "../src/utils/entityNormalization.js";
+import { OrgMixError, requireSingleOrganizacaoId } from "./orgGuard.js";
 
 export interface DiagnosticsRouteDeps {
   generateContentWithFallback: (
@@ -166,6 +167,7 @@ export function validateDiagnosticContext(raw: unknown): DiagnosticContext | nul
     const popiId = str(p?.popi_id, 128);
     const secretariaId = str(p?.secretaria_id, 128);
     if (!ref || !popiId || !secretariaId) continue;
+    const orgId = str(p?.organizacao_id, 128) || undefined;
     popis.push({
       ref,
       popi_id: popiId,
@@ -175,6 +177,7 @@ export function validateDiagnosticContext(raw: unknown): DiagnosticContext | nul
       secretaria_name: str(p?.secretaria_name, 200),
       department: str(p?.department, 200),
       summary_digest: str(p?.summary_digest, 480),
+      ...(orgId ? { organizacao_id: orgId } : {}),
     });
   }
   const popiRefs = new Set(popis.map((p) => p.ref));
@@ -234,7 +237,9 @@ export function validateDiagnosticContext(raw: unknown): DiagnosticContext | nul
 
   const focusRef = str(input.focus_popi_ref, 20);
   const coverage = input.coverage && typeof input.coverage === "object" ? input.coverage : {};
+  const topOrg = str(input.organizacao_id, 128) || undefined;
   return {
+    ...(topOrg ? { organizacao_id: topOrg } : {}),
     focus_popi_ref: focusRef && popiRefs.has(focusRef) ? focusRef : null,
     popis,
     nodes,
@@ -311,7 +316,8 @@ function coerceSeverity(raw: unknown): DiagnosticSeverity {
 export function sanitizeDiagnosticsOutput(
   context: DiagnosticContext,
   rawParsed: unknown,
-  nowIso: string
+  nowIso: string,
+  organizacaoId: string
 ): SanitizedDiagnostics {
   const dropped: Record<string, number> = {};
   const drop = (reason: string) => {
@@ -430,6 +436,7 @@ export function sanitizeDiagnosticsOutput(
     });
 
     const signature = [
+      organizacaoId,
       category,
       sourcePopiIds.join("_"),
       nodeKeys.length > 0 ? nodeKeys.join("_") : normalizePlainText(title).slice(0, 48),
@@ -448,6 +455,7 @@ export function sanitizeDiagnosticsOutput(
       related_entity_keys: nodeKeys,
       source_popi_ids: sourcePopiIds,
       secretaria_ids: secretariaIds,
+      organizacao_id: organizacaoId,
       scope_key: scopeKey,
       evidences,
       confidence,
@@ -482,6 +490,22 @@ export function registerDiagnosticsRoute(app: Express, deps: DiagnosticsRouteDep
         return res.status(400).json({
           error: "Contexto de diagnóstico inválido: informe ao menos um procedimento analisado.",
         });
+      }
+
+      let organizacaoId: string;
+      try {
+        const fromPopis = context.popis.map((p) => ({
+          organizacao_id: p.organizacao_id || context.organizacao_id,
+        }));
+        organizacaoId = requireSingleOrganizacaoId(
+          [{ organizacao_id: context.organizacao_id }, ...fromPopis],
+          "procedimentos do diagnóstico"
+        );
+      } catch (err) {
+        if (err instanceof OrgMixError) {
+          return res.status(err.status).json({ error: err.message });
+        }
+        throw err;
       }
 
       const nowIso = new Date().toISOString();
@@ -519,7 +543,7 @@ export function registerDiagnosticsRoute(app: Express, deps: DiagnosticsRouteDep
         });
       }
 
-      const sanitized = sanitizeDiagnosticsOutput(context, parsed, nowIso);
+      const sanitized = sanitizeDiagnosticsOutput(context, parsed, nowIso, organizacaoId);
       return res.json({
         diagnostics: sanitized.diagnostics,
         dropped: sanitized.dropped,
