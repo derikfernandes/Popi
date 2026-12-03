@@ -4,7 +4,7 @@ export interface AIPromptTemplate {
   id: string;
   name: string;
   description: string;
-  category: "classification" | "generation" | "normalization" | "qa" | "intelligence";
+  category: "classification" | "generation" | "normalization" | "qa" | "intelligence" | "data_architecture";
   placeholders: { name: string; description: string }[];
   defaultTemplate: string;
 }
@@ -402,5 +402,38 @@ REGRAS OBRIGATÓRIAS:
 2. Em 'cross_relations', identifique conexões semânticas entre procedimentos ou entidades transversais (DEPENDE_DE, ANTECEDE, COMPARTILHA_DADOS_COM, IMPACTA, POSSIVEL_REDUNDANCIA, POSSIVEL_CONTRADICAO, etc.), diferenciando 'documented' de 'inferred' e citando evidências reais ('popi_id', 'snippet').
 3. Em 'diagnostics', registre oportunidades transversais reais de integração, padronização, automação ou controle, apontando limitações documentais quando existirem.
 4. Retorne estritamente o JSON definido pelo schema.`
-  }
+  },
+  {
+    id: "da-semantic-enrichment",
+    name: "Data Architecture — Enriquecimento Semântico",
+    description:
+      "Sugere descrições, domínios, sensibilidade, glossário e equivalências a partir de um digest sanitizado (somente IDs/paths/tipos — nunca valores, PII ou segredos).",
+    category: "data_architecture",
+    placeholders: [
+      {
+        name: "architecture_digest",
+        description:
+          "JSON sanitizado com entidades/campos (ids, paths, tipos observados/declarados) sem valores de negócio.",
+      },
+    ],
+    defaultTemplate: `Você é um arquiteto de dados. Receberá um DIGEST SANITIZADO da arquitetura (apenas IDs, paths e tipos — SEM valores, PII ou segredos).
+
+DIGEST:
+{{architecture_digest}}
+
+TAREFA:
+1. Sugerir nomes amigáveis e descrições funcionais curtas para campos sem documentação.
+2. Sugerir domínio de negócio e sensitivity_hint quando o nome do campo indicar (public|internal|personal_pii|restricted_secret).
+3. Sugerir termos de glossário relevantes.
+4. Avaliar synonym_candidates e propor equivalências POTENTIAL_SEMANTIC_EQUIVALENT ou POTENTIAL_DUPLICATE.
+
+REGRAS OBRIGATÓRIAS:
+- NÃO invente field_id que não esteja no digest.
+- NÃO peça, invente ou repita valores de documentos.
+- NÃO inclua e-mails, tokens, chaves ou conteúdo de negócio.
+- Responda APENAS JSON válido com as chaves: field_suggestions, glossary_suggestions, equivalence_suggestions.
+- Cada item em field_suggestions: field_id, friendly_name?, functional_description?, business_domain?, sensitivity_hint?, confidence (0-1).
+- glossary_suggestions: term, definition, aliases?, confidence.
+- equivalence_suggestions: left_field_id, right_field_id, relation, rationale, confidence.`,
+  },
 ];

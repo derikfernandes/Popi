@@ -1064,6 +1064,13 @@ registerIntelligenceRoutes(app, {
 });
 
 // 7. Data Architecture — Catálogo vivo de metadados (admin)
-registerDataArchitectureRoutes(app);
+registerDataArchitectureRoutes(app, {
+  generateContentWithFallback,
+  loadSemanticPromptTemplate: async () => {
+    // Usa default do módulo; prompts editáveis em settings/prompts podem ser
+    // carregados no futuro sem acoplar o scan ao Firestore de negócio aqui.
+    return null;
+  },
+});
 
 export default app;

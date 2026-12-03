@@ -91,6 +91,16 @@ export default function OverviewTab() {
           icon={FileText}
         />
         <MetricCard
+          label="Issues"
+          value={overview.issues ?? catalog?.issues?.length ?? 0}
+          icon={AlertTriangle}
+        />
+        <MetricCard
+          label="Issues abertas"
+          value={overview.open_issues ?? 0}
+          icon={AlertTriangle}
+        />
+        <MetricCard
           label="Documentados"
           value={`${overview.documented_fields_pct}%`}
           icon={FileText}
