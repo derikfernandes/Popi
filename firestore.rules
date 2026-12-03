@@ -298,5 +298,65 @@ service cloud.firestore {
         && canAccessAllSecretarias(request.resource.data.secretaria_ids);
       allow delete: if isAdmin();
     }
+
+    // 5. Data Architecture — Catálogo vivo de metadados (qualquer admin ativo)
+    // create/delete somente via Admin SDK no backend; cliente só atualiza `manual`/`manual_review`.
+    function onlyUpdatesManualMetadata() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['manual', 'manual_review']);
+    }
+
+    match /da_entities/{entityId} {
+      allow read: if isAdmin();
+      allow update: if isAdmin() && isValidId(entityId) && onlyUpdatesManualMetadata();
+      allow create, delete: if false;
+    }
+
+    match /da_fields/{fieldId} {
+      allow read: if isAdmin();
+      allow update: if isAdmin() && isValidId(fieldId) && onlyUpdatesManualMetadata();
+      allow create, delete: if false;
+    }
+
+    match /da_relationships/{relId} {
+      allow read: if isAdmin();
+      allow update: if isAdmin() && isValidId(relId) && onlyUpdatesManualMetadata();
+      allow create, delete: if false;
+    }
+
+    match /da_issues/{issueId} {
+      allow read: if isAdmin();
+      allow update: if isAdmin() && isValidId(issueId) && onlyUpdatesManualMetadata();
+      allow create, delete: if false;
+    }
+
+    match /da_dependencies/{depId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /da_usage/{usageId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /da_snapshots/{snapshotId} {
+      allow read: if isAdmin();
+      allow write: if false;
+      match /chunks/{chunkId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+
+    match /da_scan_runs/{runId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /da_glossary/{termId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(termId);
+    }
   }
 }

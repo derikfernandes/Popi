@@ -3,6 +3,7 @@ import { Type } from "@google/genai";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
 import { registerIntelligenceRoutes } from "./intelligence.js";
+import { registerDataArchitectureRoutes } from "./dataArchitecture.js";
 
 dotenv.config();
 
@@ -1061,5 +1062,8 @@ registerIntelligenceRoutes(app, {
   getVertexAccessToken: () => getVertexAccessToken(),
   renderPrompt,
 });
+
+// 7. Data Architecture — Catálogo vivo de metadados (admin)
+registerDataArchitectureRoutes(app);
 
 export default app;

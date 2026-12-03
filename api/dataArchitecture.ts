@@ -1,0 +1,279 @@
+/**
+ * Rotas Data Architecture — Admin SDK apenas no backend.
+ * Autorização: Firebase ID Token + role admin ativo.
+ */
+import type { Express, Request, Response, NextFunction } from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  getGuardedAdmin,
+  isFirebaseAdminConfigured,
+  readCodeManifestFile,
+} from "../src/modules/data-architecture/adapters/firestore-admin/guardedAdminClient.js";
+import { inspectFirestoreStructure } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.js";
+import {
+  loadExistingCatalog,
+  upsertCatalogDocuments,
+  writeScanRun,
+} from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
+import { reconcileCatalog } from "../src/modules/data-architecture/core/discovery/reconciler.js";
+import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.js";
+import { scanRunId } from "../src/modules/data-architecture/core/model/stableIds.js";
+import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.js";
+import type { DaScanRunDoc } from "../src/modules/data-architecture/core/model/metadata.types.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, "..");
+const MANIFEST_PATH = path.join(ROOT, "generated", "data-architecture-code-manifest.json");
+
+type AuthedRequest = Request & {
+  daUser?: { uid: string; email?: string; display_name?: string };
+};
+
+function parseBearer(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== "string") return null;
+  const m = header.match(/^Bearer\s+(.+)$/i);
+  return m?.[1]?.trim() || null;
+}
+
+async function requireAdmin(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!isFirebaseAdminConfigured()) {
+      res.status(503).json({
+        error:
+          "Firebase Admin não configurado. Defina FIREBASE_ADMIN_PROJECT_ID, FIREBASE_ADMIN_CLIENT_EMAIL e FIREBASE_ADMIN_PRIVATE_KEY.",
+      });
+      return;
+    }
+
+    const token = parseBearer(req);
+    if (!token) {
+      res.status(401).json({ error: "Authorization Bearer (Firebase ID Token) obrigatório." });
+      return;
+    }
+
+    const admin = getGuardedAdmin({
+      catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
+    });
+    const decoded = await admin.auth.verifyIdToken(token);
+    const uid = decoded.uid;
+    const email = (decoded.email || "").toLowerCase();
+
+    const userSnap = await admin.db.collection("users").doc(uid).get();
+    const profile = userSnap.exists ? userSnap.data() : null;
+    const isAdmin =
+      !!profile && profile.active === true && profile.role === "admin";
+
+    // Bootstrap opcional por allowlist de e-mails (sem flag tech_admin).
+    const allowlist = (process.env.DATA_ARCH_ADMIN_EMAILS || process.env.DATA_ARCH_TECH_ADMIN_EMAILS || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const allowlisted = !!email && allowlist.includes(email);
+
+    if (!isAdmin && !allowlisted) {
+      res.status(403).json({ error: "Acesso restrito a administradores." });
+      return;
+    }
+
+    req.daUser = {
+      uid,
+      email: decoded.email || profile?.email || null,
+      display_name: profile?.display_name || decoded.name || null,
+    };
+    next();
+  } catch (err: any) {
+    console.error("[data-architecture] auth error:", err);
+    res.status(401).json({ error: err?.message || "Token inválido." });
+  }
+}
+
+function loadManifest(): {
+  manifest: StaticCodeManifest | null;
+  sha: string | null;
+  error?: string;
+} {
+  if (!fs.existsSync(MANIFEST_PATH)) {
+    return {
+      manifest: null,
+      sha: null,
+      error: "Manifesto ausente. Execute npm run da:scan-code no build.",
+    };
+  }
+  try {
+    const { json, sha } = readCodeManifestFile(MANIFEST_PATH);
+    return { manifest: json as StaticCodeManifest, sha };
+  } catch (err: any) {
+    return { manifest: null, sha: null, error: err?.message || String(err) };
+  }
+}
+
+export function registerDataArchitectureRoutes(app: Express): void {
+  app.get(
+    "/api/data-architecture/manifest-status",
+    requireAdmin,
+    async (_req: AuthedRequest, res: Response) => {
+      const { manifest, sha, error } = loadManifest();
+      res.json({
+        configured_admin_sdk: isFirebaseAdminConfigured(),
+        manifest_present: !!manifest,
+        manifest_sha: sha,
+        generated_at: manifest?.generatedAt || null,
+        git_commit_sha: manifest?.gitCommitSha || null,
+        entity_count: manifest?.entities?.length || 0,
+        usage_count: manifest?.firestoreUsages?.length || 0,
+        route_count: manifest?.routes?.length || 0,
+        error: error || null,
+      });
+    }
+  );
+
+  app.post(
+    "/api/data-architecture/scan",
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      const mode = (req.body?.mode || "full") as "code_only" | "full" | "collection";
+      const targetCollections = Array.isArray(req.body?.targetCollections)
+        ? (req.body.targetCollections as string[])
+        : undefined;
+      const sampleSizePerCollection = Math.min(
+        Number(req.body?.sampleSizePerCollection) || 50,
+        200
+      );
+      const maxTotalReads = Math.min(Number(req.body?.maxTotalReads) || 1500, 5000);
+
+      const startedAt = new Date().toISOString();
+      const runId = scanRunId(startedAt, `${req.daUser!.uid}:${mode}:${Date.now()}`);
+      const { manifest, sha, error: manifestError } = loadManifest();
+
+      if (!manifest) {
+        res.status(500).json({ error: manifestError || "Manifesto indisponível." });
+        return;
+      }
+
+      const admin = getGuardedAdmin({
+        catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
+      });
+
+      const runBase: DaScanRunDoc = {
+        id: runId,
+        mode,
+        status: "running",
+        triggered_by: req.daUser!.uid,
+        triggered_by_email: req.daUser!.email || null,
+        started_at: startedAt,
+        reads_consumed: 0,
+        max_reads: maxTotalReads,
+        entities_upserted: 0,
+        fields_upserted: 0,
+        target_collections: targetCollections || null,
+        code_manifest_sha: sha,
+        code_manifest_generated_at: manifest.generatedAt,
+        errors: [],
+      };
+
+      try {
+        await writeScanRun(admin, runBase);
+
+        const existing =
+          mode === "code_only"
+            ? { entities: [], fields: [] }
+            : await loadExistingCatalog(admin.db);
+
+        let observation = null;
+        if (mode === "full" || mode === "collection") {
+          observation = await inspectFirestoreStructure(admin.db, popiArchitectureConfig, {
+            targetCollections: mode === "collection" ? targetCollections : undefined,
+            sampleSizePerCollection,
+            subcollectionParentSample: 15,
+            maxTotalReads,
+            cursorsByCollection: req.body?.cursorsByCollection || undefined,
+          });
+        }
+
+        // Para code_only ainda carregamos existing para preservar manual se já houver catálogo
+        const existingForMerge =
+          mode === "code_only" ? await loadExistingCatalog(admin.db) : existing;
+
+        const reconciled = reconcileCatalog({
+          config: popiArchitectureConfig,
+          manifest,
+          observation,
+          existingEntities: existingForMerge.entities,
+          existingFields: existingForMerge.fields,
+        });
+
+        const upserted = await upsertCatalogDocuments(
+          admin,
+          reconciled.entities,
+          reconciled.fields
+        );
+
+        const finishedAt = new Date().toISOString();
+        const finalStatus =
+          observation?.status === "partial_budget_reached"
+            ? "partial_budget_reached"
+            : "completed";
+
+        const avgCoverage =
+          observation && observation.collections.length
+            ? Math.round(
+                observation.collections.reduce((s, c) => s + c.coverage_pct, 0) /
+                  observation.collections.length
+              )
+            : 0;
+
+        const done: DaScanRunDoc = {
+          ...runBase,
+          status: finalStatus,
+          finished_at: finishedAt,
+          duration_ms: Date.parse(finishedAt) - Date.parse(startedAt),
+          reads_consumed: observation?.reads_consumed || 0,
+          entities_upserted: upserted.entities_upserted,
+          fields_upserted: upserted.fields_upserted,
+          cursors_by_collection: observation?.cursors_by_collection || null,
+          coverage_summary: observation
+            ? {
+                collections_observed: observation.collections.length,
+                collections_empty: observation.collections.filter((c) => c.total_docs === 0)
+                  .length,
+                avg_coverage_pct: avgCoverage,
+              }
+            : null,
+          errors: observation?.notes?.length ? observation.notes : null,
+        };
+        await writeScanRun(admin, done);
+
+        res.json({
+          run: done,
+          summary: {
+            entities: reconciled.entities.length,
+            fields: reconciled.fields.length,
+            mode,
+          },
+        });
+      } catch (err: any) {
+        console.error("[data-architecture] scan error:", err);
+        const failed: DaScanRunDoc = {
+          ...runBase,
+          status: "failed",
+          finished_at: new Date().toISOString(),
+          errors: [err?.message || String(err)],
+        };
+        try {
+          await writeScanRun(admin, failed);
+        } catch {
+          /* ignore secondary */
+        }
+        res.status(500).json({ error: err?.message || "Falha no scan", run: failed });
+      }
+    }
+  );
+}
