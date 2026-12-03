@@ -9,11 +9,15 @@ import { ROUTES } from "../constants/routes";
 export default function AppLayout() {
   const location = useLocation();
   const isIntelligenceWorkspace = location.pathname.startsWith(ROUTES.inteligencia);
+  const isDataArchitectureWorkspace = location.pathname.startsWith(
+    ROUTES.adminDataArchitecture
+  );
+  const isFixedViewport = isIntelligenceWorkspace || isDataArchitectureWorkspace;
 
   return (
     <div
       className={`${
-        isIntelligenceWorkspace ? "h-screen overflow-hidden" : "min-h-screen"
+        isFixedViewport ? "h-screen overflow-hidden" : "min-h-screen"
       } bg-slate-50 flex flex-col font-sans text-slate-800`}
     >
       <AppHeader />
@@ -24,7 +28,9 @@ export default function AppLayout() {
           className={
             isIntelligenceWorkspace
               ? "flex-1 overflow-hidden flex flex-col p-0"
-              : "flex-1 overflow-y-auto p-6 md:p-8 space-y-6"
+              : isDataArchitectureWorkspace
+                ? "flex-1 overflow-hidden flex flex-col p-4 md:p-6"
+                : "flex-1 overflow-y-auto p-6 md:p-8 space-y-6"
           }
         >
           <Outlet />

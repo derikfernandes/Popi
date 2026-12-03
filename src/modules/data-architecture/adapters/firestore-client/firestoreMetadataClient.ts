@@ -1,0 +1,148 @@
+/**
+ * Cliente Firestore no browser: leitura do catálogo + escrita apenas em `manual.*`.
+ */
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  updateDoc,
+  type Firestore,
+} from "firebase/firestore";
+import type {
+  ActorRef,
+  CatalogState,
+  DaEntityDoc,
+  DaFieldDoc,
+  DaScanRunDoc,
+  GlossaryTermDoc,
+  ManualEntityMetadata,
+  ManualFieldMetadata,
+} from "../../core/model/metadata.types";
+import type {
+  IssueReviewDecision,
+  MetadataRepositoryPort,
+  ReviewDecision,
+} from "../../core/ports/repository.port";
+import { computeCatalogOverview } from "../../core/discovery/coverageCalculator";
+
+export class FirestoreMetadataClient implements MetadataRepositoryPort {
+  constructor(private readonly db: Firestore) {}
+
+  async loadCatalogSnapshot(): Promise<CatalogState> {
+    const [entitiesSnap, fieldsSnap, runsSnap, glossarySnap] = await Promise.all([
+      getDocs(collection(this.db, "da_entities")),
+      getDocs(collection(this.db, "da_fields")),
+      getDocs(query(collection(this.db, "da_scan_runs"), orderBy("started_at", "desc"), limit(20))),
+      getDocs(collection(this.db, "da_glossary")),
+    ]);
+
+    return {
+      entities: entitiesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaEntityDoc),
+      fields: fieldsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaFieldDoc),
+      scanRuns: runsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaScanRunDoc),
+      glossary: glossarySnap.docs.map((d) => ({ id: d.id, ...d.data() }) as GlossaryTermDoc),
+      loadedAt: new Date().toISOString(),
+    };
+  }
+
+  async saveManualFieldPatch(
+    fieldId: string,
+    patch: ManualFieldMetadata,
+    actor: ActorRef
+  ): Promise<void> {
+    const ref = doc(this.db, "da_fields", fieldId);
+    const manual: ManualFieldMetadata = {
+      ...patch,
+      updated_by: actor.uid,
+      updated_by_name: actor.display_name || actor.email || null,
+      updated_at: new Date().toISOString(),
+    };
+    await updateDoc(ref, { manual });
+  }
+
+  async saveManualEntityPatch(
+    entityId: string,
+    patch: ManualEntityMetadata,
+    actor: ActorRef
+  ): Promise<void> {
+    const ref = doc(this.db, "da_entities", entityId);
+    const manual: ManualEntityMetadata = {
+      ...patch,
+      updated_by: actor.uid,
+      updated_by_name: actor.display_name || actor.email || null,
+      updated_at: new Date().toISOString(),
+    };
+    await updateDoc(ref, { manual });
+  }
+
+  async reviewRelationship(
+    _relId: string,
+    _decision: ReviewDecision,
+    _actor: ActorRef
+  ): Promise<void> {
+    throw new Error("Revisão de relacionamentos disponível na Fase 2.");
+  }
+
+  async reviewIssue(
+    _issueId: string,
+    _decision: IssueReviewDecision,
+    _actor: ActorRef
+  ): Promise<void> {
+    throw new Error("Revisão de issues disponível na Fase 4.");
+  }
+
+  async upsertGlossaryTerm(term: GlossaryTermDoc, actor: ActorRef): Promise<void> {
+    const ref = doc(this.db, "da_glossary", term.id);
+    await updateDoc(ref, {
+      ...term,
+      updated_by: actor.uid,
+      updated_at: new Date().toISOString(),
+    }).catch(async () => {
+      // create if missing — rules allow create for admin on glossary
+      const { setDoc } = await import("firebase/firestore");
+      await setDoc(ref, {
+        ...term,
+        updated_by: actor.uid,
+        updated_at: new Date().toISOString(),
+      });
+    });
+  }
+}
+
+export async function fetchManifestStatus(idToken: string): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/data-architecture/manifest-status", {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error((body as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function triggerArchitectureScan(
+  idToken: string,
+  body: {
+    mode: "code_only" | "full" | "collection";
+    targetCollections?: string[];
+  }
+): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/data-architecture/scan", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new Error((payload as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export { computeCatalogOverview };

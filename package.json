@@ -10,7 +10,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "da:scan-code": "tsx scripts/da-scan-code.mts",
-    "test:da-discovery": "tsx scripts/test-da-discovery.mts"
+    "test:da-discovery": "tsx scripts/test-da-discovery.mts",
+    "test:da-catalog-ui": "tsx scripts/test-da-catalog-ui.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
