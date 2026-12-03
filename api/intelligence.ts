@@ -4,7 +4,6 @@ import { buildExtractPopiPrompt } from "../src/constants/intelligencePromptGuide
 import {
   KNOWLEDGE_ENTITY_TYPES,
   KNOWLEDGE_RELATION_TYPES,
-  type DiagnosticCategory,
   type EvidenceItem,
   type ExtractedPopiEntity,
   type ExtractedPopiRelation,
@@ -15,6 +14,8 @@ import {
   type KnowledgeEntityType,
   type PopiIntelligenceDoc,
 } from "../src/types/intelligence.js";
+import { coerceDiagnosticCategory, registerDiagnosticsRoute } from "./intelligenceDiagnostics.js";
+import { OrgMixError, requireSingleOrganizacaoId, withOrganizacaoId } from "./orgGuard.js";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -35,40 +36,6 @@ export interface VertexIntelligenceDeps {
   ) => Promise<{ text: string; modelUsed?: string }>;
   getVertexAccessToken: () => Promise<string>;
   renderPrompt: (template: string, values: Record<string, any>) => string;
-}
-
-const VALID_DIAGNOSTIC_CATEGORIES = new Set<DiagnosticCategory>([
-  "duplicidade",
-  "contradicao",
-  "dependencia_excessiva",
-  "concentracao_responsabilidade",
-  "gargalo_recorrente",
-  "ausencia_controle",
-  "risco_compartilhado",
-  "oportunidade_automacao",
-  "oportunidade_integracao",
-  "oportunidade_padronizacao",
-  "lacuna_documental",
-]);
-
-function coerceDiagnosticCategory(raw: unknown): DiagnosticCategory {
-  const norm = normalizePlainText(String(raw || "")).replace(/\s+/g, "_");
-  if (VALID_DIAGNOSTIC_CATEGORIES.has(norm as DiagnosticCategory)) {
-    return norm as DiagnosticCategory;
-  }
-  if (norm.includes("duplic") || norm.includes("redund")) return "duplicidade";
-  if (norm.includes("contrad") || norm.includes("conflit")) return "contradicao";
-  if (norm.includes("depend")) return "dependencia_excessiva";
-  if (norm.includes("concentra") || norm.includes("responsab")) return "concentracao_responsabilidade";
-  if (norm.includes("gargalo") || norm.includes("atraso")) return "gargalo_recorrente";
-  if (norm.includes("control")) return "ausencia_controle";
-  if (norm.includes("risco")) return "risco_compartilhado";
-  if (norm.includes("integrac") || norm.includes("api") || norm.includes("sistem")) {
-    return "oportunidade_integracao";
-  }
-  if (norm.includes("padroniz")) return "oportunidade_padronizacao";
-  if (norm.includes("lacuna")) return "lacuna_documental";
-  return "oportunidade_automacao";
 }
 
 const extractPopiSchema = {
@@ -782,6 +749,8 @@ export function registerIntelligenceRoutes(
   app: Express,
   deps: VertexIntelligenceDeps
 ): void {
+  registerDiagnosticsRoute(app, { generateContentWithFallback: deps.generateContentWithFallback });
+
   // 1. Extrai entidades e relacionamentos de UM procedimento real
   app.post("/api/intelligence/extract-popi", async (req, res) => {
     try {
@@ -849,6 +818,16 @@ export function registerIntelligenceRoutes(
           cross_relations: [],
           diagnostics: [],
         });
+      }
+
+      let organizacaoId: string;
+      try {
+        organizacaoId = requireSingleOrganizacaoId(validExtractions, "extrações");
+      } catch (err) {
+        if (err instanceof OrgMixError) {
+          return res.status(err.status).json({ error: err.message });
+        }
+        throw err;
       }
 
       const extByPopiId = new Map<string, PopiIntelligenceDoc>();
@@ -1011,24 +990,30 @@ export function registerIntelligenceRoutes(
 
           const resId = buildDeterministicFirestoreId(
             "res",
-            `${canonicalKey}__${validMembers.join("_")}__${scopeKey}`
+            `${organizacaoId}__${canonicalKey}__${validMembers.join("_")}__${scopeKey}`
           );
 
-          resolutionMap.set(resId, {
-            id: resId,
-            canonical_key: canonicalKey,
-            canonical_name: canonicalName.slice(0, 180),
-            entity_type: entityType,
-            member_normalized_keys: validMembers,
-            aliases: Array.from(aliases),
-            justification: String(rawRes?.justification || "").trim().slice(0, 420),
-            confidence: clampConfidence(rawRes?.confidence, 0.8),
-            needs_human_review: Boolean(rawRes?.needs_human_review),
-            source_popi_ids: sourcePopiIds,
-            secretaria_ids: secretariaIds,
-            scope_key: scopeKey,
-            analyzed_at: nowIso,
-          });
+          resolutionMap.set(
+            resId,
+            withOrganizacaoId(
+              {
+                id: resId,
+                canonical_key: canonicalKey,
+                canonical_name: canonicalName.slice(0, 180),
+                entity_type: entityType,
+                member_normalized_keys: validMembers,
+                aliases: Array.from(aliases),
+                justification: String(rawRes?.justification || "").trim().slice(0, 420),
+                confidence: clampConfidence(rawRes?.confidence, 0.8),
+                needs_human_review: Boolean(rawRes?.needs_human_review),
+                source_popi_ids: sourcePopiIds,
+                secretaria_ids: secretariaIds,
+                scope_key: scopeKey,
+                analyzed_at: nowIso,
+              },
+              organizacaoId
+            )
+          );
         }
 
         // Sanitiza relações transversais
@@ -1084,29 +1069,35 @@ export function registerIntelligenceRoutes(
 
           const relId = buildDeterministicFirestoreId(
             "xrel",
-            `${srcKey}__${relType}__${tgtKey}__${scopeKey}`
+            `${organizacaoId}__${srcKey}__${relType}__${tgtKey}__${scopeKey}`
           );
 
-          crossRelMap.set(relId, {
-            id: relId,
-            source_canonical_key: srcKey,
-            source_name: srcMeta.name,
-            source_type: srcMeta.entity_type,
-            target_canonical_key: tgtKey,
-            target_name: tgtMeta.name,
-            target_type: tgtMeta.entity_type,
-            relation_type: relType,
-            origin_kind: originKind,
-            description: String(rawRel?.description || "").trim().slice(0, 320),
-            justification: String(rawRel?.justification || "").trim().slice(0, 480),
-            source_popi_ids: sourcePopiIds,
-            secretaria_ids: secretariaIds,
-            scope_key: scopeKey,
-            evidences: validEvidences,
-            confidence,
-            confidence_level: confidenceToLevel(confidence),
-            analyzed_at: nowIso,
-          });
+          crossRelMap.set(
+            relId,
+            withOrganizacaoId(
+              {
+                id: relId,
+                source_canonical_key: srcKey,
+                source_name: srcMeta.name,
+                source_type: srcMeta.entity_type,
+                target_canonical_key: tgtKey,
+                target_name: tgtMeta.name,
+                target_type: tgtMeta.entity_type,
+                relation_type: relType,
+                origin_kind: originKind,
+                description: String(rawRel?.description || "").trim().slice(0, 320),
+                justification: String(rawRel?.justification || "").trim().slice(0, 480),
+                source_popi_ids: sourcePopiIds,
+                secretaria_ids: secretariaIds,
+                scope_key: scopeKey,
+                evidences: validEvidences,
+                confidence,
+                confidence_level: confidenceToLevel(confidence),
+                analyzed_at: nowIso,
+              },
+              organizacaoId
+            )
+          );
         }
 
         // Sanitiza diagnósticos / oportunidades transversais
@@ -1134,7 +1125,7 @@ export function registerIntelligenceRoutes(
           const confidence = clampConfidence(rawDiag?.confidence, 0.75);
           const diagId = buildDeterministicFirestoreId(
             "diag",
-            `${category}__${title}__${scopeKey}`
+            `${organizacaoId}__${category}__${title}__${scopeKey}`
           );
 
           const relatedKeys: string[] = Array.isArray(rawDiag?.related_entity_keys)
@@ -1172,11 +1163,14 @@ export function registerIntelligenceRoutes(
             related_entity_keys: relatedKeys,
             source_popi_ids: uniquePopiIds,
             secretaria_ids: secretariaIds,
+            organizacao_id: organizacaoId,
             scope_key: scopeKey,
             evidences,
             confidence,
             confidence_level: confidenceToLevel(confidence),
             analyzed_at: nowIso,
+            origin_kind: "inferred" as const,
+            generated_by: "resolve_and_link" as const,
           });
         }
       }

@@ -1,4 +1,4 @@
-import { buildExtractPopiPrompt } from "./intelligencePromptGuide";
+import { buildDiagnosticsPrompt, buildExtractPopiPrompt } from "./intelligencePromptGuide";
 
 export interface AIPromptTemplate {
   id: string;
@@ -402,5 +402,15 @@ REGRAS OBRIGATÓRIAS:
 2. Em 'cross_relations', identifique conexões semânticas entre procedimentos ou entidades transversais (DEPENDE_DE, ANTECEDE, COMPARTILHA_DADOS_COM, IMPACTA, POSSIVEL_REDUNDANCIA, POSSIVEL_CONTRADICAO, etc.), diferenciando 'documented' de 'inferred' e citando evidências reais ('popi_id', 'snippet').
 3. Em 'diagnostics', registre oportunidades transversais reais de integração, padronização, automação ou controle, apontando limitações documentais quando existirem.
 4. Retorne estritamente o JSON definido pelo schema.`
+  },
+  {
+    id: "intelligence-diagnostics",
+    name: "POP Intelligence — Diagnóstico Organizacional",
+    description: "Gera diagnósticos organizacionais (duplicidades, contradições, dependências, concentração de responsabilidades, gargalos, controles, riscos, oportunidades, impacto de alterações e lacunas) a partir de um contexto fechado de procedimentos, entidades, evidências e indícios.",
+    category: "intelligence",
+    placeholders: [
+      { name: "diagnostic_context", description: "Contexto fechado em JSON com procedimentos (P*), entidades (N*), evidências (V*) e indícios estruturais (S*)." }
+    ],
+    defaultTemplate: buildDiagnosticsPrompt("{{diagnostic_context}}")
   }
 ];
