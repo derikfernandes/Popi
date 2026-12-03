@@ -255,6 +255,8 @@ export interface PopiIntelligenceDoc {
   popi_id: string;
   secretaria_id: string;
   secretaria_name: string;
+  /** Organização do POPI. Opcional até a migração. */
+  organizacao_id?: string;
   department: string;
   division: string;
   report_number: string;
@@ -285,6 +287,8 @@ export interface KgEntityResolutionDoc {
   needs_human_review: boolean;
   source_popi_ids: string[];
   secretaria_ids: string[];
+  /** Organização. Opcional até a migração. */
+  organizacao_id?: string;
   scope_key: string;
   analyzed_at: string;
 }
@@ -303,6 +307,8 @@ export interface KgCrossRelationDoc {
   justification: string;
   source_popi_ids: string[];
   secretaria_ids: string[];
+  /** Organização. Opcional até a migração. */
+  organizacao_id?: string;
   scope_key: string;
   evidences: EvidenceItem[];
   confidence: number;
@@ -318,6 +324,8 @@ export interface KgValidationDoc {
   note: string | null;
   source_popi_ids: string[];
   secretaria_ids: string[];
+  /** Organização. Opcional até a migração. */
+  organizacao_id?: string;
   scope_key: string;
   validated_by: string;
   validated_by_name: string;
@@ -349,6 +357,8 @@ export interface KgDiagnosticDoc {
   related_entity_keys: string[];
   source_popi_ids: string[];
   secretaria_ids: string[];
+  /** Organização. Opcional até a migração. */
+  organizacao_id?: string;
   scope_key: string;
   evidences: EvidenceItem[];
   confidence: number;
@@ -362,6 +372,8 @@ export interface KgRunDoc {
   triggered_by: string;
   triggered_by_name: string;
   secretaria_ids: string[];
+  /** Organização. Opcional até a migração. */
+  organizacao_id?: string;
   scope_key: string;
   popi_ids: string[];
   entities_count: number;
