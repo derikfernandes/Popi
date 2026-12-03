@@ -13,6 +13,7 @@ const PopiWorkspacePage = React.lazy(() => import("./pages/PopiWorkspacePage"));
 const PopIntelligencePage = React.lazy(() => import("./pages/PopIntelligencePage"));
 const AdminPage = React.lazy(() => import("./pages/AdminPage"));
 const OrganizacoesPage = React.lazy(() => import("./pages/admin/OrganizacoesPage"));
+const MoverPopiPage = React.lazy(() => import("./pages/admin/MoverPopiPage"));
 const SecretariasPage = React.lazy(() => import("./pages/admin/SecretariasPage"));
 const UsuariosPage = React.lazy(() => import("./pages/admin/UsuariosPage"));
 const PromptsPage = React.lazy(() => import("./pages/admin/PromptsPage"));
@@ -91,6 +92,16 @@ export default function App() {
                 <AdminRoute>
                   <LazyPage>
                     <OrganizacoesPage />
+                  </LazyPage>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path={ROUTES.adminMoverPopi}
+              element={
+                <AdminRoute>
+                  <LazyPage>
+                    <MoverPopiPage />
                   </LazyPage>
                 </AdminRoute>
               }

@@ -86,9 +86,8 @@ export function canAccessSecretaria(
 ): boolean {
   if (!profile || !profile.active) return false;
   if (isGlobalAdmin(profile) || isOrgAdmin(membro)) return true;
-  if (membro) return membro.secretaria_ids.includes(secretariaId);
-  // Legado pré-vínculo
-  return profile.secretaria_ids.includes(secretariaId);
+  if (!membro) return false;
+  return membro.secretaria_ids.includes(secretariaId);
 }
 
 export function filterPopisForUser(
@@ -98,10 +97,16 @@ export function filterPopisForUser(
 ): POPI[] {
   if (!profile || !profile.active) return [];
   if (isGlobalAdmin(profile) || isOrgAdmin(membro)) return popis;
-  const allowed = new Set(
-    membro ? membro.secretaria_ids : profile.secretaria_ids
-  );
+  if (!membro) return [];
+  const allowed = new Set(membro.secretaria_ids);
   return popis.filter((p) => allowed.has(p.secretaria_id));
+}
+
+/** Só admin global pode mover POPI entre organizações. */
+export function canMovePopiOrganizacao(
+  profile: UserProfile | null | undefined
+): boolean {
+  return isGlobalAdmin(profile);
 }
 
 export function roleLabel(role: UserRole): string {

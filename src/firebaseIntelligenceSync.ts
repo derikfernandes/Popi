@@ -84,11 +84,10 @@ function canReadAllInOrg(
 }
 
 function secretariaIdsForQuery(
-  profile: UserProfile,
+  _profile: UserProfile,
   membro?: MembroOrganizacao | null
 ): string[] {
-  if (membro) return membro.secretaria_ids || [];
-  return profile.secretaria_ids || [];
+  return membro?.secretaria_ids || [];
 }
 
 export function readLocalIntelligenceCache(
