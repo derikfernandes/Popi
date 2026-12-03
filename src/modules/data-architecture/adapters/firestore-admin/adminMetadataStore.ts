@@ -3,6 +3,7 @@
  */
 import type { Firestore } from "firebase-admin/firestore";
 import type { DaEntityDoc, DaFieldDoc, DaScanRunDoc } from "../../core/model/metadata.types";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import {
   assertCatalogCollectionPath,
   type GuardedAdminHandles,
@@ -22,12 +23,14 @@ async function loadAll<T extends { id: string }>(
 export async function loadExistingCatalog(db: Firestore): Promise<{
   entities: DaEntityDoc[];
   fields: DaFieldDoc[];
+  relationships: DaRelationshipDoc[];
 }> {
-  const [entities, fields] = await Promise.all([
+  const [entities, fields, relationships] = await Promise.all([
     loadAll<DaEntityDoc>(db, "da_entities"),
     loadAll<DaFieldDoc>(db, "da_fields"),
+    loadAll<DaRelationshipDoc>(db, "da_relationships"),
   ]);
-  return { entities, fields };
+  return { entities, fields, relationships };
 }
 
 /**
@@ -37,17 +40,26 @@ export async function loadExistingCatalog(db: Firestore): Promise<{
 export async function upsertCatalogDocuments(
   admin: GuardedAdminHandles,
   entities: DaEntityDoc[],
-  fields: DaFieldDoc[]
-): Promise<{ entities_upserted: number; fields_upserted: number }> {
+  fields: DaFieldDoc[],
+  relationships: DaRelationshipDoc[] = []
+): Promise<{
+  entities_upserted: number;
+  fields_upserted: number;
+  relationships_upserted: number;
+}> {
   const existingEntityIds = new Set(
     (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
   );
   const existingFieldIds = new Set(
     (await admin.db.collection("da_fields").select().get()).docs.map((d) => d.id)
   );
+  const existingRelIds = new Set(
+    (await admin.db.collection("da_relationships").select().get()).docs.map((d) => d.id)
+  );
 
   let entities_upserted = 0;
   let fields_upserted = 0;
+  let relationships_upserted = 0;
   let batch = admin.createGuardedBatch();
   let ops = 0;
 
@@ -111,8 +123,34 @@ export async function upsertCatalogDocuments(
     if (ops >= BATCH_LIMIT) await flush();
   }
 
+  for (const rel of relationships) {
+    const ref = admin.catalogCollection("da_relationships").doc(rel.id);
+    if (existingRelIds.has(rel.id)) {
+      const { manual: _m, ...rest } = rel;
+      batch.set(
+        ref,
+        {
+          id: rest.id,
+          source_entity_id: rest.source_entity_id,
+          target_entity_id: rest.target_entity_id,
+          relation_type: rest.relation_type,
+          direction: rest.direction,
+          cardinality: rest.cardinality,
+          discovered: rest.discovered,
+          ai_suggested: rest.ai_suggested,
+        } as Record<string, unknown>,
+        { merge: true }
+      );
+    } else {
+      batch.set(ref, rel as unknown as Record<string, unknown>, { merge: true });
+    }
+    relationships_upserted += 1;
+    ops += 1;
+    if (ops >= BATCH_LIMIT) await flush();
+  }
+
   await flush();
-  return { entities_upserted, fields_upserted };
+  return { entities_upserted, fields_upserted, relationships_upserted };
 }
 
 export async function writeScanRun(

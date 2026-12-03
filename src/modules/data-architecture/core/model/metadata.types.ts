@@ -1,5 +1,7 @@
 /** Tipos de metadados do catálogo Data Architecture (núcleo agnóstico). */
 
+import type { DaRelationshipDoc } from "./relationships.types";
+
 export type EvidenceClassification =
   | "confirmed_code"
   | "observed_db"
@@ -157,6 +159,7 @@ export interface DaScanRunDoc {
   max_reads: number;
   entities_upserted: number;
   fields_upserted: number;
+  relationships_upserted?: number;
   target_collections?: string[] | null;
   cursors_by_collection?: Record<string, string> | null;
   coverage_summary?: {
@@ -182,6 +185,8 @@ export interface GlossaryTermDoc {
 export interface CatalogState {
   entities: DaEntityDoc[];
   fields: DaFieldDoc[];
+  /** Relacionamentos arquiteturais (Fase 2). Ausente em snapshots antigos. */
+  relationships?: DaRelationshipDoc[];
   scanRuns: DaScanRunDoc[];
   glossary: GlossaryTermDoc[];
   loadedAt: string;

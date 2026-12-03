@@ -18,6 +18,7 @@ import {
   writeScanRun,
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import { reconcileCatalog } from "../src/modules/data-architecture/core/discovery/reconciler.js";
+import { buildRelationships } from "../src/modules/data-architecture/core/relationships/relationshipEngine.js";
 import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.js";
 import { scanRunId } from "../src/modules/data-architecture/core/model/stableIds.js";
 import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.js";
@@ -184,7 +185,7 @@ export function registerDataArchitectureRoutes(app: Express): void {
 
         const existing =
           mode === "code_only"
-            ? { entities: [], fields: [] }
+            ? { entities: [], fields: [], relationships: [] }
             : await loadExistingCatalog(admin.db);
 
         let observation = null;
@@ -210,10 +211,19 @@ export function registerDataArchitectureRoutes(app: Express): void {
           existingFields: existingForMerge.fields,
         });
 
+        const relationships = buildRelationships({
+          config: popiArchitectureConfig,
+          entities: reconciled.entities,
+          fields: reconciled.fields,
+          manifest,
+          existingRelationships: existingForMerge.relationships,
+        });
+
         const upserted = await upsertCatalogDocuments(
           admin,
           reconciled.entities,
-          reconciled.fields
+          reconciled.fields,
+          relationships
         );
 
         const finishedAt = new Date().toISOString();
@@ -238,6 +248,7 @@ export function registerDataArchitectureRoutes(app: Express): void {
           reads_consumed: observation?.reads_consumed || 0,
           entities_upserted: upserted.entities_upserted,
           fields_upserted: upserted.fields_upserted,
+          relationships_upserted: upserted.relationships_upserted,
           cursors_by_collection: observation?.cursors_by_collection || null,
           coverage_summary: observation
             ? {
@@ -256,6 +267,7 @@ export function registerDataArchitectureRoutes(app: Express): void {
           summary: {
             entities: reconciled.entities.length,
             fields: reconciled.fields.length,
+            relationships: relationships.length,
             mode,
           },
         });
