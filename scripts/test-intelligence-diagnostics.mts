@@ -29,7 +29,11 @@ import {
 } from "../src/utils/organizationalDiagnostics";
 import { computePerspectiveInsights, findRisksWithoutControl } from "../src/utils/perspectiveInsights";
 import { registerIntelligenceRoutes } from "../api/intelligence";
-import { FIXTURE_NOW, buildDiagnosticsFixture } from "./fixtures/intelligence-diagnostics";
+import {
+  FIXTURE_NOW,
+  FIXTURE_ORG_ID,
+  buildDiagnosticsFixture,
+} from "./fixtures/intelligence-diagnostics";
 import {
   MAX_DIAGNOSTIC_SECRETARIAS,
   sanitizeDiagnosticsOutput,
@@ -356,7 +360,7 @@ async function runTests() {
     ],
   };
 
-  const sanitized = sanitizeDiagnosticsOutput(context, aiOutput, NOW);
+  const sanitized = sanitizeDiagnosticsOutput(context, aiOutput, NOW, FIXTURE_ORG_ID);
   assert.equal(sanitized.diagnostics.length, 3, "Alucinado e sem evidência são descartados");
   assert.equal(sanitized.dropped.sem_evidencia_real, 2);
 
@@ -391,7 +395,8 @@ async function runTests() {
         { ...aiOutput.diagnostics[0], title: "Outro título para o mesmo achado", confidence: 0.5 },
       ],
     },
-    NOW
+    NOW,
+    FIXTURE_ORG_ID
   );
   assert.equal(
     reprocessed.diagnostics[0].id,
@@ -422,7 +427,8 @@ async function runTests() {
         },
       ],
     },
-    NOW
+    NOW,
+    FIXTURE_ORG_ID
   );
   assert.equal(focusedSanitized.diagnostics.length, 1);
   assert.ok(focusedSanitized.diagnostics[0].source_popi_ids.includes("p1"), "THIS_POPI resolve para o procedimento de foco");
@@ -430,6 +436,7 @@ async function runTests() {
 
   // Secretarias demais
   const many: DiagnosticContext = {
+    organizacao_id: FIXTURE_ORG_ID,
     focus_popi_ref: null,
     popis: Array.from({ length: MAX_DIAGNOSTIC_SECRETARIAS + 1 }, (_, i) => ({
       ref: `P${i + 1}`,
@@ -440,6 +447,7 @@ async function runTests() {
       secretaria_name: `Sec ${i}`,
       department: "",
       summary_digest: "",
+      organizacao_id: FIXTURE_ORG_ID,
     })),
     nodes: [],
     evidences: Array.from({ length: MAX_DIAGNOSTIC_SECRETARIAS + 1 }, (_, i) => ({
@@ -467,7 +475,8 @@ async function runTests() {
         },
       ],
     },
-    NOW
+    NOW,
+    FIXTURE_ORG_ID
   );
   assert.equal(tooMany.diagnostics.length, 0);
   assert.equal(tooMany.dropped.secretarias_demais, 1);

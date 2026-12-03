@@ -535,6 +535,7 @@ export interface DiagnosticContextPopi {
   secretaria_name: string;
   department: string;
   summary_digest: string;
+  organizacao_id?: string;
 }
 
 export interface DiagnosticContextNode {
@@ -569,6 +570,8 @@ export interface DiagnosticSignal {
 }
 
 export interface DiagnosticContext {
+  /** Organização única do lote (obrigatória na API). */
+  organizacao_id?: string;
   /** Referência do procedimento de foco (equivale a THIS_POPI), ou null para análise geral. */
   focus_popi_ref: string | null;
   popis: DiagnosticContextPopi[];

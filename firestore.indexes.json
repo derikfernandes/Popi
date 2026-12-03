@@ -7,6 +7,54 @@
         { "fieldPath": "organizacao_id", "order": "ASCENDING" },
         { "fieldPath": "secretaria_id", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "popi_intelligence",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "secretaria_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "kg_entity_resolutions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "scope_key", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "kg_cross_relations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "scope_key", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "kg_validations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "scope_key", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "kg_diagnostics",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "scope_key", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "kg_runs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "scope_key", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

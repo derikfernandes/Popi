@@ -13,6 +13,8 @@ import { computePopiContentHash } from "../../src/utils/contentHash";
 
 export const FIXTURE_NOW = "2026-11-01T10:00:00.000Z";
 
+export const FIXTURE_ORG_ID = "org-fixture-test";
+
 function makePopi(id: string, title: string, secId: string, secName: string, department: string, n: number): POPI {
   return {
     id,
@@ -21,6 +23,7 @@ function makePopi(id: string, title: string, secId: string, secName: string, dep
     year: 2026,
     secretaria_id: secId,
     secretaria_name: secName,
+    organizacao_id: FIXTURE_ORG_ID,
     department,
     division: "",
     title,
