@@ -450,7 +450,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const asOrgAdmin = isGlobalAdmin(profile) || isOrgAdmin(membro);
       const popiScope = asOrgAdmin
         ? ("all" as const)
-        : membro?.secretaria_ids || profile.secretaria_ids;
+        : membro?.secretaria_ids || [];
       const cloudPopis = await dedupeAsync(
         `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}`,
         () => loadPOPIsFromFirestore(popiScope, org.id)

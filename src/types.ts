@@ -36,7 +36,7 @@ export interface Secretaria {
   active: boolean;
   created_at: string;
   updated_at: string;
-  /** Organização dona da secretaria. Opcional até a migração. Imutável depois de gravado. */
+  /** Organização dona. Obrigatório após fase B / migração. Imutável nas rules. */
   organizacao_id?: string;
 }
 
@@ -180,8 +180,9 @@ export interface UserProfile {
    */
   role: UserRole;
   /**
-   * Legado: secretarias do perfil global (pré-organizações).
-   * Mantido até a limpeza final; o vínculo ativo usa `MembroOrganizacao.secretaria_ids`.
+   * Legado congelado (pré-organizações). O app e as rules de acesso usam só
+   * `MembroOrganizacao.secretaria_ids`; o campo permanece no perfil por
+   * compatibilidade de schema até uma migração futura removê-lo.
    */
   secretaria_ids: string[];
   active: boolean;
