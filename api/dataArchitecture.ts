@@ -45,7 +45,21 @@ import type { DaScanRunDoc } from "../src/modules/data-architecture/core/model/m
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
-const MANIFEST_PATH = path.join(ROOT, "generated", "data-architecture-code-manifest.json");
+const MANIFEST_BASENAME = "data-architecture-code-manifest.json";
+
+/** Caminhos possíveis no serverless Vercel (cwd=/var/task) e em dev local. */
+function resolveManifestPath(): string {
+  const candidates = [
+    path.join(process.cwd(), "generated", MANIFEST_BASENAME),
+    path.join(ROOT, "generated", MANIFEST_BASENAME),
+    path.join(__dirname, "..", "generated", MANIFEST_BASENAME),
+    path.join(__dirname, "generated", MANIFEST_BASENAME),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0];
+}
 
 type AuthedRequest = Request & {
   daUser?: { uid: string; email?: string; display_name?: string };
@@ -118,8 +132,21 @@ async function requireAdmin(
     };
     next();
   } catch (err: any) {
+    const msg = err?.message || String(err);
     console.error("[data-architecture] auth error:", err);
-    res.status(401).json({ error: err?.message || "Token inválido." });
+    // Credencial Admin inválida (aspas no PEM, \\n quebrado, chave truncada) → 503 claro.
+    if (
+      /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key/i.test(
+        msg
+      )
+    ) {
+      res.status(503).json({
+        error:
+          "FIREBASE_ADMIN_PRIVATE_KEY inválida. Cole o PEM sem aspas externas; use \\n literais entre as linhas (ou multilinha na UI da Vercel).",
+      });
+      return;
+    }
+    res.status(401).json({ error: msg || "Token inválido." });
   }
 }
 
@@ -127,19 +154,28 @@ function loadManifest(): {
   manifest: StaticCodeManifest | null;
   sha: string | null;
   error?: string;
+  path?: string;
 } {
-  if (!fs.existsSync(MANIFEST_PATH)) {
+  const manifestPath = resolveManifestPath();
+  if (!fs.existsSync(manifestPath)) {
     return {
       manifest: null,
       sha: null,
-      error: "Manifesto ausente. Execute npm run da:scan-code no build.",
+      path: manifestPath,
+      error:
+        "Manifesto ausente no bundle serverless. Confirme vercel.json includeFiles=generated/** e npm run da:scan-code no build.",
     };
   }
   try {
-    const { json, sha } = readCodeManifestFile(MANIFEST_PATH);
-    return { manifest: json as StaticCodeManifest, sha };
+    const { json, sha } = readCodeManifestFile(manifestPath);
+    return { manifest: json as StaticCodeManifest, sha, path: manifestPath };
   } catch (err: any) {
-    return { manifest: null, sha: null, error: err?.message || String(err) };
+    return {
+      manifest: null,
+      sha: null,
+      path: manifestPath,
+      error: err?.message || String(err),
+    };
   }
 }
 
@@ -151,18 +187,26 @@ export function registerDataArchitectureRoutes(
     "/api/data-architecture/manifest-status",
     requireAdmin,
     async (_req: AuthedRequest, res: Response) => {
-      const { manifest, sha, error } = loadManifest();
-      res.json({
-        configured_admin_sdk: isFirebaseAdminConfigured(),
-        manifest_present: !!manifest,
-        manifest_sha: sha,
-        generated_at: manifest?.generatedAt || null,
-        git_commit_sha: manifest?.gitCommitSha || null,
-        entity_count: manifest?.entities?.length || 0,
-        usage_count: manifest?.firestoreUsages?.length || 0,
-        route_count: manifest?.routes?.length || 0,
-        error: error || null,
-      });
+      try {
+        const { manifest, sha, error, path: manifestPath } = loadManifest();
+        res.json({
+          configured_admin_sdk: isFirebaseAdminConfigured(),
+          manifest_present: !!manifest,
+          manifest_sha: sha,
+          manifest_path: manifestPath || null,
+          generated_at: manifest?.generatedAt || null,
+          git_commit_sha: manifest?.gitCommitSha || null,
+          entity_count: manifest?.entities?.length || 0,
+          usage_count: manifest?.firestoreUsages?.length || 0,
+          route_count: manifest?.routes?.length || 0,
+          error: error || null,
+        });
+      } catch (err: any) {
+        console.error("[data-architecture] manifest-status error:", err);
+        res.status(500).json({
+          error: err?.message || "Falha ao ler status do manifesto.",
+        });
+      }
     }
   );
 
