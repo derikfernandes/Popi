@@ -1,0 +1,344 @@
+/**
+ * Inspeção estrutural somente leitura do Firestore.
+ * Descarta valores escalares imediatamente — persiste apenas tipos/formatos/contagens.
+ */
+import type { Firestore, QueryDocumentSnapshot } from "firebase-admin/firestore";
+import type { ProjectArchitectureConfig } from "../../core/ports/config.port";
+import type {
+  DatabaseObservationReport,
+  ObservedCollectionShape,
+  ObservedFieldShape,
+} from "../../core/ports/dbInspector.port";
+import type { StructuralKind } from "../../core/model/metadata.types";
+import { computeCoverageMode } from "../../core/discovery/coverageCalculator";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
+const ID_SLUG_RE = /^[a-zA-Z0-9_\-]{6,128}$/;
+
+export type ScalarTypeName =
+  | "string"
+  | "number_int"
+  | "number_float"
+  | "boolean"
+  | "null"
+  | "array"
+  | "map"
+  | "timestamp"
+  | "reference"
+  | "geopoint"
+  | "bytes"
+  | "unknown";
+
+function classifyScalar(value: unknown): {
+  type: ScalarTypeName;
+  formats: string[];
+} {
+  if (value === null || value === undefined) return { type: "null", formats: [] };
+  if (typeof value === "boolean") return { type: "boolean", formats: [] };
+  if (typeof value === "number") {
+    return {
+      type: Number.isInteger(value) ? "number_int" : "number_float",
+      formats: [],
+    };
+  }
+  if (typeof value === "string") {
+    const formats: string[] = [];
+    if (ISO_RE.test(value)) formats.push("iso_date");
+    if (EMAIL_RE.test(value)) formats.push("email_pattern");
+    if (ID_SLUG_RE.test(value)) formats.push("id_slug");
+    if (value.length > 280) formats.push("markdown_text");
+    else if (value.length > 80) formats.push("long_text");
+    else formats.push("short_text");
+    return { type: "string", formats };
+  }
+  if (Array.isArray(value)) return { type: "array", formats: [] };
+  if (typeof value === "object") {
+    const proto = Object.prototype.toString.call(value);
+    if (proto.includes("Timestamp") || (value as { toDate?: () => Date }).toDate) {
+      return { type: "timestamp", formats: ["firestore_timestamp"] };
+    }
+    if ((value as { path?: string; id?: string }).path && (value as { id?: string }).id) {
+      return { type: "reference", formats: ["firestore_reference"] };
+    }
+    return { type: "map", formats: [] };
+  }
+  return { type: "unknown", formats: [] };
+}
+
+interface FieldAccumulator {
+  field_path: string;
+  parent_field_path: string | null;
+  structural_kind: StructuralKind;
+  observed_db_types: Record<string, number>;
+  observed_formats: Set<string>;
+  present_in_docs_count: number;
+}
+
+function ensureField(
+  map: Map<string, FieldAccumulator>,
+  field_path: string,
+  parent_field_path: string | null,
+  structural_kind: StructuralKind
+): FieldAccumulator {
+  let acc = map.get(field_path);
+  if (!acc) {
+    acc = {
+      field_path,
+      parent_field_path,
+      structural_kind,
+      observed_db_types: {},
+      observed_formats: new Set(),
+      present_in_docs_count: 0,
+    };
+    map.set(field_path, acc);
+  }
+  return acc;
+}
+
+/**
+ * Percorre a estrutura do documento registrando apenas metadados de tipo.
+ * Valores escalares são classificados e descartados (não retornados).
+ */
+export function redactAndAccumulateDocumentShape(
+  data: Record<string, unknown>,
+  fieldMap: Map<string, FieldAccumulator>,
+  parentPath = ""
+): void {
+  for (const [key, value] of Object.entries(data)) {
+    const field_path = parentPath ? `${parentPath}.${key}` : key;
+    const parent_field_path = parentPath || null;
+    const classified = classifyScalar(value);
+
+    if (classified.type === "array") {
+      const arr = value as unknown[];
+      const firstObj = arr.find((x) => x && typeof x === "object" && !Array.isArray(x));
+      const kind: StructuralKind = firstObj ? "array_of_objects" : "array_of_scalars";
+      const acc = ensureField(fieldMap, field_path, parent_field_path, kind);
+      acc.present_in_docs_count += 1;
+      acc.observed_db_types.array = (acc.observed_db_types.array || 0) + 1;
+
+      if (firstObj) {
+        const itemPath = `${field_path}[]`;
+        // Acumula shape do primeiro objeto não-nulo (sem valores)
+        const itemAcc = ensureField(fieldMap, itemPath, field_path, "nested_object");
+        itemAcc.present_in_docs_count += 1;
+        itemAcc.observed_db_types.map = (itemAcc.observed_db_types.map || 0) + 1;
+        redactAndAccumulateDocumentShape(
+          firstObj as Record<string, unknown>,
+          fieldMap,
+          itemPath
+        );
+      } else if (arr.length > 0) {
+        const el = classifyScalar(arr[0]);
+        const elPath = `${field_path}[]`;
+        const elAcc = ensureField(fieldMap, elPath, field_path, "scalar");
+        elAcc.present_in_docs_count += 1;
+        elAcc.observed_db_types[el.type] = (elAcc.observed_db_types[el.type] || 0) + 1;
+        for (const f of el.formats) elAcc.observed_formats.add(f);
+      }
+      continue;
+    }
+
+    if (classified.type === "map") {
+      const acc = ensureField(fieldMap, field_path, parent_field_path, "nested_object");
+      acc.present_in_docs_count += 1;
+      acc.observed_db_types.map = (acc.observed_db_types.map || 0) + 1;
+      redactAndAccumulateDocumentShape(value as Record<string, unknown>, fieldMap, field_path);
+      continue;
+    }
+
+    const acc = ensureField(fieldMap, field_path, parent_field_path, "scalar");
+    acc.present_in_docs_count += 1;
+    acc.observed_db_types[classified.type] =
+      (acc.observed_db_types[classified.type] || 0) + 1;
+    for (const f of classified.formats) acc.observed_formats.add(f);
+    // valor escalar descartado aqui — sem persistência
+  }
+}
+
+function toObservedFields(map: Map<string, FieldAccumulator>): ObservedFieldShape[] {
+  return [...map.values()]
+    .map((acc) => ({
+      field_path: acc.field_path,
+      parent_field_path: acc.parent_field_path,
+      structural_kind: acc.structural_kind,
+      observed_db_types: { ...acc.observed_db_types },
+      observed_formats: [...acc.observed_formats],
+      present_in_docs_count: acc.present_in_docs_count,
+    }))
+    .sort((a, b) => a.field_path.localeCompare(b.field_path));
+}
+
+export async function inspectFirestoreStructure(
+  db: Firestore,
+  config: ProjectArchitectureConfig,
+  options: {
+    targetCollections?: string[];
+    sampleSizePerCollection: number;
+    subcollectionParentSample: number;
+    maxTotalReads: number;
+    cursorsByCollection?: Record<string, string>;
+  }
+): Promise<DatabaseObservationReport> {
+  const sampleSize = Math.min(Math.max(options.sampleSizePerCollection, 1), 200);
+  const subParentSample = Math.max(options.subcollectionParentSample, 0);
+  let reads = 0;
+  const notes: string[] = [];
+  const cursors_by_collection: Record<string, string> = {
+    ...(options.cursorsByCollection || {}),
+  };
+  let status: DatabaseObservationReport["status"] = "completed";
+
+  const excluded = (id: string) =>
+    config.excludedCollectionPatterns.some((p) => new RegExp(p).test(id)) ||
+    id.startsWith(config.catalogCollectionPrefix);
+
+  const rootCols = await db.listCollections();
+  reads += 1; // custo simbólico da listagem
+
+  let targets = rootCols.map((c) => c.id).filter((id) => !excluded(id));
+  if (options.targetCollections?.length) {
+    const set = new Set(options.targetCollections);
+    targets = targets.filter((id) => set.has(id));
+  }
+
+  const collections: ObservedCollectionShape[] = [];
+
+  for (const colId of targets) {
+    if (reads >= options.maxTotalReads) {
+      status = "partial_budget_reached";
+      notes.push(`Orçamento de leituras atingido antes de ${colId}`);
+      break;
+    }
+
+    const colRef = db.collection(colId);
+    const countSnap = await colRef.count().get();
+    reads += 1;
+    const total_docs = countSnap.data().count || 0;
+
+    const fieldMap = new Map<string, FieldAccumulator>();
+    const sampledDocs: QueryDocumentSnapshot[] = [];
+
+    if (total_docs === 0) {
+      collections.push({
+        collection_id: colId,
+        collection_path: colId,
+        parent_collection_path: null,
+        is_subcollection: false,
+        total_docs: 0,
+        sampled_docs: 0,
+        coverage_pct: 100,
+        coverage_mode: "complete",
+        fields: [],
+        subcollections: [],
+        cursor: null,
+      });
+      continue;
+    }
+
+    let query = colRef.orderBy("__name__").limit(sampleSize);
+    const cursor = options.cursorsByCollection?.[colId];
+    if (cursor) {
+      query = colRef.orderBy("__name__").startAfter(cursor).limit(sampleSize);
+    }
+
+    const snap = await query.get();
+    reads += snap.size;
+    for (const doc of snap.docs) {
+      sampledDocs.push(doc);
+      redactAndAccumulateDocumentShape(doc.data() as Record<string, unknown>, fieldMap);
+    }
+
+    if (snap.docs.length) {
+      cursors_by_collection[colId] = snap.docs[snap.docs.length - 1].id;
+    }
+
+    const coverage = computeCoverageMode(sampledDocs.length, total_docs);
+    const subcollections: ObservedCollectionShape[] = [];
+
+    const parentsForSub = sampledDocs.slice(0, subParentSample);
+    const discoveredSubs = new Map<string, Map<string, FieldAccumulator>>();
+    const subTotals = new Map<string, { total: number; sampled: number }>();
+
+    for (const parentDoc of parentsForSub) {
+      if (reads >= options.maxTotalReads) {
+        status = "partial_budget_reached";
+        break;
+      }
+      const subCols = await parentDoc.ref.listCollections();
+      reads += 1;
+      for (const sub of subCols) {
+        if (excluded(sub.id)) continue;
+        if (!discoveredSubs.has(sub.id)) {
+          discoveredSubs.set(sub.id, new Map());
+          subTotals.set(sub.id, { total: 0, sampled: 0 });
+        }
+        const subCount = await sub.count().get();
+        reads += 1;
+        const totals = subTotals.get(sub.id)!;
+        totals.total += subCount.data().count || 0;
+
+        const subSnap = await sub.limit(Math.min(10, sampleSize)).get();
+        reads += subSnap.size;
+        totals.sampled += subSnap.size;
+        const subFieldMap = discoveredSubs.get(sub.id)!;
+        for (const d of subSnap.docs) {
+          redactAndAccumulateDocumentShape(d.data() as Record<string, unknown>, subFieldMap);
+        }
+      }
+    }
+
+    for (const [subId, subFieldMap] of discoveredSubs) {
+      const totals = subTotals.get(subId) || { total: 0, sampled: 0 };
+      const subCoverage = computeCoverageMode(totals.sampled, totals.total || totals.sampled);
+      subcollections.push({
+        collection_id: subId,
+        collection_path: `${colId}/{docId}/${subId}`,
+        parent_collection_path: colId,
+        is_subcollection: true,
+        total_docs: totals.total,
+        sampled_docs: totals.sampled,
+        coverage_pct: subCoverage.coverage_pct,
+        coverage_mode: subCoverage.coverage_mode,
+        fields: toObservedFields(subFieldMap),
+        subcollections: [],
+      });
+    }
+
+    collections.push({
+      collection_id: colId,
+      collection_path: colId,
+      parent_collection_path: null,
+      is_subcollection: false,
+      total_docs,
+      sampled_docs: sampledDocs.length,
+      coverage_pct: coverage.coverage_pct,
+      coverage_mode: coverage.coverage_mode,
+      fields: toObservedFields(fieldMap),
+      subcollections,
+      cursor: cursors_by_collection[colId] || null,
+    });
+  }
+
+  return {
+    inspected_at: new Date().toISOString(),
+    reads_consumed: reads,
+    max_reads: options.maxTotalReads,
+    status,
+    collections,
+    cursors_by_collection,
+    notes,
+  };
+}
+
+/** Versão pura para testes unitários de redação. */
+export function inspectLocalDocuments(
+  docs: Array<Record<string, unknown>>
+): ObservedFieldShape[] {
+  const fieldMap = new Map<string, FieldAccumulator>();
+  for (const doc of docs) {
+    redactAndAccumulateDocumentShape(doc, fieldMap);
+  }
+  return toObservedFields(fieldMap);
+}

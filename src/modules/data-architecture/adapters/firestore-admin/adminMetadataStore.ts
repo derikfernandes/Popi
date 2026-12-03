@@ -1,0 +1,124 @@
+/**
+ * Persistência incremental do catálogo em `da_*`, preservando `manual`.
+ */
+import type { Firestore } from "firebase-admin/firestore";
+import type { DaEntityDoc, DaFieldDoc, DaScanRunDoc } from "../../core/model/metadata.types";
+import {
+  assertCatalogCollectionPath,
+  type GuardedAdminHandles,
+} from "./guardedAdminClient";
+
+const BATCH_LIMIT = 400;
+
+async function loadAll<T extends { id: string }>(
+  db: Firestore,
+  collectionName: string
+): Promise<T[]> {
+  assertCatalogCollectionPath(collectionName);
+  const snap = await db.collection(collectionName).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+}
+
+export async function loadExistingCatalog(db: Firestore): Promise<{
+  entities: DaEntityDoc[];
+  fields: DaFieldDoc[];
+}> {
+  const [entities, fields] = await Promise.all([
+    loadAll<DaEntityDoc>(db, "da_entities"),
+    loadAll<DaFieldDoc>(db, "da_fields"),
+  ]);
+  return { entities, fields };
+}
+
+/**
+ * Upsert em lote: atualiza discovered/ai_suggested sem tocar em `manual`
+ * em documentos existentes; na criação inclui manual inicial.
+ */
+export async function upsertCatalogDocuments(
+  admin: GuardedAdminHandles,
+  entities: DaEntityDoc[],
+  fields: DaFieldDoc[]
+): Promise<{ entities_upserted: number; fields_upserted: number }> {
+  const existingEntityIds = new Set(
+    (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
+  );
+  const existingFieldIds = new Set(
+    (await admin.db.collection("da_fields").select().get()).docs.map((d) => d.id)
+  );
+
+  let entities_upserted = 0;
+  let fields_upserted = 0;
+  let batch = admin.createGuardedBatch();
+  let ops = 0;
+
+  const flush = async () => {
+    if (ops === 0) return;
+    await batch.commit();
+    batch = admin.createGuardedBatch();
+    ops = 0;
+  };
+
+  for (const entity of entities) {
+    const ref = admin.catalogCollection("da_entities").doc(entity.id);
+    if (existingEntityIds.has(entity.id)) {
+      const { manual: _m, ...rest } = entity;
+      batch.set(
+        ref,
+        {
+          id: rest.id,
+          kind: rest.kind,
+          name: rest.name,
+          collection_path: rest.collection_path,
+          parent_entity_id: rest.parent_entity_id,
+          domain_id: rest.domain_id,
+          code_path: rest.code_path,
+          discovered: rest.discovered,
+          ai_suggested: rest.ai_suggested,
+        } as Record<string, unknown>,
+        { merge: true }
+      );
+    } else {
+      batch.set(ref, entity as unknown as Record<string, unknown>, { merge: true });
+    }
+    entities_upserted += 1;
+    ops += 1;
+    if (ops >= BATCH_LIMIT) await flush();
+  }
+
+  for (const field of fields) {
+    const ref = admin.catalogCollection("da_fields").doc(field.id);
+    if (existingFieldIds.has(field.id)) {
+      const { manual: _m, ...rest } = field;
+      batch.set(
+        ref,
+        {
+          id: rest.id,
+          entity_id: rest.entity_id,
+          collection_path: rest.collection_path,
+          field_path: rest.field_path,
+          parent_field_id: rest.parent_field_id,
+          structural_kind: rest.structural_kind,
+          discovered: rest.discovered,
+          ai_suggested: rest.ai_suggested,
+        } as Record<string, unknown>,
+        { merge: true }
+      );
+    } else {
+      batch.set(ref, field as unknown as Record<string, unknown>, { merge: true });
+    }
+    fields_upserted += 1;
+    ops += 1;
+    if (ops >= BATCH_LIMIT) await flush();
+  }
+
+  await flush();
+  return { entities_upserted, fields_upserted };
+}
+
+export async function writeScanRun(
+  admin: GuardedAdminHandles,
+  run: DaScanRunDoc
+): Promise<void> {
+  const ref = admin.catalogCollection("da_scan_runs").doc(run.id);
+  await admin.guardedSet(ref, run as unknown as Record<string, unknown>, { merge: true });
+}
