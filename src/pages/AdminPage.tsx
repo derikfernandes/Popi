@@ -1,5 +1,5 @@
 import React from "react";
-import { Building2, Users, Terminal, Shield } from "lucide-react";
+import { Building2, Users, Terminal, Shield, Landmark } from "lucide-react";
 import { Link, Navigate } from "../router";
 import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
@@ -7,24 +7,33 @@ import {
   canManageSecretarias,
   canManageUsers,
   canManagePrompts,
+  canManageOrganizacoes,
 } from "../permissions";
 
 export default function AdminPage() {
-  const { userProfile } = usePopiData();
+  const { userProfile, membroAtivo, organizacaoAtiva } = usePopiData();
 
   if (!userProfile) return null;
 
   const links = [
-    canManageSecretarias(userProfile) && {
+    canManageOrganizacoes(userProfile) && {
+      to: ROUTES.adminOrganizacoes,
+      title: "Organizações",
+      description: "Criar e ativar organizações da plataforma.",
+      icon: Landmark,
+    },
+    canManageSecretarias(userProfile, membroAtivo) && {
       to: ROUTES.adminSecretarias,
       title: "Secretarias",
-      description: "Cadastro e manutenção das secretarias da prefeitura.",
+      description: organizacaoAtiva
+        ? `Cadastro das secretarias de ${organizacaoAtiva.nome}.`
+        : "Cadastro e manutenção das secretarias da organização.",
       icon: Building2,
     },
-    canManageUsers(userProfile) && {
+    canManageUsers(userProfile, membroAtivo) && {
       to: ROUTES.adminUsuarios,
       title: "Usuários e Acessos",
-      description: "Aprovar usuários e atribuir secretarias.",
+      description: "Aprovar cadastros e vincular membros à organização.",
       icon: Users,
     },
     canManagePrompts(userProfile) && {
@@ -57,7 +66,7 @@ export default function AdminPage() {
         <div>
           <h2 className="text-lg font-black text-slate-800">Painel Administrativo</h2>
           <p className="text-sm text-slate-500">
-            Gerencie secretarias, usuários e instruções de IA.
+            Gerencie organizações, secretarias, usuários e instruções de IA.
           </p>
         </div>
       </div>
