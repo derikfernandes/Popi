@@ -1,7 +1,7 @@
 {
-  "schemaVersion": "1.0.0",
-  "gitCommitSha": "a0e0b9c",
-  "generatedAt": "2026-12-03T20:24:33.448Z",
+  "schemaVersion": "1.1.0",
+  "gitCommitSha": "d36b043",
+  "generatedAt": "2026-12-03T20:38:11.423Z",
   "entities": [
     {
       "symbol_name": "Secretaria",
@@ -14784,6 +14784,3257 @@
     "POPIClassification",
     "POPIVersion",
     "CustomPrompts"
+  ],
+  "uiSymbols": [
+    {
+      "symbol_name": "AdminUsers",
+      "kind": "component",
+      "file_path": "src/components/AdminUsers.tsx",
+      "export_name": "default",
+      "line": 19
+    },
+    {
+      "symbol_name": "ExportOptionsPanel",
+      "kind": "component",
+      "file_path": "src/components/ExportOptionsPanel.tsx",
+      "export_name": "default",
+      "line": 25
+    },
+    {
+      "symbol_name": "ImportPopModal",
+      "kind": "component",
+      "file_path": "src/components/ImportPopModal.tsx",
+      "export_name": "default",
+      "line": 33
+    },
+    {
+      "symbol_name": "LoginModal",
+      "kind": "component",
+      "file_path": "src/components/LoginModal.tsx",
+      "export_name": "default",
+      "line": 13
+    },
+    {
+      "symbol_name": "LoginPage",
+      "kind": "component",
+      "file_path": "src/components/LoginPage.tsx",
+      "export_name": "default",
+      "line": 7
+    },
+    {
+      "symbol_name": "MarkdownDocument",
+      "kind": "component",
+      "file_path": "src/components/MarkdownDocument.tsx",
+      "export_name": "default",
+      "line": 122
+    },
+    {
+      "symbol_name": "MermaidRenderer",
+      "kind": "component",
+      "file_path": "src/components/MermaidRenderer.tsx",
+      "export_name": "default",
+      "line": 11
+    },
+    {
+      "symbol_name": "PageLoading",
+      "kind": "component",
+      "file_path": "src/components/PageLoading.tsx",
+      "export_name": "default",
+      "line": 5
+    },
+    {
+      "symbol_name": "PendingAccess",
+      "kind": "component",
+      "file_path": "src/components/PendingAccess.tsx",
+      "export_name": "default",
+      "line": 10
+    },
+    {
+      "symbol_name": "PopiForm",
+      "kind": "component",
+      "file_path": "src/components/PopiForm.tsx",
+      "export_name": "default",
+      "line": 23
+    },
+    {
+      "symbol_name": "PopiList",
+      "kind": "component",
+      "file_path": "src/components/PopiList.tsx",
+      "export_name": "PopiList",
+      "line": 154
+    },
+    {
+      "symbol_name": "FlowchartEditPanel",
+      "kind": "component",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "export_name": "FlowchartEditPanel",
+      "line": 47
+    },
+    {
+      "symbol_name": "PopiWorkspace",
+      "kind": "component",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "export_name": "default",
+      "line": 98
+    },
+    {
+      "symbol_name": "PromptManager",
+      "kind": "component",
+      "file_path": "src/components/PromptManager.tsx",
+      "export_name": "default",
+      "line": 11
+    },
+    {
+      "symbol_name": "ToolbarButton",
+      "kind": "component",
+      "file_path": "src/components/RichMarkdownEditor.tsx",
+      "export_name": "ToolbarButton",
+      "line": 37
+    },
+    {
+      "symbol_name": "ToolbarDivider",
+      "kind": "component",
+      "file_path": "src/components/RichMarkdownEditor.tsx",
+      "export_name": "ToolbarDivider",
+      "line": 68
+    },
+    {
+      "symbol_name": "RichMarkdownEditor",
+      "kind": "component",
+      "file_path": "src/components/RichMarkdownEditor.tsx",
+      "export_name": "default",
+      "line": 72
+    },
+    {
+      "symbol_name": "SearchableSelect",
+      "kind": "component",
+      "file_path": "src/components/SearchableSelect.tsx",
+      "export_name": "default",
+      "line": 36
+    },
+    {
+      "symbol_name": "SecretariaAdmin",
+      "kind": "component",
+      "file_path": "src/components/SecretariaAdmin.tsx",
+      "export_name": "default",
+      "line": 14
+    },
+    {
+      "symbol_name": "AdminRoute",
+      "kind": "component",
+      "file_path": "src/components/auth/AdminRoute.tsx",
+      "export_name": "default",
+      "line": 8
+    },
+    {
+      "symbol_name": "AuthGate",
+      "kind": "component",
+      "file_path": "src/components/auth/AuthGate.tsx",
+      "export_name": "default",
+      "line": 9
+    },
+    {
+      "symbol_name": "OriginBadge",
+      "kind": "component",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "export_name": "OriginBadge",
+      "line": 53
+    },
+    {
+      "symbol_name": "IntelligenceDetailPanel",
+      "kind": "component",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "export_name": "IntelligenceDetailPanel",
+      "line": 70
+    },
+    {
+      "symbol_name": "IntelligenceFilterPanel",
+      "kind": "component",
+      "file_path": "src/components/intelligence/IntelligenceFilterPanel.tsx",
+      "export_name": "IntelligenceFilterPanel",
+      "line": 36
+    },
+    {
+      "symbol_name": "IntelligenceScopeModal",
+      "kind": "component",
+      "file_path": "src/components/intelligence/IntelligenceScopeModal.tsx",
+      "export_name": "IntelligenceScopeModal",
+      "line": 23
+    },
+    {
+      "symbol_name": "IntelligenceTopMetrics",
+      "kind": "component",
+      "file_path": "src/components/intelligence/IntelligenceTopMetrics.tsx",
+      "export_name": "IntelligenceTopMetrics",
+      "line": 25
+    },
+    {
+      "symbol_name": "KnowledgeGraphCanvas",
+      "kind": "component",
+      "file_path": "src/components/intelligence/KnowledgeGraphCanvas.tsx",
+      "export_name": "KnowledgeGraphCanvas",
+      "line": 89
+    },
+    {
+      "symbol_name": "AppHeader",
+      "kind": "component",
+      "file_path": "src/components/layout/AppHeader.tsx",
+      "export_name": "AppHeader",
+      "line": 9
+    },
+    {
+      "symbol_name": "AppSidebar",
+      "kind": "component",
+      "file_path": "src/components/layout/AppSidebar.tsx",
+      "export_name": "AppSidebar",
+      "line": 27
+    },
+    {
+      "symbol_name": "CloudErrorBanner",
+      "kind": "component",
+      "file_path": "src/components/layout/CloudErrorBanner.tsx",
+      "export_name": "default",
+      "line": 5
+    },
+    {
+      "symbol_name": "MetricsCards",
+      "kind": "component",
+      "file_path": "src/components/layout/MetricsCards.tsx",
+      "export_name": "MetricsCards",
+      "line": 5
+    },
+    {
+      "symbol_name": "PopIntelligenceProvider",
+      "kind": "context",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "export_name": "PopIntelligenceProvider",
+      "line": 107
+    },
+    {
+      "symbol_name": "PopiDataProvider",
+      "kind": "context",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "export_name": "PopiDataProvider",
+      "line": 233
+    },
+    {
+      "symbol_name": "firebaseIntelligenceSync",
+      "kind": "service",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "export_name": "firebaseIntelligenceSync",
+      "line": 1
+    },
+    {
+      "symbol_name": "firebaseSync",
+      "kind": "service",
+      "file_path": "src/firebaseSync.ts",
+      "export_name": "firebaseSync",
+      "line": 1
+    },
+    {
+      "symbol_name": "AdminPage",
+      "kind": "page",
+      "file_path": "src/pages/AdminPage.tsx",
+      "export_name": "default",
+      "line": 13
+    },
+    {
+      "symbol_name": "MapeamentoPage",
+      "kind": "page",
+      "file_path": "src/pages/MapeamentoPage.tsx",
+      "export_name": "default",
+      "line": 14
+    },
+    {
+      "symbol_name": "PopIntelligenceWorkspace",
+      "kind": "page",
+      "file_path": "src/pages/PopIntelligencePage.tsx",
+      "export_name": "PopIntelligenceWorkspace",
+      "line": 19
+    },
+    {
+      "symbol_name": "PopIntelligencePage",
+      "kind": "page",
+      "file_path": "src/pages/PopIntelligencePage.tsx",
+      "export_name": "default",
+      "line": 207
+    },
+    {
+      "symbol_name": "PopiFormPage",
+      "kind": "page",
+      "file_path": "src/pages/PopiFormPage.tsx",
+      "export_name": "default",
+      "line": 12
+    },
+    {
+      "symbol_name": "PopiWorkspacePage",
+      "kind": "page",
+      "file_path": "src/pages/PopiWorkspacePage.tsx",
+      "export_name": "default",
+      "line": 35
+    },
+    {
+      "symbol_name": "PromptsPage",
+      "kind": "page",
+      "file_path": "src/pages/admin/PromptsPage.tsx",
+      "export_name": "default",
+      "line": 8
+    },
+    {
+      "symbol_name": "SecretariasPage",
+      "kind": "page",
+      "file_path": "src/pages/admin/SecretariasPage.tsx",
+      "export_name": "default",
+      "line": 5
+    },
+    {
+      "symbol_name": "UsuariosPage",
+      "kind": "page",
+      "file_path": "src/pages/admin/UsuariosPage.tsx",
+      "export_name": "default",
+      "line": 5
+    },
+    {
+      "symbol_name": "intelligenceApi",
+      "kind": "service",
+      "file_path": "src/services/intelligenceApi.ts",
+      "export_name": "intelligenceApi",
+      "line": 1
+    },
+    {
+      "symbol_name": "popiApi",
+      "kind": "service",
+      "file_path": "src/services/popiApi.ts",
+      "export_name": "popiApi",
+      "line": 1
+    }
+  ],
+  "fetchCalls": [
+    {
+      "method": "GET",
+      "api_path": "/api/health",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 407
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/import-pop",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 412
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/import-pop:",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 493
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/suggest-categories",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 503
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/suggest-categories:",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 607
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/generate-popi",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 613
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/generate-popi:",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 895
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/normalize-inputs",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 901
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/normalize-inputs:",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 983
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/qa-popi",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 989
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/qa-popi:",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "line": 1054
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/intelligence/extract-popi",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "line": 786
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/intelligence/extract-popi:",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "line": 824
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/intelligence/resolve-and-link",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "line": 832
+    },
+    {
+      "method": null,
+      "api_path": "Erro em /api/intelligence/resolve-and-link:",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "line": 1190
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/intelligence/extract-popi",
+      "file_path": "src/services/intelligenceApi.ts",
+      "function_name": "extractPopiIntelligence",
+      "line": 68
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/intelligence/resolve-and-link",
+      "file_path": "src/services/intelligenceApi.ts",
+      "function_name": "resolveAndLinkKnowledge",
+      "line": 85
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/import-pop",
+      "file_path": "src/services/popiApi.ts",
+      "function_name": "importPopDocument",
+      "line": 88
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/generate-popi",
+      "file_path": "src/services/popiApi.ts",
+      "function_name": "generatePopiDocument",
+      "line": 106
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/qa-popi",
+      "file_path": "src/services/popiApi.ts",
+      "function_name": "runPopiQa",
+      "line": 120
+    },
+    {
+      "method": "POST",
+      "api_path": "/api/suggest-categories",
+      "file_path": "src/services/popiApi.ts",
+      "function_name": "suggestPopiCategories",
+      "line": 144
+    }
+  ],
+  "propertyUsages": [
+    {
+      "property_name": "participants",
+      "file_path": "api/index.ts",
+      "function_name": "importPopResponseSchema",
+      "symbol_name": "importPopResponseSchema",
+      "line": 102,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "api/index.ts",
+      "function_name": "importPopResponseSchema",
+      "symbol_name": "importPopResponseSchema",
+      "line": 114,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "api/index.ts",
+      "function_name": "importPopResponseSchema",
+      "symbol_name": "importPopResponseSchema",
+      "line": 115,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "api/index.ts",
+      "function_name": "importPopResponseSchema",
+      "symbol_name": "importPopResponseSchema",
+      "line": 141,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/index.ts",
+      "function_name": "secretariaDepartamentoDivisao",
+      "symbol_name": "secretariaDepartamentoDivisao",
+      "line": 625,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_email",
+      "file_path": "api/index.ts",
+      "function_name": "createdByLogin",
+      "symbol_name": "createdByLogin",
+      "line": 630,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_name",
+      "file_path": "api/index.ts",
+      "function_name": "createdByName",
+      "symbol_name": "createdByName",
+      "line": 632,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/index.ts",
+      "function_name": "prompt",
+      "symbol_name": "prompt",
+      "line": 652,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "api/index.ts",
+      "function_name": "prompt",
+      "symbol_name": "prompt",
+      "line": 683,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "api/index.ts",
+      "function_name": "prompt",
+      "symbol_name": "prompt",
+      "line": 686,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "api/index.ts",
+      "function_name": "prompt",
+      "symbol_name": "prompt",
+      "line": 689,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "api/index.ts",
+      "function_name": "prompt",
+      "symbol_name": "prompt",
+      "line": 707,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/index.ts",
+      "function_name": "prompt",
+      "symbol_name": "prompt",
+      "line": 735,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 852,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 852,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_name",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 859,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 872,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 873,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 874,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "api/index.ts",
+      "function_name": "variables",
+      "symbol_name": "variables",
+      "line": 880,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "api/index.ts",
+      "function_name": null,
+      "symbol_name": null,
+      "line": 893,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "api/index.ts",
+      "function_name": "response",
+      "symbol_name": "response",
+      "line": 936,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "api/index.ts",
+      "function_name": "response",
+      "symbol_name": "response",
+      "line": 947,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "api/index.ts",
+      "function_name": "response",
+      "symbol_name": "response",
+      "line": 961,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "resolveAndLinkSchema",
+      "symbol_name": "resolveAndLinkSchema",
+      "line": 277,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "lines",
+      "symbol_name": "lines",
+      "line": 469,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 486,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 487,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 490,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 492,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 493,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 502,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildPopiExtractionContext",
+      "symbol_name": "buildPopiExtractionContext",
+      "line": 503,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "api/intelligence.ts",
+      "function_name": "fullMarkdown",
+      "symbol_name": "fullMarkdown",
+      "line": 511,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidence",
+      "symbol_name": "evidence",
+      "line": 581,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidence",
+      "symbol_name": "evidence",
+      "line": 584,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidence",
+      "symbol_name": "evidence",
+      "line": 584,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidence",
+      "symbol_name": "evidence",
+      "line": 585,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidence",
+      "symbol_name": "evidence",
+      "line": 585,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sanitizeExtractedPopiResult",
+      "symbol_name": "sanitizeExtractedPopiResult",
+      "line": 663,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sanitizeExtractedPopiResult",
+      "symbol_name": "sanitizeExtractedPopiResult",
+      "line": 666,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sanitizeExtractedPopiResult",
+      "symbol_name": "sanitizeExtractedPopiResult",
+      "line": 666,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sanitizeExtractedPopiResult",
+      "symbol_name": "sanitizeExtractedPopiResult",
+      "line": 667,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sanitizeExtractedPopiResult",
+      "symbol_name": "sanitizeExtractedPopiResult",
+      "line": 667,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "fallbackDigest",
+      "symbol_name": "fallbackDigest",
+      "line": 691,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildTransversalCandidateBatches",
+      "symbol_name": "buildTransversalCandidateBatches",
+      "line": 715,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sameSec",
+      "symbol_name": "sameSec",
+      "line": 731,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildTransversalCandidateBatches",
+      "symbol_name": "buildTransversalCandidateBatches",
+      "line": 770,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "buildTransversalCandidateBatches",
+      "symbol_name": "buildTransversalCandidateBatches",
+      "line": 775,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "embedding",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 820,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "validExtractions",
+      "symbol_name": "validExtractions",
+      "line": 844,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "validExtractions",
+      "symbol_name": "validExtractions",
+      "line": 844,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 856,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "embedding",
+      "file_path": "api/intelligence.ts",
+      "function_name": "vectors",
+      "symbol_name": "vectors",
+      "line": 861,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "embedding",
+      "file_path": "api/intelligence.ts",
+      "function_name": "vectors",
+      "symbol_name": "vectors",
+      "line": 862,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "procKey",
+      "symbol_name": "procKey",
+      "line": 916,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "compactDigests",
+      "symbol_name": "compactDigests",
+      "line": 918,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "sectorLabel",
+      "symbol_name": "sectorLabel",
+      "line": 921,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "compactDigests",
+      "symbol_name": "compactDigests",
+      "line": 923,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "compactDigests",
+      "symbol_name": "compactDigests",
+      "line": 930,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "compactDigests",
+      "symbol_name": "compactDigests",
+      "line": 935,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "compactDigests",
+      "symbol_name": "compactDigests",
+      "line": 935,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "compactDigests",
+      "symbol_name": "compactDigests",
+      "line": 939,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1008,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1027,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1028,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "scope_key",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1029,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "pid",
+      "symbol_name": "pid",
+      "line": 1050,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1056,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1056,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1059,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1059,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1060,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1060,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1076,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1102,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1103,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "scope_key",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1104,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1129,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidences",
+      "symbol_name": "evidences",
+      "line": 1149,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidences",
+      "symbol_name": "evidences",
+      "line": 1149,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidences",
+      "symbol_name": "evidences",
+      "line": 1152,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidences",
+      "symbol_name": "evidences",
+      "line": 1152,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidences",
+      "symbol_name": "evidences",
+      "line": 1153,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "api/intelligence.ts",
+      "function_name": "evidences",
+      "symbol_name": "evidences",
+      "line": 1153,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1173,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1174,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "scope_key",
+      "file_path": "api/intelligence.ts",
+      "function_name": "registerIntelligenceRoutes",
+      "symbol_name": "registerIntelligenceRoutes",
+      "line": 1175,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "reload",
+      "symbol_name": "reload",
+      "line": 37,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "reload",
+      "symbol_name": "reload",
+      "line": 37,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "load",
+      "symbol_name": "load",
+      "line": 63,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "load",
+      "symbol_name": "load",
+      "line": 63,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "current",
+      "symbol_name": "current",
+      "line": 89,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "toggleSecretaria",
+      "symbol_name": "toggleSecretaria",
+      "line": 93,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "sameSecs",
+      "symbol_name": "sameSecs",
+      "line": 100,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "sameSecs",
+      "symbol_name": "sameSecs",
+      "line": 101,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "handleSave",
+      "symbol_name": "handleSave",
+      "line": 114,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/AdminUsers.tsx",
+      "function_name": "checked",
+      "symbol_name": "checked",
+      "line": 274,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 36,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 51,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 55,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 58,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 69,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 86,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 88,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 89,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 96,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "PopiForm",
+      "symbol_name": "PopiForm",
+      "line": 101,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 281,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 283,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 284,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/components/PopiForm.tsx",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 291,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/PopiList.tsx",
+      "function_name": "PopiRow",
+      "symbol_name": "PopiRow",
+      "line": 106,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/PopiList.tsx",
+      "function_name": "matchesSearch",
+      "symbol_name": "matchesSearch",
+      "line": 173,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 125,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 128,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 158,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 159,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "handleExport",
+      "symbol_name": "handleExport",
+      "line": 272,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "handleExport",
+      "symbol_name": "handleExport",
+      "line": 273,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "handleExport",
+      "symbol_name": "handleExport",
+      "line": 274,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "handleExport",
+      "symbol_name": "handleExport",
+      "line": 275,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 324,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 500,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_name",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 511,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_email",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 513,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_email",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 514,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 542,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 549,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 559,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 577,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 590,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 636,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 648,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 950,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 951,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 1019,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/components/PopiWorkspace.tsx",
+      "function_name": "PopiWorkspace",
+      "symbol_name": "PopiWorkspace",
+      "line": 1021,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "function_name": "IntelligenceDetailPanel",
+      "symbol_name": "IntelligenceDetailPanel",
+      "line": 179,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "function_name": "IntelligenceDetailPanel",
+      "symbol_name": "IntelligenceDetailPanel",
+      "line": 290,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "function_name": "IntelligenceDetailPanel",
+      "symbol_name": "IntelligenceDetailPanel",
+      "line": 427,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "function_name": "IntelligenceDetailPanel",
+      "symbol_name": "IntelligenceDetailPanel",
+      "line": 435,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "function_name": "IntelligenceDetailPanel",
+      "symbol_name": "IntelligenceDetailPanel",
+      "line": 643,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/components/intelligence/IntelligenceDetailPanel.tsx",
+      "function_name": "IntelligenceDetailPanel",
+      "symbol_name": "IntelligenceDetailPanel",
+      "line": 673,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/intelligence/IntelligenceFilterPanel.tsx",
+      "function_name": "secretariaOptions",
+      "symbol_name": "secretariaOptions",
+      "line": 67,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/components/intelligence/IntelligenceFilterPanel.tsx",
+      "function_name": "departmentOptions",
+      "symbol_name": "departmentOptions",
+      "line": 84,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/intelligence/IntelligenceScopeModal.tsx",
+      "function_name": "filtered",
+      "symbol_name": "filtered",
+      "line": 51,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/components/intelligence/IntelligenceScopeModal.tsx",
+      "function_name": "IntelligenceScopeModal",
+      "symbol_name": "IntelligenceScopeModal",
+      "line": 186,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "allVisibleExtractions",
+      "symbol_name": "allVisibleExtractions",
+      "line": 353,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "analyzedPopiSet",
+      "symbol_name": "analyzedPopiSet",
+      "line": 369,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "nextResolutions",
+      "symbol_name": "nextResolutions",
+      "line": 374,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "nextCrossRelations",
+      "symbol_name": "nextCrossRelations",
+      "line": 380,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "nextDiagnostics",
+      "symbol_name": "nextDiagnostics",
+      "line": 386,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_hash",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "worker",
+      "symbol_name": "worker",
+      "line": 471,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 488,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 489,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 489,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 490,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 490,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_hash",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 496,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "embedding",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 503,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "embedding",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "intelDoc",
+      "symbol_name": "intelDoc",
+      "line": 503,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "analyzePopisByIds",
+      "symbol_name": "analyzePopisByIds",
+      "line": 542,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "runDoc",
+      "symbol_name": "runDoc",
+      "line": 554,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "scope_key",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "runDoc",
+      "symbol_name": "runDoc",
+      "line": 555,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "validateRelation",
+      "symbol_name": "validateRelation",
+      "line": 678,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 687,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 687,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 688,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "scope_key",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 689,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "validateEntityResolution",
+      "symbol_name": "validateEntityResolution",
+      "line": 707,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 716,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 716,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 717,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "scope_key",
+      "file_path": "src/contexts/PopIntelligenceContext.tsx",
+      "function_name": "valDoc",
+      "symbol_name": "valDoc",
+      "line": 718,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "EMPTY_POPI_INPUT",
+      "symbol_name": "EMPTY_POPI_INPUT",
+      "line": 88,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "EMPTY_POPI_INPUT",
+      "symbol_name": "EMPTY_POPI_INPUT",
+      "line": 90,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "EMPTY_POPI_INPUT",
+      "symbol_name": "EMPTY_POPI_INPUT",
+      "line": 91,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "EMPTY_POPI_INPUT",
+      "symbol_name": "EMPTY_POPI_INPUT",
+      "line": 98,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "buildSeedVersions",
+      "symbol_name": "buildSeedVersions",
+      "line": 213,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiScope",
+      "symbol_name": "popiScope",
+      "line": 489,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "touched",
+      "symbol_name": "touched",
+      "line": 614,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "touched",
+      "symbol_name": "touched",
+      "line": 617,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 687,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 688,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 695,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 695,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_email",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 696,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "created_by_email",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 698,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by_name",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 699,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "created_by_name",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 701,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "updated_by",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "popiObj",
+      "symbol_name": "popiObj",
+      "line": 702,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "newVersion",
+      "symbol_name": "newVersion",
+      "line": 718,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "newVer",
+      "symbol_name": "newVer",
+      "line": 796,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "classObj",
+      "symbol_name": "classObj",
+      "line": 851,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "docObj",
+      "symbol_name": "docObj",
+      "line": 882,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "newVersion",
+      "symbol_name": "newVersion",
+      "line": 894,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "handleRunQAInspection",
+      "symbol_name": "handleRunQAInspection",
+      "line": 932,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "updatedDoc",
+      "symbol_name": "updatedDoc",
+      "line": 957,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "updatedDoc",
+      "symbol_name": "updatedDoc",
+      "line": 960,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "updatedDoc",
+      "symbol_name": "updatedDoc",
+      "line": 961,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "updatedDoc",
+      "symbol_name": "updatedDoc",
+      "line": 964,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "updatedDoc",
+      "symbol_name": "updatedDoc",
+      "line": 965,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "newVer",
+      "symbol_name": "newVer",
+      "line": 982,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "newVer",
+      "symbol_name": "newVer",
+      "line": 1030,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "classObj",
+      "symbol_name": "classObj",
+      "line": 1110,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/contexts/PopiDataContext.tsx",
+      "function_name": "formSecretarias",
+      "symbol_name": "formSecretarias",
+      "line": 1230,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "allowedKeys",
+      "symbol_name": "allowedKeys",
+      "line": 124,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadFallbackExtractionsForPopis",
+      "symbol_name": "loadFallbackExtractionsForPopis",
+      "line": 160,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "filterLocalToVisible",
+      "symbol_name": "filterLocalToVisible",
+      "line": 195,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "filterLocalToVisible",
+      "symbol_name": "filterLocalToVisible",
+      "line": 202,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "filterLocalToVisible",
+      "symbol_name": "filterLocalToVisible",
+      "line": 205,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "filterLocalToVisible",
+      "symbol_name": "filterLocalToVisible",
+      "line": 209,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 228,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 229,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 232,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 233,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "chunk",
+      "symbol_name": "chunk",
+      "line": 234,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 242,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 243,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "loadIntelligenceStateFromFirestore",
+      "symbol_name": "loadIntelligenceStateFromFirestore",
+      "line": 260,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "snapshot",
+      "symbol_name": "snapshot",
+      "line": 268,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "snapshot",
+      "symbol_name": "snapshot",
+      "line": 271,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "snapshot",
+      "symbol_name": "snapshot",
+      "line": 275,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "savePopiIntelligenceToFirestore",
+      "symbol_name": "savePopiIntelligenceToFirestore",
+      "line": 314,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/firebaseIntelligenceSync.ts",
+      "function_name": "savePopiIntelligenceToFirestore",
+      "symbol_name": "savePopiIntelligenceToFirestore",
+      "line": 329,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "profile",
+      "symbol_name": "profile",
+      "line": 317,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "updateUserProfileAccess",
+      "symbol_name": "updateUserProfileAccess",
+      "line": 360,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "updateUserProfileAccess",
+      "symbol_name": "updateUserProfileAccess",
+      "line": 360,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "updated_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "saveGlobalPromptsToFirestore",
+      "symbol_name": "saveGlobalPromptsToFirestore",
+      "line": 380,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "placeholderOwner",
+      "symbol_name": "placeholderOwner",
+      "line": 439,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "placeholderOwner",
+      "symbol_name": "placeholderOwner",
+      "line": 440,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "placeholderOwner",
+      "symbol_name": "placeholderOwner",
+      "line": 441,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "updatedPopi",
+      "symbol_name": "updatedPopi",
+      "line": 444,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "created_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "updatedPopi",
+      "symbol_name": "updatedPopi",
+      "line": 444,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "updated_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "updatedPopi",
+      "symbol_name": "updatedPopi",
+      "line": 445,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "updated_by",
+      "file_path": "src/firebaseSync.ts",
+      "function_name": "updatedPopi",
+      "symbol_name": "updatedPopi",
+      "line": 445,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/pages/MapeamentoPage.tsx",
+      "function_name": "MapeamentoPage",
+      "symbol_name": "MapeamentoPage",
+      "line": 70,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/pages/PopiWorkspacePage.tsx",
+      "function_name": "EMPTY_INPUT",
+      "symbol_name": "EMPTY_INPUT",
+      "line": 19,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/pages/PopiWorkspacePage.tsx",
+      "function_name": "EMPTY_INPUT",
+      "symbol_name": "EMPTY_INPUT",
+      "line": 21,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/pages/PopiWorkspacePage.tsx",
+      "function_name": "EMPTY_INPUT",
+      "symbol_name": "EMPTY_INPUT",
+      "line": 22,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/pages/PopiWorkspacePage.tsx",
+      "function_name": "EMPTY_INPUT",
+      "symbol_name": "EMPTY_INPUT",
+      "line": 29,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/permissions.ts",
+      "function_name": "canAccessSecretaria",
+      "symbol_name": "canAccessSecretaria",
+      "line": 40,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/permissions.ts",
+      "function_name": "allowed",
+      "symbol_name": "allowed",
+      "line": 49,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/permissions.ts",
+      "function_name": "filterPopisForUser",
+      "symbol_name": "filterPopisForUser",
+      "line": 50,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 28,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 28,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 29,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 29,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 44,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 44,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 46,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 46,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 47,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 47,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 54,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 54,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 59,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "payload",
+      "symbol_name": "payload",
+      "line": 59,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_hash",
+      "file_path": "src/utils/contentHash.ts",
+      "function_name": "evaluatePopiIndexStatus",
+      "symbol_name": "evaluatePopiIndexStatus",
+      "line": 102,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/utils/exportPopi.ts",
+      "function_name": "tobeFlow",
+      "symbol_name": "tobeFlow",
+      "line": 57,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/utils/exportPopi.ts",
+      "function_name": "tobeSystem",
+      "symbol_name": "tobeSystem",
+      "line": 65,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/exportPopi.ts",
+      "function_name": "header",
+      "symbol_name": "header",
+      "line": 95,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/utils/exportPopi.ts",
+      "function_name": "body",
+      "symbol_name": "body",
+      "line": 105,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/exportPopi.ts",
+      "function_name": "cover",
+      "symbol_name": "cover",
+      "line": 483,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/exportPopi.ts",
+      "function_name": "buildPrintHtml",
+      "symbol_name": "buildPrintHtml",
+      "line": 790,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 67,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 67,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 68,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 71,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 71,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 72,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 72,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 73,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 83,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 83,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "normalizeImportedInputs",
+      "symbol_name": "normalizeImportedInputs",
+      "line": 84,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "participants",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "blocks",
+      "symbol_name": "blocks",
+      "line": 132,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "norma_orientadora",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "blocks",
+      "symbol_name": "blocks",
+      "line": 134,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "passo_a_passo",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "blocks",
+      "symbol_name": "blocks",
+      "line": 135,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "metas_indicadores",
+      "file_path": "src/utils/importPop.ts",
+      "function_name": "blocks",
+      "symbol_name": "blocks",
+      "line": 142,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "toRelatedPopiSummary",
+      "symbol_name": "toRelatedPopiSummary",
+      "line": 49,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "toRelatedPopiSummary",
+      "symbol_name": "toRelatedPopiSummary",
+      "line": 49,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "toRelatedPopiSummary",
+      "symbol_name": "toRelatedPopiSummary",
+      "line": 50,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "toRelatedPopiSummary",
+      "symbol_name": "toRelatedPopiSummary",
+      "line": 50,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "popi",
+      "symbol_name": "popi",
+      "line": 64,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "sig",
+      "symbol_name": "sig",
+      "line": 68,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "dedupeEvidences",
+      "symbol_name": "dedupeEvidences",
+      "line": 72,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "dedupeEvidences",
+      "symbol_name": "dedupeEvidences",
+      "line": 75,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "dedupeEvidences",
+      "symbol_name": "dedupeEvidences",
+      "line": 75,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "dedupeEvidences",
+      "symbol_name": "dedupeEvidences",
+      "line": 76,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "dedupeEvidences",
+      "symbol_name": "dedupeEvidences",
+      "line": 76,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 136,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 144,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 145,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "upsertNode",
+      "symbol_name": "upsertNode",
+      "line": 231,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "upsertNode",
+      "symbol_name": "upsertNode",
+      "line": 233,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "upsertNode",
+      "symbol_name": "upsertNode",
+      "line": 234,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "upsertNode",
+      "symbol_name": "upsertNode",
+      "line": 261,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "upsertNode",
+      "symbol_name": "upsertNode",
+      "line": 268,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "upsertNode",
+      "symbol_name": "upsertNode",
+      "line": 269,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "secIds",
+      "symbol_name": "secIds",
+      "line": 318,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "popi",
+      "symbol_name": "popi",
+      "line": 363,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 373,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 377,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 380,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 380,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 381,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 381,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 383,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "sectorLabel",
+      "symbol_name": "sectorLabel",
+      "line": 392,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 400,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 404,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 407,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 407,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 408,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 408,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 410,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 428,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 431,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 431,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 432,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 432,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_name",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 434,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 559,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 560,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 578,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "edge",
+      "symbol_name": "edge",
+      "line": 632,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "edge",
+      "symbol_name": "edge",
+      "line": 634,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "node",
+      "symbol_name": "node",
+      "line": 718,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "node",
+      "symbol_name": "node",
+      "line": 718,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "node",
+      "symbol_name": "node",
+      "line": 719,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "node",
+      "symbol_name": "node",
+      "line": 721,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "safeDiagnostics",
+      "symbol_name": "safeDiagnostics",
+      "line": 745,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "safeDiagnostics",
+      "symbol_name": "safeDiagnostics",
+      "line": 746,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 780,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "source_popi_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "sorted",
+      "symbol_name": "sorted",
+      "line": 781,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "popi_id",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "assembleKnowledgeGraph",
+      "symbol_name": "assembleKnowledgeGraph",
+      "line": 806,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "projectFilteredGraph",
+      "symbol_name": "projectFilteredGraph",
+      "line": 855,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "secretaria_ids",
+      "file_path": "src/utils/knowledgeGraph.ts",
+      "function_name": "candidateEdges",
+      "symbol_name": "candidateEdges",
+      "line": 903,
+      "access_kind": "property_access"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/utils/popiDocument.ts",
+      "function_name": "emptyPopiDocument",
+      "symbol_name": "emptyPopiDocument",
+      "line": 10,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/utils/popiDocument.ts",
+      "function_name": "emptyPopiDocument",
+      "symbol_name": "emptyPopiDocument",
+      "line": 11,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/utils/popiDocument.ts",
+      "function_name": "emptyPopiDocument",
+      "symbol_name": "emptyPopiDocument",
+      "line": 12,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_flow_mermaid",
+      "file_path": "src/utils/popiDocument.ts",
+      "function_name": "buildDocumentFromGeneration",
+      "symbol_name": "buildDocumentFromGeneration",
+      "line": 138,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "flowchart_tobe_system_mermaid",
+      "file_path": "src/utils/popiDocument.ts",
+      "function_name": "buildDocumentFromGeneration",
+      "symbol_name": "buildDocumentFromGeneration",
+      "line": 139,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "final_markdown",
+      "file_path": "src/utils/popiDocument.ts",
+      "function_name": "buildDocumentFromGeneration",
+      "symbol_name": "buildDocumentFromGeneration",
+      "line": 140,
+      "access_kind": "object_key"
+    },
+    {
+      "property_name": "secretaria_id",
+      "file_path": "src/utils/sequentialNumber.ts",
+      "function_name": "matchedPopis",
+      "symbol_name": "matchedPopis",
+      "line": 13,
+      "access_kind": "property_access"
+    }
   ],
   "notes": [
     "firestore.indexes.json ausente (índices compostos não verificados)"

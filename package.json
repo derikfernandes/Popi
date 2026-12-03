@@ -13,7 +13,8 @@
     "test:da-discovery": "tsx scripts/test-da-discovery.mts",
     "test:da-catalog-ui": "tsx scripts/test-da-catalog-ui.mts",
     "test:da-relationships": "tsx scripts/test-da-relationships.mts",
-    "test:da-relationships-ui": "tsx scripts/test-da-relationships-ui.mts"
+    "test:da-relationships-ui": "tsx scripts/test-da-relationships-ui.mts",
+    "test:da-lineage": "tsx scripts/test-da-lineage.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

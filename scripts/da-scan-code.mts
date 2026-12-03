@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanTsProgram, listProjectSourceFiles } from "../src/modules/data-architecture/adapters/code-analyzer-ts/astProgramScanner.ts";
 import { extractFirestoreAndRoutesFromFiles } from "../src/modules/data-architecture/adapters/code-analyzer-ts/firestoreCallExtractor.ts";
+import { extractUiFlowFromFiles } from "../src/modules/data-architecture/adapters/code-analyzer-ts/uiFlowExtractor.ts";
 import { loadProjectStaticArtifacts } from "../src/modules/data-architecture/adapters/code-analyzer-ts/rulesAndBlueprintParser.ts";
 import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.ts";
 import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.ts";
@@ -58,10 +59,13 @@ function main() {
   });
   const { usages, routes } = extractFirestoreAndRoutesFromFiles(rootDir, files);
 
+  console.log("[da:scan-code] Extraindo UI, fetch(/api) e propriedades...");
+  const { uiSymbols, fetchCalls, propertyUsages } = extractUiFlowFromFiles(rootDir, files);
+
   const artifacts = loadProjectStaticArtifacts(rootDir);
 
   const manifest: StaticCodeManifest = {
-    schemaVersion: "1.0.0",
+    schemaVersion: "1.1.0",
     gitCommitSha: gitSha(),
     generatedAt: new Date().toISOString(),
     entities,
@@ -69,6 +73,9 @@ function main() {
     routes,
     rulesMatchers: artifacts.rulesMatchers,
     blueprintEntityNames: artifacts.blueprintEntityNames,
+    uiSymbols,
+    fetchCalls,
+    propertyUsages,
     notes: artifacts.notes,
   };
 
@@ -77,7 +84,8 @@ function main() {
 
   console.log(
     `[da:scan-code] OK → ${path.relative(rootDir, outPath)} ` +
-      `(entities=${entities.length}, usages=${usages.length}, routes=${routes.length})`
+      `(entities=${entities.length}, usages=${usages.length}, routes=${routes.length}, ` +
+      `ui=${uiSymbols.length}, fetch=${fetchCalls.length}, props=${propertyUsages.length})`
   );
 }
 

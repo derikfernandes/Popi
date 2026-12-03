@@ -21,6 +21,7 @@ import type {
   ManualEntityMetadata,
   ManualFieldMetadata,
 } from "../../core/model/metadata.types";
+import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types";
 import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import type {
   IssueReviewDecision,
@@ -33,10 +34,20 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
   constructor(private readonly db: Firestore) {}
 
   async loadCatalogSnapshot(): Promise<CatalogState> {
-    const [entitiesSnap, fieldsSnap, relsSnap, runsSnap, glossarySnap] = await Promise.all([
+    const [
+      entitiesSnap,
+      fieldsSnap,
+      relsSnap,
+      usagesSnap,
+      depsSnap,
+      runsSnap,
+      glossarySnap,
+    ] = await Promise.all([
       getDocs(collection(this.db, "da_entities")),
       getDocs(collection(this.db, "da_fields")),
       getDocs(collection(this.db, "da_relationships")),
+      getDocs(collection(this.db, "da_usage")),
+      getDocs(collection(this.db, "da_dependencies")),
       getDocs(query(collection(this.db, "da_scan_runs"), orderBy("started_at", "desc"), limit(20))),
       getDocs(collection(this.db, "da_glossary")),
     ]);
@@ -45,6 +56,8 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
       entities: entitiesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaEntityDoc),
       fields: fieldsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaFieldDoc),
       relationships: relsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaRelationshipDoc),
+      usages: usagesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaUsageDoc),
+      dependencies: depsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaDependencyDoc),
       scanRuns: runsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaScanRunDoc),
       glossary: glossarySnap.docs.map((d) => ({ id: d.id, ...d.data() }) as GlossaryTermDoc),
       loadedAt: new Date().toISOString(),

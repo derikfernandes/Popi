@@ -197,7 +197,10 @@ async function run() {
   const manifestPath = path.join(rootDir, "generated/data-architecture-code-manifest.json");
   assert.ok(fs.existsSync(manifestPath));
   const generated = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  assert.equal(generated.schemaVersion, "1.0.0");
+  assert.ok(
+    generated.schemaVersion === "1.0.0" || generated.schemaVersion === "1.1.0",
+    `schemaVersion inesperado: ${generated.schemaVersion}`
+  );
   assert.ok(Array.isArray(generated.entities));
   assert.ok(generated.entities.some((e: { symbol_name: string }) => e.symbol_name === "POPI"));
 
