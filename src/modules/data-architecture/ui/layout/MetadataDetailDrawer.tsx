@@ -36,9 +36,13 @@ export default function MetadataDetailDrawer() {
     selectedEntityId,
     selectedFieldId,
     selectedRelationshipId,
+    browsingCollections,
+    collectionEntities,
     selectEntity,
     selectField,
     selectRelationship,
+    closeCollectionsBrowser,
+    openCollectionsBrowser,
     saveEntityManual,
     saveFieldManual,
     reviewRelationship,
@@ -50,10 +54,16 @@ export default function MetadataDetailDrawer() {
   const relationship =
     catalog?.relationships?.find((r) => r.id === selectedRelationshipId) || null;
 
-  const open = !!(entity || field || relationship);
+  const open = browsingCollections || !!(entity || field || relationship);
   if (!open) return null;
 
-  const title = field ? "Campo" : relationship ? "Relacionamento" : "Entidade";
+  const title = browsingCollections
+    ? "Coleções"
+    : field
+      ? "Campo"
+      : relationship
+        ? "Relacionamento"
+        : "Entidade";
 
   return (
     <aside className="w-full lg:w-[380px] shrink-0 border-l border-slate-200 bg-white flex flex-col max-h-[calc(100vh-8rem)]">
@@ -66,15 +76,21 @@ export default function MetadataDetailDrawer() {
             selectField(null);
             selectEntity(null);
             selectRelationship(null);
+            closeCollectionsBrowser();
           }}
-          aria-label="Fechar detalhe"
+          aria-label="Fechar painel"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {field ? (
+        {browsingCollections ? (
+          <CollectionsBrowser
+            collections={collectionEntities}
+            onSelect={(id) => selectEntity(id)}
+          />
+        ) : field ? (
           <FieldDetail field={field} onSave={saveFieldManual} />
         ) : relationship ? (
           <RelationshipDetail
@@ -83,10 +99,67 @@ export default function MetadataDetailDrawer() {
             onReview={reviewRelationship}
           />
         ) : entity ? (
-          <EntityDetail entity={entity} onSave={saveEntityManual} />
+          <div className="space-y-3">
+            {entity.kind === "collection" ? (
+              <button
+                type="button"
+                onClick={openCollectionsBrowser}
+                className="text-[11px] font-bold text-blue-600 hover:text-blue-700"
+              >
+                ← Voltar à lista de coleções
+              </button>
+            ) : null}
+            <EntityDetail entity={entity} onSave={saveEntityManual} />
+          </div>
         ) : null}
       </div>
     </aside>
+  );
+}
+
+function CollectionsBrowser({
+  collections,
+  onSelect,
+}: {
+  collections: DaEntityDoc[];
+  onSelect: (id: string) => void;
+}) {
+  if (!collections.length) {
+    return (
+      <p className="text-xs text-slate-500">
+        Nenhuma coleção no catálogo. Execute uma Análise Completa.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-slate-500">
+        {collections.length} coleção{collections.length === 1 ? "" : "ões"} no catálogo.
+        Clique para abrir o detalhe.
+      </p>
+      <ul className="space-y-1.5">
+        {collections.map((col) => (
+          <li key={col.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(col.id)}
+              className="w-full text-left rounded-xl border border-slate-100 hover:border-blue-200 hover:bg-blue-50/50 px-3 py-2.5 transition"
+            >
+              <div className="text-sm font-bold text-slate-800 break-all">
+                {col.manual.friendly_name || col.name}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5 break-all">
+                {col.collection_path || col.name}
+              </div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">
+                {col.discovered.evidence_status}
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

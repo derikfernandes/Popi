@@ -258,18 +258,23 @@ export async function triggerArchitectureScan(
   body: {
     mode: "code_only" | "full" | "collection";
     targetCollections?: string[];
-    /** `auto` respeita TTL no backend; `manual` força novo scan. */
+    /** Mantido por compat; a UI atual só envia `manual` + `force`. */
     trigger?: "auto" | "manual";
     force?: boolean;
   }
 ): Promise<Record<string, unknown>> {
+  // Sem abort por tempo no cliente — o scan pode demorar vários minutos.
   const res = await fetch("/api/data-architecture/scan", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${idToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      ...body,
+      trigger: body.trigger ?? "manual",
+      force: body.force ?? true,
+    }),
   });
   if (!res.ok) {
     throw new Error(await readFetchFailure(res));

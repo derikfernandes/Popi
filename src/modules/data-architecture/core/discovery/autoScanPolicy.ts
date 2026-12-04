@@ -1,6 +1,6 @@
 /**
- * Política de sync automática do catálogo Data Architecture.
- * Decisões puras (sem I/O) para o cliente e testes.
+ * Política de skip/TTL para POST /scan com trigger=auto (legado / API).
+ * A UI atual não dispara auto-scan: só botões manuais com force=true.
  */
 import type { CatalogState, DaScanRunDoc } from "../model/metadata.types.js";
 

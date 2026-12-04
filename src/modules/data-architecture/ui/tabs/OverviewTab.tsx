@@ -13,13 +13,34 @@ function MetricCard({
   label,
   value,
   icon: Icon,
+  onClick,
 }: {
   label: string;
   value: string | number;
   icon: typeof Database;
+  onClick?: () => void;
 }) {
+  const interactive = typeof onClick === "function";
+  const className =
+    "bg-white border border-slate-100 rounded-2xl p-4 shadow-xs text-left w-full" +
+    (interactive
+      ? " cursor-pointer hover:border-blue-200 hover:bg-blue-50/40 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+      : "");
+
+  if (interactive) {
+    return (
+      <button type="button" className={className} onClick={onClick}>
+        <div className="flex items-center gap-2 text-slate-500 mb-2">
+          <Icon className="w-4 h-4" />
+          <span className="text-[11px] font-bold uppercase tracking-wider">{label}</span>
+        </div>
+        <div className="text-2xl font-black text-slate-800">{value}</div>
+      </button>
+    );
+  }
+
   return (
-    <div className="bg-white border border-slate-100 rounded-2xl p-4 shadow-xs">
+    <div className={className}>
       <div className="flex items-center gap-2 text-slate-500 mb-2">
         <Icon className="w-4 h-4" />
         <span className="text-[11px] font-bold uppercase tracking-wider">{label}</span>
@@ -29,34 +50,16 @@ function MetricCard({
   );
 }
 
-function autoSyncLabel(state: string, scanning: boolean): string {
-  if (scanning || state === "scanning") return "Sincronizando catálogo automaticamente…";
-  if (state === "pending") return "Preparando sync automática…";
-  if (state === "skipped_recent") return "Catálogo recente — sync automática adiada.";
-  if (state === "synced") return "Catálogo sincronizado automaticamente.";
-  if (state === "error") return "Falha na sync automática (veja o erro abaixo).";
-  return "Sync automática ativa ao abrir esta página.";
-}
-
 export default function OverviewTab() {
   const {
     overview,
     manifestStatus,
     scanning,
-    autoSyncState,
     runScan,
     catalog,
     error,
+    openCollectionsBrowser,
   } = useDataArchitecture();
-
-  if (!overview && (scanning || autoSyncState === "scanning" || autoSyncState === "pending")) {
-    return (
-      <div className="text-sm text-slate-500 flex items-center gap-2">
-        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-        {autoSyncLabel(autoSyncState, scanning)}
-      </div>
-    );
-  }
 
   if (!overview) {
     return (
@@ -68,8 +71,8 @@ export default function OverviewTab() {
           </div>
         )}
         <div className="text-sm text-slate-500">
-          O catálogo sincroniza sozinho ao abrir esta página. Se preferir, execute a
-          análise manualmente.
+          Catálogo vazio ou ainda não sincronizado. Execute uma análise manual para
+          popular os metadados.
         </div>
         <button
           type="button"
@@ -78,7 +81,7 @@ export default function OverviewTab() {
           className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${scanning ? "animate-spin" : ""}`} />
-          Análise Completa (manual)
+          Análise Completa
         </button>
       </div>
     );
@@ -104,9 +107,16 @@ export default function OverviewTab() {
         >
           Apenas Código
         </button>
-        <span className="text-[11px] text-slate-500 px-1">
-          {autoSyncLabel(autoSyncState, scanning)}
-        </span>
+        {scanning ? (
+          <span className="text-[11px] text-slate-500 px-1 flex items-center gap-1.5">
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            Análise em andamento (sem limite de tempo no cliente)…
+          </span>
+        ) : (
+          <span className="text-[11px] text-slate-500 px-1">
+            Sync somente por botão — sem refresh automático.
+          </span>
+        )}
       </div>
 
       {error && (
@@ -117,7 +127,12 @@ export default function OverviewTab() {
       )}
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-        <MetricCard label="Coleções" value={overview.collections} icon={Database} />
+        <MetricCard
+          label="Coleções"
+          value={overview.collections}
+          icon={Database}
+          onClick={openCollectionsBrowser}
+        />
         <MetricCard label="Subcoleções" value={overview.subcollections} icon={Layers} />
         <MetricCard label="Campos" value={overview.fields} icon={FileText} />
         <MetricCard label="Entidades" value={overview.entities} icon={Activity} />
