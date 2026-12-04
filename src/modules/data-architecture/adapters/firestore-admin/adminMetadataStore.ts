@@ -3,6 +3,7 @@
  */
 import type { Firestore } from "firebase-admin/firestore";
 import type { DaEntityDoc, DaFieldDoc, DaScanRunDoc } from "../../core/model/metadata.types";
+import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types";
 import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import {
   assertCatalogCollectionPath,
@@ -24,28 +25,37 @@ export async function loadExistingCatalog(db: Firestore): Promise<{
   entities: DaEntityDoc[];
   fields: DaFieldDoc[];
   relationships: DaRelationshipDoc[];
+  usages: DaUsageDoc[];
+  dependencies: DaDependencyDoc[];
 }> {
-  const [entities, fields, relationships] = await Promise.all([
+  const [entities, fields, relationships, usages, dependencies] = await Promise.all([
     loadAll<DaEntityDoc>(db, "da_entities"),
     loadAll<DaFieldDoc>(db, "da_fields"),
     loadAll<DaRelationshipDoc>(db, "da_relationships"),
+    loadAll<DaUsageDoc>(db, "da_usage"),
+    loadAll<DaDependencyDoc>(db, "da_dependencies"),
   ]);
-  return { entities, fields, relationships };
+  return { entities, fields, relationships, usages, dependencies };
 }
 
 /**
  * Upsert em lote: atualiza discovered/ai_suggested sem tocar em `manual`
  * em documentos existentes; na criação inclui manual inicial.
+ * `da_usage` e `da_dependencies` são substituídos por merge completo (sem curadoria manual).
  */
 export async function upsertCatalogDocuments(
   admin: GuardedAdminHandles,
   entities: DaEntityDoc[],
   fields: DaFieldDoc[],
-  relationships: DaRelationshipDoc[] = []
+  relationships: DaRelationshipDoc[] = [],
+  usages: DaUsageDoc[] = [],
+  dependencies: DaDependencyDoc[] = []
 ): Promise<{
   entities_upserted: number;
   fields_upserted: number;
   relationships_upserted: number;
+  usages_upserted: number;
+  dependencies_upserted: number;
 }> {
   const existingEntityIds = new Set(
     (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
@@ -60,6 +70,8 @@ export async function upsertCatalogDocuments(
   let entities_upserted = 0;
   let fields_upserted = 0;
   let relationships_upserted = 0;
+  let usages_upserted = 0;
+  let dependencies_upserted = 0;
   let batch = admin.createGuardedBatch();
   let ops = 0;
 
@@ -149,8 +161,30 @@ export async function upsertCatalogDocuments(
     if (ops >= BATCH_LIMIT) await flush();
   }
 
+  for (const usage of usages) {
+    const ref = admin.catalogCollection("da_usage").doc(usage.id);
+    batch.set(ref, usage as unknown as Record<string, unknown>, { merge: true });
+    usages_upserted += 1;
+    ops += 1;
+    if (ops >= BATCH_LIMIT) await flush();
+  }
+
+  for (const dep of dependencies) {
+    const ref = admin.catalogCollection("da_dependencies").doc(dep.id);
+    batch.set(ref, dep as unknown as Record<string, unknown>, { merge: true });
+    dependencies_upserted += 1;
+    ops += 1;
+    if (ops >= BATCH_LIMIT) await flush();
+  }
+
   await flush();
-  return { entities_upserted, fields_upserted, relationships_upserted };
+  return {
+    entities_upserted,
+    fields_upserted,
+    relationships_upserted,
+    usages_upserted,
+    dependencies_upserted,
+  };
 }
 
 export async function writeScanRun(

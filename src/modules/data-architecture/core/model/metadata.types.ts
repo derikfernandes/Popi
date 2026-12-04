@@ -1,5 +1,6 @@
 /** Tipos de metadados do catálogo Data Architecture (núcleo agnóstico). */
 
+import type { DaDependencyDoc, DaUsageDoc } from "./lineage.types";
 import type { DaRelationshipDoc } from "./relationships.types";
 
 export type EvidenceClassification =
@@ -160,6 +161,8 @@ export interface DaScanRunDoc {
   entities_upserted: number;
   fields_upserted: number;
   relationships_upserted?: number;
+  usages_upserted?: number;
+  dependencies_upserted?: number;
   target_collections?: string[] | null;
   cursors_by_collection?: Record<string, string> | null;
   coverage_summary?: {
@@ -187,6 +190,10 @@ export interface CatalogState {
   fields: DaFieldDoc[];
   /** Relacionamentos arquiteturais (Fase 2). Ausente em snapshots antigos. */
   relationships?: DaRelationshipDoc[];
+  /** Usos no código (Fase 3). */
+  usages?: DaUsageDoc[];
+  /** Cadeias de linhagem (Fase 3). */
+  dependencies?: DaDependencyDoc[];
   scanRuns: DaScanRunDoc[];
   glossary: GlossaryTermDoc[];
   loadedAt: string;
@@ -197,6 +204,9 @@ export interface CatalogOverviewMetrics {
   subcollections: number;
   fields: number;
   entities: number;
+  relationships?: number;
+  usages?: number;
+  dependencies?: number;
   documented_fields_pct: number;
   last_scan_at: string | null;
   last_scan_status: DaScanRunDoc["status"] | null;

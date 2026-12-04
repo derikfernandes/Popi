@@ -87,6 +87,42 @@ export function relationshipId(
   );
 }
 
+export function entityIdForUiSymbol(
+  kind: "page" | "component" | "service" | "context",
+  filePath: string,
+  symbolName: string
+): string {
+  const fileSlug = slugifyIdPart(filePath.replace(/\.[tj]sx?$/, "").replace(/^\.\//, ""));
+  const prefix =
+    kind === "page"
+      ? "ent__page"
+      : kind === "component"
+        ? "ent__comp"
+        : kind === "context"
+          ? "ent__ctx"
+          : "ent__svc";
+  return truncateStableId(`${prefix}__${fileSlug}__${slugifyIdPart(symbolName)}`);
+}
+
+export function usageId(
+  subjectId: string,
+  filePath: string,
+  operation: string,
+  line?: number | null
+): string {
+  const fileSlug = slugifyIdPart(filePath.replace(/^\.\//, ""));
+  const linePart = line != null ? String(line) : "x";
+  return truncateStableId(
+    `use__${slugifyIdPart(subjectId)}__${fileSlug}__${slugifyIdPart(operation)}__${linePart}`
+  );
+}
+
+export function dependencyId(originId: string, targetId: string, seed = ""): string {
+  return truncateStableId(
+    `dep__${slugifyIdPart(originId)}__${slugifyIdPart(targetId)}__${fnv1a32(`${originId}|${targetId}|${seed}`).slice(0, 8)}`
+  );
+}
+
 export function canonicalCollectionPath(
   parentPath: string | null,
   collectionId: string,

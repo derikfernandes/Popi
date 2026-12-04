@@ -19,6 +19,7 @@ import {
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import { reconcileCatalog } from "../src/modules/data-architecture/core/discovery/reconciler.js";
 import { buildRelationships } from "../src/modules/data-architecture/core/relationships/relationshipEngine.js";
+import { buildLineageArtifacts } from "../src/modules/data-architecture/core/lineage/lineageBuilder.js";
 import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.js";
 import { scanRunId } from "../src/modules/data-architecture/core/model/stableIds.js";
 import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.js";
@@ -185,7 +186,7 @@ export function registerDataArchitectureRoutes(app: Express): void {
 
         const existing =
           mode === "code_only"
-            ? { entities: [], fields: [], relationships: [] }
+            ? { entities: [], fields: [], relationships: [], usages: [], dependencies: [] }
             : await loadExistingCatalog(admin.db);
 
         let observation = null;
@@ -219,11 +220,25 @@ export function registerDataArchitectureRoutes(app: Express): void {
           existingRelationships: existingForMerge.relationships,
         });
 
+        const lineage = buildLineageArtifacts({
+          config: popiArchitectureConfig,
+          entities: reconciled.entities,
+          fields: reconciled.fields,
+          relationships,
+          manifest,
+          existingUsages: existingForMerge.usages,
+          existingDependencies: existingForMerge.dependencies,
+        });
+
+        const entitiesForUpsert = [...reconciled.entities, ...lineage.uiEntities];
+
         const upserted = await upsertCatalogDocuments(
           admin,
-          reconciled.entities,
+          entitiesForUpsert,
           reconciled.fields,
-          relationships
+          relationships,
+          lineage.usages,
+          lineage.dependencies
         );
 
         const finishedAt = new Date().toISOString();
@@ -249,6 +264,8 @@ export function registerDataArchitectureRoutes(app: Express): void {
           entities_upserted: upserted.entities_upserted,
           fields_upserted: upserted.fields_upserted,
           relationships_upserted: upserted.relationships_upserted,
+          usages_upserted: upserted.usages_upserted,
+          dependencies_upserted: upserted.dependencies_upserted,
           cursors_by_collection: observation?.cursors_by_collection || null,
           coverage_summary: observation
             ? {
@@ -265,9 +282,11 @@ export function registerDataArchitectureRoutes(app: Express): void {
         res.json({
           run: done,
           summary: {
-            entities: reconciled.entities.length,
+            entities: entitiesForUpsert.length,
             fields: reconciled.fields.length,
             relationships: relationships.length,
+            usages: lineage.usages.length,
+            dependencies: lineage.dependencies.length,
             mode,
           },
         });
