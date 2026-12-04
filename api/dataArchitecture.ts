@@ -14,7 +14,6 @@ import {
 import { inspectFirestoreStructure } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.js";
 import {
   loadExistingCatalog,
-  loadExistingCatalogSlim,
   listRecentScanRuns,
   listSnapshotSummaries,
   upsertCatalogDocuments,
@@ -23,6 +22,7 @@ import {
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import {
   getCachedAdminUser,
+  parseAdminEmailAllowlist,
   setCachedAdminUser,
   tokenFingerprint,
 } from "../src/modules/data-architecture/adapters/firestore-admin/authAdminCache.js";
@@ -32,6 +32,11 @@ import {
   ScanCancelledError,
   withFirestoreRetry,
 } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreRetry.js";
+import {
+  isRateLimitCircuitOpen,
+  markRateLimitCircuitOpen,
+  rateLimitCircuitRemainingSeconds,
+} from "../src/modules/data-architecture/adapters/firestore-admin/rateLimitCircuit.js";
 import { mapScanError } from "../src/modules/data-architecture/adapters/firestore-admin/scanErrorMap.js";
 import {
   AUTO_SCAN_MIN_INTERVAL_MS,
@@ -92,7 +97,12 @@ function resolveManifestPath(): string {
 }
 
 type AuthedRequest = Request & {
-  daUser?: { uid: string; email?: string; display_name?: string };
+  daUser?: {
+    uid: string;
+    email?: string | null;
+    display_name?: string | null;
+    auth_source?: string;
+  };
 };
 
 function wrapAsync(
@@ -149,6 +159,21 @@ async function requireAdminAsync(
       return;
     }
 
+    // Circuit aberto = taxa já estourou; zero touches Firestore.
+    if (isRateLimitCircuitOpen()) {
+      const retry = rateLimitCircuitRemainingSeconds();
+      res.status(429).json({
+        error: `Limite de taxa ativo (circuit). Aguarde ~${Math.max(5, Math.ceil(retry / 60))}–10 minutos — nenhuma leitura Firestore foi feita neste request.`,
+        code: "FIRESTORE_RATE_LIMITED",
+        stage: "auth.circuit",
+        failing_op: "auth.circuit",
+        reads_attempted: 0,
+        retry_after_seconds: retry,
+        hint: "Taxa bloqueando login admin. Configure DATA_ARCH_ADMIN_EMAILS para autorizar sem ler users/{uid}.",
+      });
+      return;
+    }
+
     const token = parseBearer(req);
     if (!token) {
       res.status(401).json({ error: "Authorization Bearer (Firebase ID Token) obrigatório." });
@@ -158,42 +183,79 @@ async function requireAdminAsync(
     const admin = await getGuardedAdmin({
       catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
     });
-    // verifyIdToken = Auth API (não Firestore). Fail-fast se Auth falhar.
+    // verifyIdToken = Auth API (não Firestore).
     const decoded = await withFirestoreRetry(() => admin.auth.verifyIdToken(token), {
       maxAttempts: 2,
       failFastOnRateLimit: true,
-      label: "verifyIdToken",
+      label: "auth.verifyIdToken",
+      readsAttempted: 0,
     });
     const uid = decoded.uid;
     const email = (decoded.email || "").toLowerCase();
     const tokenFp = tokenFingerprint(token);
+    const allowlist = parseAdminEmailAllowlist();
+    const allowlisted = !!email && allowlist.includes(email);
 
-    // Cache users/{uid} — evita 1 read Firestore por request no Spark.
-    let cached = getCachedAdminUser(uid, tokenFp);
-    let profile: Record<string, unknown> | null = null;
+    // Cache hit → zero Firestore.
+    const cached = getCachedAdminUser(uid, tokenFp);
     if (cached) {
       req.daUser = cached;
       next();
       return;
     }
 
-    const userSnap = await withFirestoreRetry(
-      () => admin.db.collection("users").doc(uid).get(),
-      { maxAttempts: 1, failFastOnRateLimit: true, label: "users.get" }
-    );
-    profile = userSnap.exists ? (userSnap.data() as Record<string, unknown>) : null;
+    // Allowlist ANTES de users/{uid} — zero reads Firestore no path admin.
+    if (allowlisted) {
+      const daUser = {
+        uid,
+        email: decoded.email || email || null,
+        display_name: decoded.name || null,
+        auth_source: "allowlist" as const,
+      };
+      setCachedAdminUser(uid, tokenFp, daUser);
+      req.daUser = daUser;
+      next();
+      return;
+    }
+
+    // Sem allowlist: precisa ler users/{uid} (1ª op Firestore típica com reads_attempted=0).
+    let profile: Record<string, unknown> | null = null;
+    try {
+      const userSnap = await withFirestoreRetry(
+        () => admin.db.collection("users").doc(uid).get(),
+        {
+          maxAttempts: 1,
+          failFastOnRateLimit: true,
+          label: "auth.users.get",
+          readsAttempted: 0,
+        }
+      );
+      profile = userSnap.exists ? (userSnap.data() as Record<string, unknown>) : null;
+    } catch (err) {
+      if (isFirestoreQuotaOrDeadlineError(err)) {
+        markRateLimitCircuitOpen("auth.users.get", 600);
+        const mapped = mapScanError(
+          err instanceof FirestoreRateLimitError
+            ? err
+            : new FirestoreRateLimitError(
+                err instanceof Error ? err.message : String(err),
+                { reads_attempted: 0, stage: "auth.users.get", label: "auth.users.get" }
+              )
+        );
+        res.status(mapped.httpStatus).json(mapped.body);
+        return;
+      }
+      throw err;
+    }
+
     const isAdmin =
       !!profile && profile.active === true && profile.role === "admin";
 
-    // Bootstrap opcional por allowlist de e-mails (sem flag tech_admin).
-    const allowlist = (process.env.DATA_ARCH_ADMIN_EMAILS || process.env.DATA_ARCH_TECH_ADMIN_EMAILS || "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    const allowlisted = !!email && allowlist.includes(email);
-
-    if (!isAdmin && !allowlisted) {
-      res.status(403).json({ error: "Acesso restrito a administradores." });
+    if (!isAdmin) {
+      res.status(403).json({
+        error: "Acesso restrito a administradores.",
+        hint: "Ou defina DATA_ARCH_ADMIN_EMAILS para autorizar sem ler users/{uid}.",
+      });
       return;
     }
 
@@ -204,6 +266,7 @@ async function requireAdminAsync(
         (typeof profile?.display_name === "string" ? profile.display_name : null) ||
         decoded.name ||
         null,
+      auth_source: "users_doc" as const,
     };
     setCachedAdminUser(uid, tokenFp, daUser);
     req.daUser = daUser;
@@ -211,13 +274,25 @@ async function requireAdminAsync(
   } catch (err: any) {
     const msg = err?.message || String(err);
     console.error("[data-architecture] auth error:", err);
-    // Cota/deadline Firestore na auth NÃO é 401 — era o bug do banner amarelo.
     if (isFirestoreQuotaOrDeadlineError(err)) {
-      const mapped = mapScanError(err);
+      markRateLimitCircuitOpen(
+        err instanceof FirestoreRateLimitError
+          ? err.stage || err.label || "auth"
+          : "auth",
+        600
+      );
+      const mapped = mapScanError(
+        err instanceof FirestoreRateLimitError
+          ? err
+          : new FirestoreRateLimitError(msg, {
+              reads_attempted: 0,
+              stage: "auth",
+              label: "auth",
+            })
+      );
       res.status(mapped.httpStatus).json(mapped.body);
       return;
     }
-    // Credencial Admin inválida (aspas no PEM, \\n quebrado, chave truncada) → 503 claro.
     if (
       /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key|PEM markers missing/i.test(
         msg
@@ -316,6 +391,9 @@ export function registerDataArchitectureRoutes(
         : undefined;
       // Spark: mode=collection é o caminho leve (sample 5, sem list/count).
       const collectionLight = mode === "collection";
+      const codeOnlyLight = mode === "code_only";
+      /** code_only + collection: zero da_* até depois do manifesto/reconcile. */
+      const deferCatalogIo = collectionLight || codeOnlyLight;
       const sampleSizePerCollection = Math.min(
         Number(req.body?.sampleSizePerCollection) || (collectionLight ? 5 : 12),
         collectionLight ? 5 : 15
@@ -373,7 +451,9 @@ export function registerDataArchitectureRoutes(
         return;
       }
 
-      if (!force) {
+      // code_only/collection: nunca probe da_* no gate (isso 429 com reads=0).
+      // Só full (e force=false) consulta runs/entities — UI atual sempre manda force=true.
+      if (!force && mode === "full") {
         const recentRuns = await listRecentScanRuns(admin, 20);
         const entityProbe = await withFirestoreRetry(
           () => admin.catalogCollection("da_entities").limit(1).get(),
@@ -442,11 +522,29 @@ export function registerDataArchitectureRoutes(
         return;
       }
 
+      // Circuit: não iniciar scan (nem writeScanRun) se taxa já aberta.
+      if (isRateLimitCircuitOpen()) {
+        const retry = rateLimitCircuitRemainingSeconds();
+        res.status(429).json({
+          error: `Limite de taxa ativo (circuit). Aguarde ~${Math.max(5, Math.ceil(retry / 60))}–10 minutos.`,
+          code: "FIRESTORE_RATE_LIMITED",
+          stage: "scan.circuit",
+          failing_op: "scan.circuit",
+          reads_attempted: 0,
+          retry_after_seconds: retry,
+        });
+        return;
+      }
+
       let readsAttempted = 0;
       try {
-        await writeScanRun(admin, runBase);
+        // Collection/code_only: ZERO da_* antes do manifesto+reconcile (nem writeScanRun).
+        // Full: ainda registra run "running" (1 write) antes do sample.
+        if (!deferCatalogIo) {
+          await writeScanRun(admin, runBase);
+        }
 
-        // Sample ANTES de reler catálogo — no Spark o load paralelo estourava a taxa.
+        // Sample ANTES de qualquer load de catálogo (só full/collection).
         let observation = null;
         if (mode === "full" || mode === "collection") {
           observation = await inspectFirestoreStructure(admin.db, popiArchitectureConfig, {
@@ -465,23 +563,21 @@ export function registerDataArchitectureRoutes(
           readsAttempted = observation.reads_consumed;
         }
 
-        const existing =
-          mode === "code_only"
-            ? {
-                entities: [],
-                fields: [],
-                relationships: [],
-                usages: [],
-                dependencies: [],
-                issues: [],
-              }
-            : collectionLight
-              ? await loadExistingCatalogSlim(admin.db)
-              : await loadExistingCatalog(admin.db);
+        // code_only/collection: manifesto + reconcile em memória (sem reler da_*).
+        // Full: carrega catálogo serial após o sample.
+        const emptyExisting = {
+          entities: [] as Awaited<ReturnType<typeof loadExistingCatalog>>["entities"],
+          fields: [] as Awaited<ReturnType<typeof loadExistingCatalog>>["fields"],
+          relationships: [] as Awaited<ReturnType<typeof loadExistingCatalog>>["relationships"],
+          usages: [] as Awaited<ReturnType<typeof loadExistingCatalog>>["usages"],
+          dependencies: [] as Awaited<ReturnType<typeof loadExistingCatalog>>["dependencies"],
+          issues: [] as Awaited<ReturnType<typeof loadExistingCatalog>>["issues"],
+        };
+        const existing = deferCatalogIo
+          ? emptyExisting
+          : await loadExistingCatalog(admin.db);
 
-        // Para code_only ainda carregamos existing para preservar manual se já houver catálogo
-        const existingForMerge =
-          mode === "code_only" ? await loadExistingCatalogSlim(admin.db) : existing;
+        const existingForMerge = existing;
 
         const reconciled = reconcileCatalog({
           config: popiArchitectureConfig,
@@ -533,6 +629,7 @@ export function registerDataArchitectureRoutes(
               existingIssues: existingForMerge.issues,
             });
 
+        // Só agora writes: collection = entities/fields; code_only = catálogo completo sem selects.
         const upserted = await upsertCatalogDocuments(
           admin,
           entitiesForUpsert,
@@ -544,10 +641,19 @@ export function registerDataArchitectureRoutes(
           collectionLight
             ? {
                 entitiesAndFieldsOnly: true,
-                knownEntityIds: new Set(existingForMerge.entities.map((e) => e.id)),
-                knownFieldIds: new Set(existingForMerge.fields.map((f) => f.id)),
+                skipExistingLookups: true,
+                knownEntityIds: new Set(),
+                knownFieldIds: new Set(),
+                commitDelayMs: 400,
               }
-            : undefined
+            : codeOnlyLight
+              ? {
+                  skipExistingLookups: true,
+                  knownEntityIds: new Set(),
+                  knownFieldIds: new Set(),
+                  commitDelayMs: 600,
+                }
+              : undefined
         );
 
         const finishedAt = new Date().toISOString();

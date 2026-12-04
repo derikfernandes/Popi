@@ -29,7 +29,8 @@
     "test:da-manual-sync": "tsx scripts/test-da-manual-sync.mts",
     "test:da-pause-quota": "tsx scripts/test-da-pause-quota.mts",
     "test:da-spark-rate": "tsx scripts/test-da-spark-rate.mts",
-    "test:da-collection-light": "tsx scripts/test-da-collection-light.mts"
+    "test:da-collection-light": "tsx scripts/test-da-collection-light.mts",
+    "test:da-auth-rate-first": "tsx scripts/test-da-auth-rate-first.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

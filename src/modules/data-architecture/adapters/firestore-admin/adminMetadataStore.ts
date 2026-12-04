@@ -88,6 +88,10 @@ export async function upsertCatalogDocuments(
     knownFieldIds?: Set<string>;
     /** Não upsert lineage/issues (mode collection leve). */
     entitiesAndFieldsOnly?: boolean;
+    /** Zero reads de ids (code_only / collection): não faz select() em da_*. */
+    skipExistingLookups?: boolean;
+    /** Pace Spark entre commits de batch. */
+    commitDelayMs?: number;
   }
 ): Promise<{
   entities_upserted: number;
@@ -98,26 +102,37 @@ export async function upsertCatalogDocuments(
   issues_upserted: number;
 }> {
   const entitiesAndFieldsOnly = options?.entitiesAndFieldsOnly === true;
+  const skipExistingLookups = options?.skipExistingLookups === true;
+  const commitDelayMs = Math.max(0, options?.commitDelayMs ?? 0);
   const existingEntityIds =
     options?.knownEntityIds ??
-    new Set(
-      (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
-    );
+    (skipExistingLookups
+      ? new Set<string>()
+      : new Set(
+          (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
+        ));
   const existingFieldIds =
     options?.knownFieldIds ??
-    new Set(
-      (await admin.db.collection("da_fields").select().get()).docs.map((d) => d.id)
-    );
-  const existingRelIds = entitiesAndFieldsOnly
-    ? new Set<string>()
-    : new Set(
-        (await admin.db.collection("da_relationships").select().get()).docs.map((d) => d.id)
-      );
-  const existingIssueIds = entitiesAndFieldsOnly
-    ? new Set<string>()
-    : new Set(
-        (await admin.db.collection("da_issues").select().get()).docs.map((d) => d.id)
-      );
+    (skipExistingLookups
+      ? new Set<string>()
+      : new Set(
+          (await admin.db.collection("da_fields").select().get()).docs.map((d) => d.id)
+        ));
+  const existingRelIds =
+    entitiesAndFieldsOnly || skipExistingLookups
+      ? new Set<string>()
+      : new Set(
+          (await admin.db.collection("da_relationships").select().get()).docs.map((d) => d.id)
+        );
+  const existingIssueIds =
+    entitiesAndFieldsOnly || skipExistingLookups
+      ? new Set<string>()
+      : new Set(
+          (await admin.db.collection("da_issues").select().get()).docs.map((d) => d.id)
+        );
+
+  // Sem lookup: merge sem sobrescrever `manual` (preserva curadoria).
+  const stripManualAlways = entitiesAndFieldsOnly || skipExistingLookups;
 
   let entities_upserted = 0;
   let fields_upserted = 0;
@@ -133,11 +148,17 @@ export async function upsertCatalogDocuments(
     await batch.commit();
     batch = admin.createGuardedBatch();
     ops = 0;
+    if (commitDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, commitDelayMs));
+    }
   };
 
   for (const entity of entities) {
     const ref = admin.catalogCollection("da_entities").doc(entity.id);
-    if (existingEntityIds.has(entity.id)) {
+    // collection/code_only light: nunca escreve manual (preserva curadoria).
+    const stripManual =
+      stripManualAlways || existingEntityIds.has(entity.id);
+    if (stripManual) {
       const { manual: _m, ...rest } = entity;
       batch.set(
         ref,
@@ -164,7 +185,9 @@ export async function upsertCatalogDocuments(
 
   for (const field of fields) {
     const ref = admin.catalogCollection("da_fields").doc(field.id);
-    if (existingFieldIds.has(field.id)) {
+    const stripManual =
+      stripManualAlways || existingFieldIds.has(field.id);
+    if (stripManual) {
       const { manual: _m, ...rest } = field;
       batch.set(
         ref,
@@ -190,7 +213,7 @@ export async function upsertCatalogDocuments(
 
   if (!entitiesAndFieldsOnly) for (const rel of relationships) {
     const ref = admin.catalogCollection("da_relationships").doc(rel.id);
-    if (existingRelIds.has(rel.id)) {
+    if (stripManualAlways || existingRelIds.has(rel.id)) {
       const { manual: _m, ...rest } = rel;
       batch.set(
         ref,
@@ -232,7 +255,7 @@ export async function upsertCatalogDocuments(
 
   if (!entitiesAndFieldsOnly) for (const issue of issues) {
     const ref = admin.catalogCollection("da_issues").doc(issue.id);
-    if (existingIssueIds.has(issue.id)) {
+    if (stripManualAlways || existingIssueIds.has(issue.id)) {
       const { manual: _m, ai_suggested: _a, ...rest } = issue;
       batch.set(
         ref,

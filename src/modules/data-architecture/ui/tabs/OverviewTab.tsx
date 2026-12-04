@@ -71,8 +71,9 @@ function ErrorBanner({ error }: { error: string }) {
         <span className="block">{error}</span>
         {rateLimit ? (
           <span className="block text-[11px] text-orange-800/80">
-            Limite de taxa (não cota diária). Aguarde 5–10 minutos sem novos scans;
-            depois use só “Uma coleção” (sample mínimo, sem list/count).
+            Taxa bloqueando login admin (não cota diária). Se reads_attempted=0 /
+            stage auth.*, o 429 veio antes do manifesto — aguarde 5–10 min e
+            configure DATA_ARCH_ADMIN_EMAILS.
           </span>
         ) : null}
       </div>

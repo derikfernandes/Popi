@@ -70,7 +70,12 @@ async function run() {
   clearAdminAuthCache();
   const fp = tokenFingerprint("abcdefghijklmnopXXXXXXXXtokenend");
   assert.equal(getCachedAdminUser("u1", fp), null);
-  setCachedAdminUser("u1", fp, { uid: "u1", email: "a@x.com", display_name: "A" });
+  setCachedAdminUser("u1", fp, {
+    uid: "u1",
+    email: "a@x.com",
+    display_name: "A",
+    auth_source: "allowlist",
+  });
   assert.equal(getCachedAdminUser("u1", fp)?.email, "a@x.com");
   assert.equal(getCachedAdminUser("u1", "other"), null);
 
@@ -87,8 +92,10 @@ async function run() {
   console.log("5. API collection light defaults...");
   const api = read("api/dataArchitecture.ts");
   assert.match(api, /collectionLight/);
-  assert.match(api, /loadExistingCatalogSlim/);
+  assert.match(api, /deferCatalogIo/);
+  assert.doesNotMatch(api, /loadExistingCatalogSlim/);
   assert.match(api, /entitiesAndFieldsOnly/);
+  assert.match(api, /skipExistingLookups/);
   assert.match(api, /getCachedAdminUser/);
   assert.match(api, /sampleSizePerCollection\) \|\| \(collectionLight \? 5/);
   assert.match(api, /reads_attempted/);
@@ -99,14 +106,16 @@ async function run() {
     "src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.ts"
   );
   assert.match(store, /loadExistingCatalogSlim/);
+  assert.match(store, /skipExistingLookups/);
   assert.doesNotMatch(
     store.slice(store.indexOf("export async function loadExistingCatalog")),
     /Promise\.all\(\[\s*loadAll/
   );
 
-  console.log("7. UI 5–10 min...");
+  console.log("7. UI 5–10 min + auth stage...");
   const overview = read("src/modules/data-architecture/ui/tabs/OverviewTab.tsx");
-  assert.match(overview, /5–10 minutos/);
+  assert.match(overview, /5–10 min/);
+  assert.match(overview, /reads_attempted=0|DATA_ARCH_ADMIN_EMAILS|login admin/);
 
   console.log("\n✅ test-da-collection-light: ok.");
 }

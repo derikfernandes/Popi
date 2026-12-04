@@ -29,8 +29,8 @@ async function run() {
     assert.equal(q.httpStatus, 429);
     assert.equal(q.body.code, "FIRESTORE_RATE_LIMITED");
     assert.match(q.body.error, /limite de taxa/i);
-    assert.match(q.body.error, /não é a cota diária|cota diária/i);
-    assert.match(String(q.body.hint), /Spark|taxa/i);
+    assert.match(q.body.error, /não é a cota diária|cota diária|antes do sample/i);
+    assert.match(String(q.body.hint), /users\/\{uid\}|DATA_ARCH_ADMIN_EMAILS|Spark|taxa/i);
     assert.ok((q.body.retry_after_seconds ?? 0) >= 300);
   }
   assert.equal(
