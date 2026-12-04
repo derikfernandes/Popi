@@ -12,6 +12,7 @@ import RelationshipGraphTab from "../tabs/RelationshipGraphTab";
 import RelationshipMatrixTab from "../tabs/RelationshipMatrixTab";
 import LineageImpactTab from "../tabs/LineageImpactTab";
 import DiagnosticsTab from "../tabs/DiagnosticsTab";
+import HistoryEvolutionTab from "../tabs/HistoryEvolutionTab";
 
 const TAB_LABELS: Record<DataArchitectureTabId, string> = {
   overview: "Overview",
@@ -96,20 +97,6 @@ export default function DataArchitectureShell({
             {TAB_LABELS[tab]}
           </button>
         ))}
-        {/* Abas futuras visíveis como desabilitadas para orientar o roadmap */}
-        {(["history"] as DataArchitectureTabId[])
-          .filter((t) => !enabledTabs.includes(t))
-          .map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              disabled
-              title="Disponível em fases seguintes"
-              className="px-3 py-2 text-xs font-bold text-slate-300 whitespace-nowrap cursor-not-allowed"
-            >
-              {TAB_LABELS[tab]}
-            </button>
-          ))}
       </div>
 
       <div className="flex-1 min-h-0 flex gap-0 overflow-hidden">
@@ -125,6 +112,7 @@ export default function DataArchitectureShell({
               {activeTab === "matrix" && <RelationshipMatrixTab />}
               {activeTab === "lineage" && <LineageImpactTab />}
               {activeTab === "diagnostics" && <DiagnosticsTab />}
+              {activeTab === "history" && <HistoryEvolutionTab />}
             </>
           )}
         </div>

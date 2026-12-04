@@ -218,4 +218,23 @@ export async function triggerSemanticEnrichment(
   return res.json();
 }
 
+export async function triggerArchitectureSnapshot(
+  idToken: string,
+  body: { label?: string } = {}
+): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/data-architecture/snapshot", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new Error((payload as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
 export { computeCatalogOverview };

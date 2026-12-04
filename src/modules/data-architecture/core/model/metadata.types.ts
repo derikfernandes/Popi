@@ -205,14 +205,20 @@ export interface CatalogState {
   loadedAt: string;
 }
 
-/** Resumo leve de snapshot (payload completo em da_snapshots / chunks). */
+/** Snapshot versionado (payload estrutural embutido; chunks se > ~700KB). */
 export interface DaSnapshotSummary {
   id: string;
   version: number;
   created_at: string;
   created_by?: string | null;
+  created_by_email?: string | null;
   label?: string | null;
   metrics?: Record<string, number> | null;
+  /** Diff em relação ao snapshot anterior (quando publicado). */
+  diff_from_previous?: Record<string, unknown> | null;
+  /** Payload estrutural compacto (sem valores de negócio). */
+  payload?: unknown;
+  chunked?: boolean;
 }
 
 export interface CatalogOverviewMetrics {

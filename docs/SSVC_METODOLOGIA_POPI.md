@@ -37,6 +37,7 @@ Sem QA, não concluir.
 
 | Skill | Uso |
 |---|---|
+| data-architecture-guardian | Governar mudanças estruturais de dados (coleções, campos, rules, APIs) e manter o catálogo vivo. |
 | popi-generator | Gerar POPI completo. |
 | popi-editor | Editar POPI a qualquer momento. |
 | popi-classifier | Categorizar rotina e melhorias. |

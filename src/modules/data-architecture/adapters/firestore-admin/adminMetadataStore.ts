@@ -226,3 +226,110 @@ export async function writeScanRun(
   const ref = admin.catalogCollection("da_scan_runs").doc(run.id);
   await admin.guardedSet(ref, run as unknown as Record<string, unknown>, { merge: true });
 }
+
+const SNAPSHOT_INLINE_LIMIT = 700_000; // bytes approx (Firestore 1MB/doc)
+
+export async function writeArchitectureSnapshot(
+  admin: GuardedAdminHandles,
+  snapshot: {
+    id: string;
+    version: number;
+    created_at: string;
+    created_by?: string | null;
+    created_by_email?: string | null;
+    label?: string | null;
+    metrics?: Record<string, number> | null;
+    diff_from_previous?: Record<string, unknown> | null;
+    payload: Record<string, unknown>;
+  }
+): Promise<{ id: string; chunked: boolean }> {
+  const ref = admin.catalogCollection("da_snapshots").doc(snapshot.id);
+  const payloadJson = JSON.stringify(snapshot.payload);
+  const chunked = payloadJson.length > SNAPSHOT_INLINE_LIMIT;
+
+  if (!chunked) {
+    await admin.guardedSet(
+      ref,
+      {
+        id: snapshot.id,
+        version: snapshot.version,
+        created_at: snapshot.created_at,
+        created_by: snapshot.created_by ?? null,
+        created_by_email: snapshot.created_by_email ?? null,
+        label: snapshot.label ?? null,
+        metrics: snapshot.metrics ?? null,
+        diff_from_previous: snapshot.diff_from_previous ?? null,
+        payload: snapshot.payload,
+        chunked: false,
+      },
+      { merge: true }
+    );
+    return { id: snapshot.id, chunked: false };
+  }
+
+  // Payload grande: metadados no doc + chunks
+  const chunkSize = 400_000;
+  const chunks: string[] = [];
+  for (let i = 0; i < payloadJson.length; i += chunkSize) {
+    chunks.push(payloadJson.slice(i, i + chunkSize));
+  }
+  await admin.guardedSet(
+    ref,
+    {
+      id: snapshot.id,
+      version: snapshot.version,
+      created_at: snapshot.created_at,
+      created_by: snapshot.created_by ?? null,
+      created_by_email: snapshot.created_by_email ?? null,
+      label: snapshot.label ?? null,
+      metrics: snapshot.metrics ?? null,
+      diff_from_previous: snapshot.diff_from_previous ?? null,
+      chunked: true,
+      chunk_count: chunks.length,
+    },
+    { merge: true }
+  );
+  let batch = admin.createGuardedBatch();
+  let ops = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const chunkRef = ref.collection("chunks").doc(String(i));
+    batch.set(chunkRef, { index: i, data: chunks[i] });
+    ops += 1;
+    if (ops >= 400) {
+      await batch.commit();
+      batch = admin.createGuardedBatch();
+      ops = 0;
+    }
+  }
+  if (ops > 0) await batch.commit();
+  return { id: snapshot.id, chunked: true };
+}
+
+export async function listSnapshotSummaries(
+  db: Firestore
+): Promise<
+  Array<{
+    id: string;
+    version: number;
+    created_at: string;
+    label?: string | null;
+    metrics?: Record<string, number> | null;
+    payload?: Record<string, unknown> | null;
+    chunked?: boolean;
+  }>
+> {
+  assertCatalogCollectionPath("da_snapshots");
+  const snap = await db.collection("da_snapshots").orderBy("version", "desc").limit(50).get();
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      version: Number(data.version) || 0,
+      created_at: String(data.created_at || ""),
+      label: (data.label as string | null) ?? null,
+      metrics: (data.metrics as Record<string, number> | null) ?? null,
+      payload: data.chunked ? null : ((data.payload as Record<string, unknown>) ?? null),
+      chunked: !!data.chunked,
+    };
+  });
+}
