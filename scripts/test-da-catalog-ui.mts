@@ -49,7 +49,7 @@ async function run() {
   assert.equal(canManageDataArchitecture(admin), true);
   assert.equal(canManageDataArchitecture(user), false);
 
-  console.log("2. Árvore Domínio -> Coleção -> Subcoleção -> Campo...");
+  console.log("2. Catálogo: flat default + domínio opcional; subcoleções no overview...");
   const manifest: StaticCodeManifest = {
     schemaVersion: "1.0.0",
     gitCommitSha: "test",
@@ -175,7 +175,7 @@ async function run() {
   });
 
   const labels = buildTreeLabels(reconciled.entities, reconciled.fields);
-  assert.ok(labels.includes("Mapeamento"), "domínio Mapeamento");
+  assert.ok(labels.includes("Mapeamento"), "domínio Mapeamento (dados)");
   assert.ok(labels.includes("popis"), "coleção popis");
   assert.ok(labels.includes("inputs"), "subcoleção inputs");
   assert.ok(
@@ -186,6 +186,20 @@ async function run() {
     reconciled.fields.some((f) => f.field_path.includes("atividade") || f.field_path === "passo"),
     "objeto/atributo aninhado"
   );
+
+  // Flat (default OFF): coleções/subs/campos sem exigir nó de domínio na raiz
+  const flatRoots = reconciled.entities
+    .filter((e) => e.kind === "collection")
+    .map((e) => e.name);
+  assert.ok(flatRoots.includes("popis"), "lista flat inclui coleção popis");
+  const subList = reconciled.entities
+    .filter((e) => e.kind === "subcollection")
+    .slice()
+    .sort((a, b) =>
+      (a.collection_path || a.name).localeCompare(b.collection_path || b.name, "pt-BR")
+    );
+  assert.ok(subList.length >= 1, "lista de subcoleções para drawer");
+  assert.equal(subList[0]!.name, "inputs");
 
   console.log("3. Busca global sem acento...");
   const haystack = reconciled.entities

@@ -37,12 +37,16 @@ export default function MetadataDetailDrawer() {
     selectedFieldId,
     selectedRelationshipId,
     browsingCollections,
+    browsingSubcollections,
     collectionEntities,
+    subcollectionEntities,
     selectEntity,
     selectField,
     selectRelationship,
     closeCollectionsBrowser,
+    closeSubcollectionsBrowser,
     openCollectionsBrowser,
+    openSubcollectionsBrowser,
     saveEntityManual,
     saveFieldManual,
     reviewRelationship,
@@ -54,16 +58,21 @@ export default function MetadataDetailDrawer() {
   const relationship =
     catalog?.relationships?.find((r) => r.id === selectedRelationshipId) || null;
 
-  const open = browsingCollections || !!(entity || field || relationship);
+  const open =
+    browsingCollections ||
+    browsingSubcollections ||
+    !!(entity || field || relationship);
   if (!open) return null;
 
   const title = browsingCollections
     ? "Coleções"
-    : field
-      ? "Campo"
-      : relationship
-        ? "Relacionamento"
-        : "Entidade";
+    : browsingSubcollections
+      ? "Subcoleções"
+      : field
+        ? "Campo"
+        : relationship
+          ? "Relacionamento"
+          : "Entidade";
 
   return (
     <aside className="w-full lg:w-[380px] shrink-0 border-l border-slate-200 bg-white flex flex-col max-h-[calc(100vh-8rem)]">
@@ -77,6 +86,7 @@ export default function MetadataDetailDrawer() {
             selectEntity(null);
             selectRelationship(null);
             closeCollectionsBrowser();
+            closeSubcollectionsBrowser();
           }}
           aria-label="Fechar painel"
         >
@@ -86,8 +96,21 @@ export default function MetadataDetailDrawer() {
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {browsingCollections ? (
-          <CollectionsBrowser
-            collections={collectionEntities}
+          <EntityListBrowser
+            entities={collectionEntities}
+            emptyLabel="Nenhuma coleção no catálogo. Execute uma Análise Completa."
+            countLabel={(n) =>
+              `${n} coleção${n === 1 ? "" : "ões"} no catálogo. Clique para abrir o detalhe.`
+            }
+            onSelect={(id) => selectEntity(id)}
+          />
+        ) : browsingSubcollections ? (
+          <EntityListBrowser
+            entities={subcollectionEntities}
+            emptyLabel="Nenhuma subcoleção no catálogo. Execute uma Análise Completa."
+            countLabel={(n) =>
+              `${n} subcoleção${n === 1 ? "" : "ões"} no catálogo. Clique para abrir o detalhe.`
+            }
             onSelect={(id) => selectEntity(id)}
           />
         ) : field ? (
@@ -108,6 +131,14 @@ export default function MetadataDetailDrawer() {
               >
                 ← Voltar à lista de coleções
               </button>
+            ) : entity.kind === "subcollection" ? (
+              <button
+                type="button"
+                onClick={openSubcollectionsBrowser}
+                className="text-[11px] font-bold text-blue-600 hover:text-blue-700"
+              >
+                ← Voltar à lista de subcoleções
+              </button>
             ) : null}
             <EntityDetail entity={entity} onSave={saveEntityManual} />
           </div>
@@ -117,29 +148,26 @@ export default function MetadataDetailDrawer() {
   );
 }
 
-function CollectionsBrowser({
-  collections,
+function EntityListBrowser({
+  entities,
+  emptyLabel,
+  countLabel,
   onSelect,
 }: {
-  collections: DaEntityDoc[];
+  entities: DaEntityDoc[];
+  emptyLabel: string;
+  countLabel: (n: number) => string;
   onSelect: (id: string) => void;
 }) {
-  if (!collections.length) {
-    return (
-      <p className="text-xs text-slate-500">
-        Nenhuma coleção no catálogo. Execute uma Análise Completa.
-      </p>
-    );
+  if (!entities.length) {
+    return <p className="text-xs text-slate-500">{emptyLabel}</p>;
   }
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-slate-500">
-        {collections.length} coleção{collections.length === 1 ? "" : "ões"} no catálogo.
-        Clique para abrir o detalhe.
-      </p>
+      <p className="text-xs text-slate-500">{countLabel(entities.length)}</p>
       <ul className="space-y-1.5">
-        {collections.map((col) => (
+        {entities.map((col) => (
           <li key={col.id}>
             <button
               type="button"
