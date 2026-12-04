@@ -10,6 +10,7 @@ import CatalogExplorerTab from "../tabs/CatalogExplorerTab";
 import DataDictionaryTab from "../tabs/DataDictionaryTab";
 import RelationshipGraphTab from "../tabs/RelationshipGraphTab";
 import RelationshipMatrixTab from "../tabs/RelationshipMatrixTab";
+import LineageImpactTab from "../tabs/LineageImpactTab";
 
 const TAB_LABELS: Record<DataArchitectureTabId, string> = {
   overview: "Overview",
@@ -97,7 +98,6 @@ export default function DataArchitectureShell({
         {/* Abas futuras visíveis como desabilitadas para orientar o roadmap */}
         {(
           [
-            "lineage",
             "diagnostics",
             "history",
           ] as DataArchitectureTabId[]
@@ -127,6 +127,7 @@ export default function DataArchitectureShell({
               {activeTab === "dictionary" && <DataDictionaryTab />}
               {activeTab === "relationships" && <RelationshipGraphTab />}
               {activeTab === "matrix" && <RelationshipMatrixTab />}
+              {activeTab === "lineage" && <LineageImpactTab />}
             </>
           )}
         </div>
