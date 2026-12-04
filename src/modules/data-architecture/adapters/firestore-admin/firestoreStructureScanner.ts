@@ -191,6 +191,11 @@ export async function inspectFirestoreStructure(
     delayBetweenCollectionsMs?: number;
     /** Delay mínimo entre CADA leitura Firestore (ms). */
     delayBetweenReadsMs?: number;
+    /**
+     * Pausa ANTES da 1ª leitura (ms). Collection/Spark: evita bater taxa
+     * ainda quente no primeiro query.get().
+     */
+    preFirstReadDelayMs?: number;
     /** Pular aggregation count() (recomendado no Spark / mode collection). */
     skipCount?: boolean;
     /** Pular listCollections() quando targetCollections está definido. */
@@ -205,10 +210,14 @@ export async function inspectFirestoreStructure(
     hasTargets ? 5 : 15
   );
   const subParentSample = Math.max(options.subcollectionParentSample, 0);
-  const delayMs = Math.max(0, options.delayBetweenCollectionsMs ?? (hasTargets ? 1000 : 600));
+  const delayMs = Math.max(0, options.delayBetweenCollectionsMs ?? (hasTargets ? 1500 : 600));
   const readDelayMs = Math.max(
     0,
-    options.delayBetweenReadsMs ?? (hasTargets ? 1000 : 500)
+    options.delayBetweenReadsMs ?? (hasTargets ? 2000 : 500)
+  );
+  const preFirstReadDelayMs = Math.max(
+    0,
+    options.preFirstReadDelayMs ?? (hasTargets ? 3500 : 0)
   );
   const skipCount = options.skipCount ?? hasTargets;
   const skipListRoot =
@@ -216,11 +225,15 @@ export async function inspectFirestoreStructure(
   const signal = options.signal;
   let reads = 0;
   let lastReadAt = 0;
+  let didPreFirstDelay = false;
   const notes: string[] = [
     "Scan 100% serial (sem paralelismo entre coleções/subcoleções).",
   ];
   if (skipListRoot) notes.push("Sem listCollections raiz (só alvos).");
   if (skipCount) notes.push("Sem count() — total estimado pela amostra.");
+  if (preFirstReadDelayMs > 0) {
+    notes.push(`Pausa pré-sample ${preFirstReadDelayMs}ms (taxa Spark).`);
+  }
   const cursors_by_collection: Record<string, string> = {
     ...(options.cursorsByCollection || {}),
   };
@@ -238,26 +251,36 @@ export async function inspectFirestoreStructure(
   /** Pace + fail-fast em taxa: uma operação Firestore por vez. */
   const paced = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
     throwIfCancelled();
-    if (lastReadAt > 0 && readDelayMs > 0) {
+    // 1ª op: pausa longa se taxa pode estar quente (collection / warm).
+    if (!didPreFirstDelay && preFirstReadDelayMs > 0) {
+      didPreFirstDelay = true;
+      const jitter = Math.floor(Math.random() * 400);
+      await sleep(preFirstReadDelayMs + jitter, signal);
+    } else if (lastReadAt > 0 && readDelayMs > 0) {
       const elapsed = Date.now() - lastReadAt;
       const need = readDelayMs + Math.floor(Math.random() * 200);
       if (elapsed < need) await sleep(need - elapsed, signal);
     }
+    // Conta a tentativa ANTES do round-trip — se RESOURCE_EXHAUSTED na 1ª
+    // query, reads_attempted não pode ficar 0 (senão o hint parece auth).
+    const attempted = reads + 1;
     try {
       const result = await withFirestoreRetry(fn, {
         signal,
         label,
         failFastOnRateLimit: true,
         maxAttempts: 1,
-        readsAttempted: reads,
+        readsAttempted: attempted,
       });
       lastReadAt = Date.now();
       return result;
     } catch (err) {
       if (err instanceof FirestoreRateLimitError) {
+        const stage = err.stage || err.label || label;
         throw new FirestoreRateLimitError(err.message, {
-          reads_attempted: reads,
-          label: err.label || label,
+          reads_attempted: Math.max(err.reads_attempted, attempted),
+          label: stage,
+          stage,
           cause: err,
         });
       }

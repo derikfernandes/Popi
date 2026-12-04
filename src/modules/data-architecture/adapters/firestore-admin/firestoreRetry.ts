@@ -3,6 +3,7 @@
  * No Spark, RESOURCE_EXHAUSTED = limite de TAXA — retries agressivos pioram.
  * Preferir fail-fast + aguardar 5–10 min.
  */
+import { markRateLimitCircuitOpen } from "./rateLimitCircuit.js";
 
 export class ScanCancelledError extends Error {
   readonly code = "SCAN_CANCELLED";
@@ -17,14 +18,22 @@ export class FirestoreRateLimitError extends Error {
   readonly code = "FIRESTORE_RATE_LIMITED";
   readonly reads_attempted: number;
   readonly label?: string;
+  /** Estágio do path: auth.users.get | auth.circuit | scan.sample | … */
+  readonly stage?: string;
   constructor(
     message: string,
-    options?: { reads_attempted?: number; label?: string; cause?: unknown }
+    options?: {
+      reads_attempted?: number;
+      label?: string;
+      stage?: string;
+      cause?: unknown;
+    }
   ) {
     super(message);
     this.name = "FirestoreRateLimitError";
     this.reads_attempted = options?.reads_attempted ?? 0;
     this.label = options?.label;
+    this.stage = options?.stage ?? options?.label;
     if (options?.cause !== undefined) {
       (this as Error & { cause?: unknown }).cause = options.cause;
     }
@@ -127,11 +136,14 @@ export async function withFirestoreRetry<T>(
       if (err instanceof ScanCancelledError) throw err;
 
       if (isFirestoreQuotaError(err)) {
+        const stage = options?.label || "firestore";
+        markRateLimitCircuitOpen(stage, 600);
         const wrapped = new FirestoreRateLimitError(
           err instanceof Error ? err.message : String(err),
           {
             reads_attempted: options?.readsAttempted ?? 0,
             label: options?.label,
+            stage,
             cause: err,
           }
         );

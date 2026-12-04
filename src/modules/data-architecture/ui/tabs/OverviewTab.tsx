@@ -71,8 +71,9 @@ function ErrorBanner({ error }: { error: string }) {
         <span className="block">{error}</span>
         {rateLimit ? (
           <span className="block text-[11px] text-orange-800/80">
-            Limite de taxa (não cota diária). Aguarde 5–10 minutos sem novos scans;
-            depois use só “Uma coleção” (sample mínimo, sem list/count).
+            Taxa Spark (não cota diária). stage auth.* = allowlist/e-mail do
+            token; stage sample:NOME = allowlist ok, 1ª query de negócio
+            esgotou — aguarde 5–10 min. Secret nova exige redeploy.
           </span>
         ) : null}
       </div>
