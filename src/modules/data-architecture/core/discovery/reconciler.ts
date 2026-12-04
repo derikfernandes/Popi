@@ -13,6 +13,7 @@ import type {
   StructuralKind,
   TechnicalEvidence,
 } from "../model/metadata.types.js";
+import { sanitizeEvidences } from "../model/sanitizeEvidence.js";
 import {
   entityIdForApiRoute,
   entityIdForCollection,
@@ -155,9 +156,10 @@ function upsertEntity(map: Map<string, DaEntityDoc>, entity: DaEntityDoc): void 
 
 function mergeEvidences(a: TechnicalEvidence[], b: TechnicalEvidence[]): TechnicalEvidence[] {
   const key = (e: TechnicalEvidence) => `${e.kind}|${e.path || ""}|${e.line || ""}|${e.detail}`;
-  const seen = new Set(a.map(key));
-  const out = [...a];
-  for (const e of b) {
+  const cleanedA = sanitizeEvidences(a);
+  const seen = new Set(cleanedA.map(key));
+  const out = [...cleanedA];
+  for (const e of sanitizeEvidences(b)) {
     const k = key(e);
     if (!seen.has(k)) {
       seen.add(k);
