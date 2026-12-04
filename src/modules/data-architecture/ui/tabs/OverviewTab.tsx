@@ -81,6 +81,7 @@ export default function OverviewTab() {
     catalog,
     error,
     openCollectionsBrowser,
+    openSubcollectionsBrowser,
   } = useDataArchitecture();
 
   if (!overview) {
@@ -176,7 +177,12 @@ export default function OverviewTab() {
           icon={Database}
           onClick={openCollectionsBrowser}
         />
-        <MetricCard label="Subcoleções" value={overview.subcollections} icon={Layers} />
+        <MetricCard
+          label="Subcoleções"
+          value={overview.subcollections}
+          icon={Layers}
+          onClick={openSubcollectionsBrowser}
+        />
         <MetricCard label="Campos" value={overview.fields} icon={FileText} />
         <MetricCard label="Entidades" value={overview.entities} icon={Activity} />
         <MetricCard

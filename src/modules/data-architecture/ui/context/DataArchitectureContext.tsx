@@ -64,6 +64,10 @@ export interface DataArchitectureContextValue {
   browsingCollections: boolean;
   openCollectionsBrowser: () => void;
   closeCollectionsBrowser: () => void;
+  /** Painel direito listando subcoleções (MetricCard Subcoleções). */
+  browsingSubcollections: boolean;
+  openSubcollectionsBrowser: () => void;
+  closeSubcollectionsBrowser: () => void;
   selectEntity: (id: string | null) => void;
   selectField: (id: string | null) => void;
   selectRelationship: (id: string | null) => void;
@@ -82,6 +86,7 @@ export interface DataArchitectureContextValue {
   filteredRelationships: DaRelationshipDoc[];
   filteredIssues: DaIssueDoc[];
   collectionEntities: DaEntityDoc[];
+  subcollectionEntities: DaEntityDoc[];
   enabledTabs: DataArchitectureTabId[];
 }
 
@@ -132,6 +137,7 @@ export function DataArchitectureProvider({
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
   const [browsingCollections, setBrowsingCollections] = useState(false);
+  const [browsingSubcollections, setBrowsingSubcollections] = useState(false);
 
   const scanningRef = useRef(false);
   const scanAbortRef = useRef<AbortController | null>(null);
@@ -281,6 +287,7 @@ export function DataArchitectureProvider({
     setSelectedFieldId(null);
     setSelectedRelationshipId(null);
     setSelectedEntityId(null);
+    setBrowsingSubcollections(false);
     setBrowsingCollections(true);
   }, []);
 
@@ -288,11 +295,26 @@ export function DataArchitectureProvider({
     setBrowsingCollections(false);
   }, []);
 
+  const openSubcollectionsBrowser = useCallback(() => {
+    setSelectedFieldId(null);
+    setSelectedRelationshipId(null);
+    setSelectedEntityId(null);
+    setBrowsingCollections(false);
+    setBrowsingSubcollections(true);
+  }, []);
+
+  const closeSubcollectionsBrowser = useCallback(() => {
+    setBrowsingSubcollections(false);
+  }, []);
+
   const selectEntity = useCallback((id: string | null) => {
     setSelectedEntityId(id);
     setSelectedFieldId(null);
     setSelectedRelationshipId(null);
-    if (id) setBrowsingCollections(false);
+    if (id) {
+      setBrowsingCollections(false);
+      setBrowsingSubcollections(false);
+    }
   }, []);
 
   const selectField = useCallback((id: string | null) => {
@@ -300,6 +322,7 @@ export function DataArchitectureProvider({
     if (id) {
       setSelectedRelationshipId(null);
       setBrowsingCollections(false);
+      setBrowsingSubcollections(false);
     }
   }, []);
 
@@ -309,6 +332,7 @@ export function DataArchitectureProvider({
       setSelectedEntityId(null);
       setSelectedFieldId(null);
       setBrowsingCollections(false);
+      setBrowsingSubcollections(false);
     }
   }, []);
 
@@ -321,6 +345,16 @@ export function DataArchitectureProvider({
     if (!catalog) return [];
     return catalog.entities
       .filter((e) => e.kind === "collection")
+      .slice()
+      .sort((a, b) =>
+        (a.collection_path || a.name).localeCompare(b.collection_path || b.name, "pt-BR")
+      );
+  }, [catalog]);
+
+  const subcollectionEntities = useMemo(() => {
+    if (!catalog) return [];
+    return catalog.entities
+      .filter((e) => e.kind === "subcollection")
       .slice()
       .sort((a, b) =>
         (a.collection_path || a.name).localeCompare(b.collection_path || b.name, "pt-BR")
@@ -386,6 +420,9 @@ export function DataArchitectureProvider({
     browsingCollections,
     openCollectionsBrowser,
     closeCollectionsBrowser,
+    browsingSubcollections,
+    openSubcollectionsBrowser,
+    closeSubcollectionsBrowser,
     selectEntity,
     selectField,
     selectRelationship,
@@ -403,6 +440,7 @@ export function DataArchitectureProvider({
     filteredRelationships,
     filteredIssues,
     collectionEntities,
+    subcollectionEntities,
     enabledTabs,
   };
 
