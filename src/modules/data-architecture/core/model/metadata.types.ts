@@ -1,8 +1,8 @@
 /** Tipos de metadados do catálogo Data Architecture (núcleo agnóstico). */
 
-import type { DaIssueDoc } from "./diagnostics.types";
-import type { DaDependencyDoc, DaUsageDoc } from "./lineage.types";
-import type { DaRelationshipDoc } from "./relationships.types";
+import type { DaIssueDoc } from "./diagnostics.types.js";
+import type { DaDependencyDoc, DaUsageDoc } from "./lineage.types.js";
+import type { DaRelationshipDoc } from "./relationships.types.js";
 
 export type EvidenceClassification =
   | "confirmed_code"

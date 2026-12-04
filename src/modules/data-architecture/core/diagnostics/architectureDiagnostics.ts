@@ -2,18 +2,18 @@
  * Motor de diagnóstico arquitetural — 13 detectores determinísticos (§3.7).
  * Não altera dados de negócio; apenas gera issues de metadados.
  */
-import type { ProjectArchitectureConfig } from "../ports/config.port";
-import type { DaDependencyDoc, DaUsageDoc } from "../model/lineage.types";
-import type { DaEntityDoc, DaFieldDoc, TechnicalEvidence } from "../model/metadata.types";
-import type { DaRelationshipDoc } from "../model/relationships.types";
+import type { ProjectArchitectureConfig } from "../ports/config.port.js";
+import type { DaDependencyDoc, DaUsageDoc } from "../model/lineage.types.js";
+import type { DaEntityDoc, DaFieldDoc, TechnicalEvidence } from "../model/metadata.types.js";
+import type { DaRelationshipDoc } from "../model/relationships.types.js";
 import type {
   DaIssueDoc,
   DiagnosticCategory,
   DiagnosticDetectorCode,
   DiagnosticSeverity,
-} from "../model/diagnostics.types";
-import { issueId } from "../model/stableIds";
-import { isFieldDocumented } from "../discovery/coverageCalculator";
+} from "../model/diagnostics.types.js";
+import { issueId } from "../model/stableIds.js";
+import { isFieldDocumented } from "../discovery/coverageCalculator.js";
 
 export interface DiagnosticsInput {
   config: ProjectArchitectureConfig;

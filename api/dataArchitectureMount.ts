@@ -3,8 +3,9 @@
  * Mantém o cold start de api/index.ts livre de firebase-admin e da árvore DA.
  * Falha de import → JSON 503 (nunca FUNCTION_INVOCATION_FAILED text/plain).
  *
- * Importante: este arquivo NÃO deve importar `./dataArchitecture` estaticamente
- * (nem `import type` se o emit não apagar) — só `import()` dinâmico.
+ * Em produção/Vercel carrega `dataArchitecture.bundled.js` (esbuild), que embute
+ * src/modules/data-architecture e evita ERR_MODULE_NOT_FOUND de imports ESM bare
+ * apontando para .ts em /var/task. Em dev, cai no fonte `dataArchitecture.js`.
  */
 import express, {
   type Express,
@@ -25,9 +26,31 @@ export interface DataArchitectureMountDeps {
 let routerPromise: Promise<Router> | null = null;
 let lastLoadError: string | null = null;
 
+async function importDataArchitectureModule(): Promise<{
+  registerDataArchitectureRoutes: (
+    router: Router,
+    deps?: DataArchitectureMountDeps
+  ) => void;
+}> {
+  try {
+    return await import("./dataArchitecture.bundled.js");
+  } catch (bundleErr: any) {
+    // Dev local (tsx) sem bundle ainda.
+    try {
+      return await import("./dataArchitecture.js");
+    } catch (srcErr: any) {
+      const detail = [
+        `bundled: ${bundleErr?.message || bundleErr}`,
+        `source: ${srcErr?.message || srcErr}`,
+      ].join(" | ");
+      throw new Error(detail);
+    }
+  }
+}
+
 function loadDaRouter(deps: DataArchitectureMountDeps): Promise<Router> {
   if (!routerPromise) {
-    routerPromise = import("./dataArchitecture.js")
+    routerPromise = importDataArchitectureModule()
       .then((mod) => {
         const router = express.Router();
         mod.registerDataArchitectureRoutes(router, deps);
@@ -61,10 +84,10 @@ export function mountDataArchitectureLazy(
         res.status(503).json({
           error:
             "Módulo Data Architecture falhou ao carregar no serverless (lazy import).",
-          detail: (lastLoadError || err?.message || String(err)).slice(0, 500),
+          detail: (lastLoadError || err?.message || String(err)).slice(0, 700),
           code: "DA_MODULE_LOAD_FAILED",
           hint:
-            "Crash no import de api/dataArchitecture ou firebase-admin — não no Express. Confira includeFiles e logs Vercel.",
+            "Em Vercel o build deve gerar api/dataArchitecture.bundled.js (npm run da:bundle-api). Sem o bundle, Node ESM não resolve .ts em /var/task.",
         });
       });
   });

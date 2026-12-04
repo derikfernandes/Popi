@@ -3,14 +3,14 @@ import {
   buildFieldContainmentEdges,
   buildFieldNodesForEntity,
   projectArchitectureSubgraph,
-} from "../../core/relationships/relationshipEngine";
+} from "../../core/relationships/relationshipEngine.js";
 import type {
   ArchitectureGraphEdge,
   ArchitectureGraphNode,
   ArchitectureRelationType,
-} from "../../core/model/relationships.types";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
-import ArchitectureGraphCanvas from "../components/ArchitectureGraphCanvas";
+} from "../../core/model/relationships.types.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
+import ArchitectureGraphCanvas from "../components/ArchitectureGraphCanvas.js";
 
 const RELATION_FILTERS: Array<{ id: ArchitectureRelationType | "all"; label: string }> = [
   { id: "all", label: "Todos" },

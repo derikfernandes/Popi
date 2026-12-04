@@ -2,21 +2,21 @@
  * Motor de relacionamentos arquiteturais.
  * Infere arestas a partir de entidades/campos/manifesto e projeta subgrafo LOD + BFS.
  */
-import type { ProjectArchitectureConfig } from "../ports/config.port";
-import type { StaticCodeManifest } from "../ports/codeAnalyzer.port";
+import type { ProjectArchitectureConfig } from "../ports/config.port.js";
+import type { StaticCodeManifest } from "../ports/codeAnalyzer.port.js";
 import type {
   DaEntityDoc,
   DaFieldDoc,
   EvidenceClassification,
   TechnicalEvidence,
-} from "../model/metadata.types";
+} from "../model/metadata.types.js";
 import {
   entityIdForApiRoute,
   entityIdForCollection,
   entityIdForDomain,
   entityIdForSubcollection,
   relationshipId,
-} from "../model/stableIds";
+} from "../model/stableIds.js";
 import type {
   ArchitectureGraphEdge,
   ArchitectureGraphNode,
@@ -26,7 +26,7 @@ import type {
   DaRelationshipDoc,
   ManualRelationshipMetadata,
   RelationCardinality,
-} from "../model/relationships.types";
+} from "../model/relationships.types.js";
 
 const DEFAULT_MANUAL: ManualRelationshipMetadata = {
   validation_status: "unreviewed",

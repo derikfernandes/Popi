@@ -2,14 +2,14 @@
  * Persistência incremental do catálogo em `da_*`, preservando `manual`.
  */
 import type { Firestore } from "firebase-admin/firestore";
-import type { DaEntityDoc, DaFieldDoc, DaScanRunDoc } from "../../core/model/metadata.types";
-import type { DaIssueDoc } from "../../core/model/diagnostics.types";
-import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types";
-import type { DaRelationshipDoc } from "../../core/model/relationships.types";
+import type { DaEntityDoc, DaFieldDoc, DaScanRunDoc } from "../../core/model/metadata.types.js";
+import type { DaIssueDoc } from "../../core/model/diagnostics.types.js";
+import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types.js";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types.js";
 import {
   assertCatalogCollectionPath,
   type GuardedAdminHandles,
-} from "./guardedAdminClient";
+} from "./guardedAdminClient.js";
 
 const BATCH_LIMIT = 400;
 

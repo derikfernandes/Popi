@@ -21,16 +21,16 @@ import type {
   GlossaryTermDoc,
   ManualEntityMetadata,
   ManualFieldMetadata,
-} from "../../core/model/metadata.types";
-import type { DaIssueDoc } from "../../core/model/diagnostics.types";
-import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types";
-import type { DaRelationshipDoc } from "../../core/model/relationships.types";
+} from "../../core/model/metadata.types.js";
+import type { DaIssueDoc } from "../../core/model/diagnostics.types.js";
+import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types.js";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types.js";
 import type {
   IssueReviewDecision,
   MetadataRepositoryPort,
   ReviewDecision,
-} from "../../core/ports/repository.port";
-import { computeCatalogOverview } from "../../core/discovery/coverageCalculator";
+} from "../../core/ports/repository.port.js";
+import { computeCatalogOverview } from "../../core/discovery/coverageCalculator.js";
 
 export class FirestoreMetadataClient implements MetadataRepositoryPort {
   constructor(private readonly db: Firestore) {}

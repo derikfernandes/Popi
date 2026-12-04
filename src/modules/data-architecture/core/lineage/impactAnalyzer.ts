@@ -1,8 +1,8 @@
 /**
  * Simula impacto de alteração/exclusão de campo, coleção, tipo ou endpoint.
  */
-import type { DaEntityDoc, DaFieldDoc } from "../model/metadata.types";
-import type { DaRelationshipDoc } from "../model/relationships.types";
+import type { DaEntityDoc, DaFieldDoc } from "../model/metadata.types.js";
+import type { DaRelationshipDoc } from "../model/relationships.types.js";
 import type {
   DaDependencyDoc,
   DaUsageDoc,
@@ -10,8 +10,8 @@ import type {
   ImpactChangeKind,
   ImpactItem,
   ImpactSeverity,
-} from "../model/lineage.types";
-import { buildLineageGraph } from "./lineageBuilder";
+} from "../model/lineage.types.js";
+import { buildLineageGraph } from "./lineageBuilder.js";
 
 function emptySeverityCounts(): Record<ImpactSeverity, number> {
   return { critical: 0, high: 0, medium: 0, low: 0, info: 0 };

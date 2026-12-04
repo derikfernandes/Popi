@@ -2,10 +2,10 @@
  * Exportações JSON / CSV / Markdown + resumo técnico para agentes (§6).
  * Nunca inclui valores de documentos de negócio.
  */
-import type { CatalogState, DaEntityDoc, DaFieldDoc } from "../model/metadata.types";
-import type { DaIssueDoc } from "../model/diagnostics.types";
-import { isFieldDocumented } from "../discovery/coverageCalculator";
-import type { ArchitectureSnapshotPayload, SnapshotDiffResult } from "./snapshotDiff";
+import type { CatalogState, DaEntityDoc, DaFieldDoc } from "../model/metadata.types.js";
+import type { DaIssueDoc } from "../model/diagnostics.types.js";
+import { isFieldDocumented } from "../discovery/coverageCalculator.js";
+import type { ArchitectureSnapshotPayload, SnapshotDiffResult } from "./snapshotDiff.js";
 
 export interface ExportBundle {
   json: string;

@@ -1,11 +1,11 @@
 import React, { useMemo } from "react";
-import { usePopiData } from "../../../../contexts/PopiDataContext";
-import { db } from "../../../../firebase";
-import { isAdminProfile } from "../../../../permissions";
-import { FirestoreMetadataClient } from "../../adapters/firestore-client/firestoreMetadataClient";
-import { DataArchitectureProvider } from "../../ui/context/DataArchitectureContext";
-import DataArchitectureShell from "../../ui/layout/DataArchitectureShell";
-import { popiArchitectureConfig } from "./popiArchitectureConfig";
+import { usePopiData } from "../../../../contexts/PopiDataContext.js";
+import { db } from "../../../../firebase.js";
+import { isAdminProfile } from "../../../../permissions.js";
+import { FirestoreMetadataClient } from "../../adapters/firestore-client/firestoreMetadataClient.js";
+import { DataArchitectureProvider } from "../../ui/context/DataArchitectureContext.js";
+import DataArchitectureShell from "../../ui/layout/DataArchitectureShell.js";
+import { popiArchitectureConfig } from "./popiArchitectureConfig.js";
 
 /**
  * Ponte POPi → módulo agnóstico Data Architecture.

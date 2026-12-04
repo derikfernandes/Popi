@@ -3,16 +3,16 @@ import { Database, RefreshCw, Search } from "lucide-react";
 import {
   useDataArchitecture,
   type DataArchitectureTabId,
-} from "../context/DataArchitectureContext";
-import MetadataDetailDrawer from "./MetadataDetailDrawer";
-import OverviewTab from "../tabs/OverviewTab";
-import CatalogExplorerTab from "../tabs/CatalogExplorerTab";
-import DataDictionaryTab from "../tabs/DataDictionaryTab";
-import RelationshipGraphTab from "../tabs/RelationshipGraphTab";
-import RelationshipMatrixTab from "../tabs/RelationshipMatrixTab";
-import LineageImpactTab from "../tabs/LineageImpactTab";
-import DiagnosticsTab from "../tabs/DiagnosticsTab";
-import HistoryEvolutionTab from "../tabs/HistoryEvolutionTab";
+} from "../context/DataArchitectureContext.js";
+import MetadataDetailDrawer from "./MetadataDetailDrawer.js";
+import OverviewTab from "../tabs/OverviewTab.js";
+import CatalogExplorerTab from "../tabs/CatalogExplorerTab.js";
+import DataDictionaryTab from "../tabs/DataDictionaryTab.js";
+import RelationshipGraphTab from "../tabs/RelationshipGraphTab.js";
+import RelationshipMatrixTab from "../tabs/RelationshipMatrixTab.js";
+import LineageImpactTab from "../tabs/LineageImpactTab.js";
+import DiagnosticsTab from "../tabs/DiagnosticsTab.js";
+import HistoryEvolutionTab from "../tabs/HistoryEvolutionTab.js";
 
 const TAB_LABELS: Record<DataArchitectureTabId, string> = {
   overview: "Overview",

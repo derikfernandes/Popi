@@ -2,16 +2,16 @@
  * Camada 3 — montagem de digest sanitizado e validação anti-alucinação da IA.
  * Zero valores de negócio / PII / secrets no payload.
  */
-import type { ProjectArchitectureConfig } from "../ports/config.port";
-import type { DaEntityDoc, DaFieldDoc, SensitivityClass } from "../model/metadata.types";
-import { isFieldDocumented } from "../discovery/coverageCalculator";
+import type { ProjectArchitectureConfig } from "../ports/config.port.js";
+import type { DaEntityDoc, DaFieldDoc, SensitivityClass } from "../model/metadata.types.js";
+import { isFieldDocumented } from "../discovery/coverageCalculator.js";
 import type {
   SanitizedArchitectureDigest,
   SemanticEquivalenceSuggestion,
   SemanticFieldSuggestion,
   SemanticGlossarySuggestion,
   SemanticSuggestionsResult,
-} from "../ports/semanticAi.port";
+} from "../ports/semanticAi.port.js";
 
 const SENSITIVITY_VALUES = new Set<SensitivityClass>([
   "public",

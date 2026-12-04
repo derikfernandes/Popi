@@ -6,13 +6,13 @@ import { Download, GitCompare, History } from "lucide-react";
 import {
   buildExportBundle,
   formatDiffMarkdown,
-} from "../../core/versioning/exporters";
+} from "../../core/versioning/exporters.js";
 import {
   buildSnapshotPayload,
   diffSnapshots,
   type ArchitectureSnapshotPayload,
-} from "../../core/versioning/snapshotDiff";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
+} from "../../core/versioning/snapshotDiff.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
 
 function downloadText(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });

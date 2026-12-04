@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
-import { isFieldDocumented } from "../../core/discovery/coverageCalculator";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
+import { isFieldDocumented } from "../../core/discovery/coverageCalculator.js";
 
 export default function DataDictionaryTab() {
   const { filteredFields, selectField, selectEntity, selectedFieldId } =

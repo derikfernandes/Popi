@@ -12,9 +12,9 @@ import {
 import type {
   DaIssueDoc,
   DiagnosticSeverity,
-} from "../../core/model/diagnostics.types";
-import { summarizeDiagnostics } from "../../core/diagnostics/architectureDiagnostics";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
+} from "../../core/model/diagnostics.types.js";
+import { summarizeDiagnostics } from "../../core/diagnostics/architectureDiagnostics.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
 
 const SEVERITY_STYLE: Record<DiagnosticSeverity, string> = {
   critical: "bg-red-100 text-red-800 border-red-200",

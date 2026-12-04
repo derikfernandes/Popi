@@ -4,7 +4,7 @@ import type {
   EvidenceClassification,
   TechnicalEvidence,
   ValidationStatus,
-} from "./metadata.types";
+} from "./metadata.types.js";
 
 /** Códigos estáveis dos 13 detectores (§3.7). */
 export type DiagnosticDetectorCode =

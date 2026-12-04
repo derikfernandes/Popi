@@ -4,7 +4,7 @@ import type {
   EvidenceClassification,
   TechnicalEvidence,
   ValidationStatus,
-} from "./metadata.types";
+} from "./metadata.types.js";
 
 /** 15 tipos mínimos da especificação §3.4 */
 export type ArchitectureRelationType =

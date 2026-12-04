@@ -4,20 +4,20 @@
  */
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, GitBranch, Search } from "lucide-react";
-import { buildLineageGraph } from "../../core/lineage/lineageBuilder";
-import { analyzeImpact } from "../../core/lineage/impactAnalyzer";
+import { buildLineageGraph } from "../../core/lineage/lineageBuilder.js";
+import { analyzeImpact } from "../../core/lineage/impactAnalyzer.js";
 import type {
   ImpactChangeKind,
   ImpactSeverity,
   LineageGraphEdge,
   LineageGraphNode,
-} from "../../core/model/lineage.types";
+} from "../../core/model/lineage.types.js";
 import type {
   ArchitectureGraphEdge,
   ArchitectureGraphNode,
-} from "../../core/model/relationships.types";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
-import ArchitectureGraphCanvas from "../components/ArchitectureGraphCanvas";
+} from "../../core/model/relationships.types.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
+import ArchitectureGraphCanvas from "../components/ArchitectureGraphCanvas.js";
 
 const CHANGE_KINDS: Array<{ id: ImpactChangeKind; label: string }> = [
   { id: "alter_field", label: "Alterar campo" },

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { DaEntityDoc, DaFieldDoc } from "../../core/model/metadata.types";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
+import type { DaEntityDoc, DaFieldDoc } from "../../core/model/metadata.types.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
 
 type TreeNode = {
   key: string;

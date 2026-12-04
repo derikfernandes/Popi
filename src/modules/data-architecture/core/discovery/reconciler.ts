@@ -1,10 +1,10 @@
-import type { ProjectArchitectureConfig } from "../ports/config.port";
-import type { StaticCodeManifest, StaticFieldDecl } from "../ports/codeAnalyzer.port";
+import type { ProjectArchitectureConfig } from "../ports/config.port.js";
+import type { StaticCodeManifest, StaticFieldDecl } from "../ports/codeAnalyzer.port.js";
 import type {
   DatabaseObservationReport,
   ObservedCollectionShape,
   ObservedFieldShape,
-} from "../ports/dbInspector.port";
+} from "../ports/dbInspector.port.js";
 import type {
   DaEntityDoc,
   DaFieldDoc,
@@ -12,7 +12,7 @@ import type {
   ManualFieldMetadata,
   StructuralKind,
   TechnicalEvidence,
-} from "../model/metadata.types";
+} from "../model/metadata.types.js";
 import {
   entityIdForApiRoute,
   entityIdForCollection,
@@ -20,8 +20,8 @@ import {
   entityIdForSubcollection,
   entityIdForTsSymbol,
   fieldIdForPath,
-} from "../model/stableIds";
-import { computeCoverageMode } from "./coverageCalculator";
+} from "../model/stableIds.js";
+import { computeCoverageMode } from "./coverageCalculator.js";
 
 const DEFAULT_MANUAL_ENTITY: ManualEntityMetadata = {
   validation_status: "unreviewed",

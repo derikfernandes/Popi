@@ -10,7 +10,7 @@ import type {
   StaticFetchCall,
   StaticPropertyUsage,
   StaticUiSymbol,
-} from "../../core/ports/codeAnalyzer.port";
+} from "../../core/ports/codeAnalyzer.port.js";
 
 function getStringLiteral(node: ts.Expression | undefined): string | null {
   if (!node) return null;

@@ -19,7 +19,7 @@ import { LocateFixed, Maximize2, Minimize2, ZoomIn, ZoomOut } from "lucide-react
 import type {
   ArchitectureGraphEdge,
   ArchitectureGraphNode,
-} from "../../core/model/relationships.types";
+} from "../../core/model/relationships.types.js";
 
 const KIND_COLORS: Record<string, string> = {
   domain: "#0f766e",
