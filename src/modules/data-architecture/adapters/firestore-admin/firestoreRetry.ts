@@ -1,6 +1,7 @@
 /**
  * Retry com backoff + jitter para erros transitórios do Firestore Admin
  * (RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, UNAVAILABLE).
+ * No Spark, RESOURCE_EXHAUSTED costuma ser limite de TAXA (req/s), não cota diária.
  * Não aumenta o deadline cego — respeita budget de tentativas e AbortSignal.
  */
 
@@ -26,6 +27,7 @@ export function isFirestoreQuotaOrDeadlineError(err: unknown): boolean {
   );
 }
 
+/** RESOURCE_EXHAUSTED / code 8 — no Spark = taxa, não cota diária. */
 export function isFirestoreQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   const code = String((err as { code?: unknown })?.code ?? "");
@@ -64,10 +66,20 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Backoff exponencial com jitter full (0..delay). Cap 20s. */
-export function computeBackoffMs(attempt: number, baseMs = 400): number {
-  const exp = Math.min(20_000, baseMs * 2 ** Math.max(0, attempt - 1));
+/**
+ * Backoff exponencial com jitter full (0..delay).
+ * Cap 45s — Spark precisa de pausas longas após RESOURCE_EXHAUSTED.
+ */
+export function computeBackoffMs(attempt: number, baseMs = 1500): number {
+  const exp = Math.min(45_000, baseMs * 2 ** Math.max(0, attempt - 1));
   return Math.floor(Math.random() * (exp + 1));
+}
+
+/** Backoff mínimo mais alto quando é taxa (RESOURCE_EXHAUSTED). */
+export function computeRateLimitBackoffMs(attempt: number, baseMs = 2500): number {
+  const exp = Math.min(45_000, baseMs * 2 ** Math.max(0, attempt - 1));
+  const floor = Math.min(exp, Math.min(8_000, 1_200 * attempt));
+  return floor + Math.floor(Math.random() * (exp - floor + 1));
 }
 
 export async function withFirestoreRetry<T>(
@@ -79,8 +91,9 @@ export async function withFirestoreRetry<T>(
     label?: string;
   }
 ): Promise<T> {
-  const maxAttempts = options?.maxAttempts ?? 5;
-  const baseMs = options?.baseMs ?? 400;
+  // Spark: mais tentativas + base maior (taxa, não timeout cego).
+  const maxAttempts = options?.maxAttempts ?? 7;
+  const baseMs = options?.baseMs ?? 1500;
   let lastErr: unknown;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -93,7 +106,9 @@ export async function withFirestoreRetry<T>(
       if (!isFirestoreQuotaOrDeadlineError(err) || attempt >= maxAttempts) {
         throw err;
       }
-      const wait = computeBackoffMs(attempt, baseMs);
+      const wait = isFirestoreQuotaError(err)
+        ? computeRateLimitBackoffMs(attempt, Math.max(baseMs, 2500))
+        : computeBackoffMs(attempt, baseMs);
       console.warn(
         `[data-architecture] Firestore retry ${attempt}/${maxAttempts}` +
           (options?.label ? ` (${options.label})` : "") +
@@ -108,7 +123,7 @@ export async function withFirestoreRetry<T>(
 }
 
 export function suggestedRetryAfterSeconds(err: unknown): number {
-  if (isFirestoreQuotaError(err)) return 60;
-  if (isFirestoreQuotaOrDeadlineError(err)) return 30;
-  return 15;
+  if (isFirestoreQuotaError(err)) return 120;
+  if (isFirestoreQuotaOrDeadlineError(err)) return 45;
+  return 20;
 }
