@@ -151,7 +151,12 @@ export interface DaFieldDoc {
 export interface DaScanRunDoc {
   id: string;
   mode: "code_only" | "full" | "collection";
-  status: "running" | "completed" | "partial_budget_reached" | "failed";
+  status:
+    | "running"
+    | "completed"
+    | "partial_budget_reached"
+    | "failed"
+    | "cancelled";
   triggered_by: string;
   triggered_by_email?: string | null;
   started_at: string;

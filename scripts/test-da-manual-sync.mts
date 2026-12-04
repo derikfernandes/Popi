@@ -35,17 +35,17 @@ function run() {
   assert.match(overview, /openCollectionsBrowser/);
   assert.match(overview, /Sync somente por botão/);
 
-  console.log("3. Scan client sem AbortController/timeout...");
+  console.log("3. Scan client: signal só para pausa (sem timeout automático)...");
   const client = read(
     "src/modules/data-architecture/adapters/firestore-client/firestoreMetadataClient.ts"
   );
   const start = client.indexOf("export async function triggerArchitectureScan");
   const end = client.indexOf("export async function triggerSemanticEnrichment");
   const scanFn = client.slice(start, end > start ? end : undefined);
-  assert.equal(/AbortController/.test(scanFn), false);
-  assert.equal(/AbortSignal/.test(scanFn), false);
-  assert.equal(/\bsignal\s*:/.test(scanFn), false);
-  assert.match(scanFn, /Sem abort por tempo/);
+  assert.equal(/AbortSignal\.timeout/.test(scanFn), false);
+  assert.equal(/setTimeout\s*\(/.test(scanFn), false);
+  assert.match(scanFn, /signal:\s*options\?\.signal/);
+  assert.match(scanFn, /AbortController só quando o usuário pausa/);
 
   console.log("4. Drawer lista coleções...");
   const drawer = read("src/modules/data-architecture/ui/layout/MetadataDetailDrawer.tsx");

@@ -11,6 +11,11 @@ import type {
 } from "../../core/ports/dbInspector.port.js";
 import type { StructuralKind } from "../../core/model/metadata.types.js";
 import { computeCoverageMode } from "../../core/discovery/coverageCalculator.js";
+import {
+  ScanCancelledError,
+  sleep,
+  withFirestoreRetry,
+} from "./firestoreRetry.js";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
@@ -179,10 +184,16 @@ export async function inspectFirestoreStructure(
     subcollectionParentSample: number;
     maxTotalReads: number;
     cursorsByCollection?: Record<string, string>;
+    /** Delay entre coleções para reduzir pressão de cota (ms). */
+    delayBetweenCollectionsMs?: number;
+    signal?: AbortSignal;
   }
 ): Promise<DatabaseObservationReport> {
-  const sampleSize = Math.min(Math.max(options.sampleSizePerCollection, 1), 200);
+  // Cap mais baixo: preferir amostras menores + retry a timeout cego.
+  const sampleSize = Math.min(Math.max(options.sampleSizePerCollection, 1), 80);
   const subParentSample = Math.max(options.subcollectionParentSample, 0);
+  const delayMs = Math.max(0, options.delayBetweenCollectionsMs ?? 180);
+  const signal = options.signal;
   let reads = 0;
   const notes: string[] = [];
   const cursors_by_collection: Record<string, string> = {
@@ -194,7 +205,14 @@ export async function inspectFirestoreStructure(
     config.excludedCollectionPatterns.some((p) => new RegExp(p).test(id)) ||
     id.startsWith(config.catalogCollectionPrefix);
 
-  const rootCols = await db.listCollections();
+  const throwIfCancelled = () => {
+    if (signal?.aborted) throw new ScanCancelledError();
+  };
+
+  const rootCols = await withFirestoreRetry(() => db.listCollections(), {
+    signal,
+    label: "listCollections",
+  });
   reads += 1; // custo simbólico da listagem
 
   let targets = rootCols.map((c) => c.id).filter((id) => !excluded(id));
@@ -205,15 +223,25 @@ export async function inspectFirestoreStructure(
 
   const collections: ObservedCollectionShape[] = [];
 
-  for (const colId of targets) {
+  for (let i = 0; i < targets.length; i++) {
+    throwIfCancelled();
+    const colId = targets[i];
     if (reads >= options.maxTotalReads) {
       status = "partial_budget_reached";
       notes.push(`Orçamento de leituras atingido antes de ${colId}`);
       break;
     }
 
+    if (i > 0 && delayMs > 0) {
+      // Jitter leve entre coleções para não martelar a cota.
+      await sleep(delayMs + Math.floor(Math.random() * 120), signal);
+    }
+
     const colRef = db.collection(colId);
-    const countSnap = await colRef.count().get();
+    const countSnap = await withFirestoreRetry(() => colRef.count().get(), {
+      signal,
+      label: `count:${colId}`,
+    });
     reads += 1;
     const total_docs = countSnap.data().count || 0;
 
@@ -243,7 +271,10 @@ export async function inspectFirestoreStructure(
       query = colRef.orderBy("__name__").startAfter(cursor).limit(sampleSize);
     }
 
-    const snap = await query.get();
+    const snap = await withFirestoreRetry(() => query.get(), {
+      signal,
+      label: `sample:${colId}`,
+    });
     reads += snap.size;
     for (const doc of snap.docs) {
       sampledDocs.push(doc);
@@ -262,11 +293,15 @@ export async function inspectFirestoreStructure(
     const subTotals = new Map<string, { total: number; sampled: number }>();
 
     for (const parentDoc of parentsForSub) {
+      throwIfCancelled();
       if (reads >= options.maxTotalReads) {
         status = "partial_budget_reached";
         break;
       }
-      const subCols = await parentDoc.ref.listCollections();
+      const subCols = await withFirestoreRetry(() => parentDoc.ref.listCollections(), {
+        signal,
+        label: `listSubs:${colId}`,
+      });
       reads += 1;
       for (const sub of subCols) {
         if (excluded(sub.id)) continue;
@@ -274,12 +309,19 @@ export async function inspectFirestoreStructure(
           discoveredSubs.set(sub.id, new Map());
           subTotals.set(sub.id, { total: 0, sampled: 0 });
         }
-        const subCount = await sub.count().get();
+        const subCount = await withFirestoreRetry(() => sub.count().get(), {
+          signal,
+          label: `countSub:${colId}/${sub.id}`,
+        });
         reads += 1;
         const totals = subTotals.get(sub.id)!;
         totals.total += subCount.data().count || 0;
 
-        const subSnap = await sub.limit(Math.min(10, sampleSize)).get();
+        const subLimit = Math.min(5, sampleSize);
+        const subSnap = await withFirestoreRetry(() => sub.limit(subLimit).get(), {
+          signal,
+          label: `sampleSub:${colId}/${sub.id}`,
+        });
         reads += subSnap.size;
         totals.sampled += subSnap.size;
         const subFieldMap = discoveredSubs.get(sub.id)!;
@@ -320,6 +362,8 @@ export async function inspectFirestoreStructure(
       cursor: cursors_by_collection[colId] || null,
     });
   }
+
+  throwIfCancelled();
 
   return {
     inspected_at: new Date().toISOString(),

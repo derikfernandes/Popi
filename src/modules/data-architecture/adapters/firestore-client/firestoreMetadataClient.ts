@@ -212,6 +212,12 @@ export async function readFetchFailure(res: Response): Promise<string> {
     if (typeof body.code === "string" && body.code.trim()) {
       parts.push(`code=${body.code.trim()}`);
     }
+    if (
+      typeof body.retry_after_seconds === "number" &&
+      Number.isFinite(body.retry_after_seconds)
+    ) {
+      parts.push(`retry_after_seconds=${body.retry_after_seconds}`);
+    }
     if (body.private_key_debug && typeof body.private_key_debug === "object") {
       parts.push(`private_key_debug=${JSON.stringify(body.private_key_debug)}`);
     }
@@ -253,6 +259,14 @@ export async function fetchManifestStatus(idToken: string): Promise<Record<strin
   return res.json();
 }
 
+export class ScanPausedError extends Error {
+  readonly code = "SCAN_PAUSED";
+  constructor(message = "Análise pausada.") {
+    super(message);
+    this.name = "ScanPausedError";
+  }
+}
+
 export async function triggerArchitectureScan(
   idToken: string,
   body: {
@@ -261,25 +275,38 @@ export async function triggerArchitectureScan(
     /** Mantido por compat; a UI atual só envia `manual` + `force`. */
     trigger?: "auto" | "manual";
     force?: boolean;
-  }
+  },
+  options?: { signal?: AbortSignal }
 ): Promise<Record<string, unknown>> {
-  // Sem abort por tempo no cliente — o scan pode demorar vários minutos.
-  const res = await fetch("/api/data-architecture/scan", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      ...body,
-      trigger: body.trigger ?? "manual",
-      force: body.force ?? true,
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(await readFetchFailure(res));
+  // AbortController só quando o usuário pausa — sem timeout automático no cliente.
+  try {
+    const res = await fetch("/api/data-architecture/scan", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      signal: options?.signal,
+      body: JSON.stringify({
+        ...body,
+        trigger: body.trigger ?? "manual",
+        force: body.force ?? true,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(await readFetchFailure(res));
+    }
+    return res.json();
+  } catch (err: any) {
+    if (
+      err?.name === "AbortError" ||
+      options?.signal?.aborted ||
+      /aborted|AbortError/i.test(String(err?.message || err))
+    ) {
+      throw new ScanPausedError();
+    }
+    throw err;
   }
-  return res.json();
 }
 
 export async function triggerSemanticEnrichment(
