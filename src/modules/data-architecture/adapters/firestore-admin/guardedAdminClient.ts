@@ -16,6 +16,7 @@ import type {
   WriteBatch,
   WriteResult,
 } from "firebase-admin/firestore";
+import { stripUndefinedDeep } from "./stripUndefined.js";
 
 const ADMIN_APP_NAME = "popi-data-architecture";
 
@@ -155,13 +156,14 @@ function wrapBatch(batch: WriteBatch, prefix: string): GuardedWriteBatch {
   const api: GuardedWriteBatch = {
     set(ref, data, options) {
       assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-      if (options?.merge) batch.set(ref, data, { merge: true });
-      else batch.set(ref, data);
+      const clean = stripUndefinedDeep(data);
+      if (options?.merge) batch.set(ref, clean, { merge: true });
+      else batch.set(ref, clean);
       return api;
     },
     update(ref, data) {
       assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-      batch.update(ref, data);
+      batch.update(ref, stripUndefinedDeep(data));
       return api;
     },
     delete(ref) {
@@ -241,6 +243,12 @@ export async function getGuardedAdmin(options?: {
       databaseId && databaseId !== "(default)"
         ? getFirestore(app, databaseId)
         : getFirestore(app);
+    // Defesa: Admin SDK também ignora undefined (além do strip nas writes).
+    try {
+      db.settings({ ignoreUndefinedProperties: true });
+    } catch {
+      /* settings já aplicados neste app (warm reuse) */
+    }
     const auth = getAuth(app);
 
     const handles: GuardedAdminHandles = {
@@ -254,12 +262,13 @@ export async function getGuardedAdmin(options?: {
       },
       async guardedSet(ref, data, options) {
         assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-        if (options?.merge) return ref.set(data, { merge: true });
-        return ref.set(data);
+        const clean = stripUndefinedDeep(data);
+        if (options?.merge) return ref.set(clean, { merge: true });
+        return ref.set(clean);
       },
       async guardedUpdate(ref, data) {
         assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-        return ref.update(data);
+        return ref.update(stripUndefinedDeep(data));
       },
       async guardedDelete(ref) {
         assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);

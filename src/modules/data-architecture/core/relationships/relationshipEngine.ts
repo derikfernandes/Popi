@@ -11,6 +11,10 @@ import type {
   TechnicalEvidence,
 } from "../model/metadata.types.js";
 import {
+  sanitizeEvidences,
+  technicalEvidence,
+} from "../model/sanitizeEvidence.js";
+import {
   entityIdForApiRoute,
   entityIdForCollection,
   entityIdForDomain,
@@ -86,7 +90,7 @@ function makeRel(input: {
     cardinality: input.cardinality || "unknown",
     discovered: {
       evidence_status: input.evidence_status,
-      evidences: input.evidences,
+      evidences: sanitizeEvidences(input.evidences),
       confidence: input.confidence,
       association_method: input.method,
       reference_field_path: input.reference_field_path ?? null,
@@ -113,9 +117,10 @@ function makeRel(input: {
 
 function mergeEvidences(a: TechnicalEvidence[], b: TechnicalEvidence[]): TechnicalEvidence[] {
   const key = (e: TechnicalEvidence) => `${e.kind}|${e.path || ""}|${e.line || ""}|${e.detail}`;
-  const seen = new Set(a.map(key));
-  const out = [...a];
-  for (const e of b) {
+  const cleanedA = sanitizeEvidences(a);
+  const seen = new Set(cleanedA.map(key));
+  const out = [...cleanedA];
+  for (const e of sanitizeEvidences(b)) {
     const k = key(e);
     if (!seen.has(k)) {
       seen.add(k);
@@ -294,11 +299,11 @@ export function buildRelationships(input: BuildRelationshipsInput): DaRelationsh
         evidence_status: evidenceStatus,
         confidence: evidenceStatus === "unverified" ? 0.55 : 0.92,
         evidences: [
-          {
+          technicalEvidence({
             kind: field.discovered.declared_ts_type ? "typescript" : "db_sample",
             path: field.discovered.evidences[0]?.path,
             detail: `Campo ${field.field_path} → ${hint.targetCollection}`,
-          },
+          }),
         ],
         reference_field_path: field.field_path,
         verifiedAt,
@@ -589,11 +594,11 @@ export function buildRelationships(input: BuildRelationshipsInput): DaRelationsh
             evidence_status: "confirmed_code",
             confidence: 0.7,
             evidences: [
-              {
+              technicalEvidence({
                 kind: "typescript",
                 path: entity.code_path || undefined,
                 detail: `Tipo ${entity.name} associado à coleção ${col.name}`,
-              },
+              }),
             ],
             verifiedAt,
             existing,

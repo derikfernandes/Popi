@@ -24,7 +24,8 @@
     "test:da-versioning-export": "tsx scripts/test-da-versioning-export.mts",
     "test:da-auto-sync": "tsx scripts/test-da-auto-sync.mts",
     "test:da-boot-error": "tsx scripts/test-da-boot-error.mts",
-    "test:da-lazy-boot": "tsx scripts/test-da-lazy-boot.mts"
+    "test:da-lazy-boot": "tsx scripts/test-da-lazy-boot.mts",
+    "test:da-firestore-undef": "tsx scripts/test-da-firestore-undef.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
