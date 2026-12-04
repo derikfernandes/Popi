@@ -8,6 +8,8 @@ import MetadataDetailDrawer from "./MetadataDetailDrawer";
 import OverviewTab from "../tabs/OverviewTab";
 import CatalogExplorerTab from "../tabs/CatalogExplorerTab";
 import DataDictionaryTab from "../tabs/DataDictionaryTab";
+import RelationshipGraphTab from "../tabs/RelationshipGraphTab";
+import RelationshipMatrixTab from "../tabs/RelationshipMatrixTab";
 
 const TAB_LABELS: Record<DataArchitectureTabId, string> = {
   overview: "Overview",
@@ -95,8 +97,6 @@ export default function DataArchitectureShell({
         {/* Abas futuras visíveis como desabilitadas para orientar o roadmap */}
         {(
           [
-            "relationships",
-            "matrix",
             "lineage",
             "diagnostics",
             "history",
@@ -125,6 +125,8 @@ export default function DataArchitectureShell({
               {activeTab === "overview" && <OverviewTab />}
               {activeTab === "catalog" && <CatalogExplorerTab />}
               {activeTab === "dictionary" && <DataDictionaryTab />}
+              {activeTab === "relationships" && <RelationshipGraphTab />}
+              {activeTab === "matrix" && <RelationshipMatrixTab />}
             </>
           )}
         </div>

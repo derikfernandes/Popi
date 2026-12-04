@@ -15,8 +15,12 @@ import type {
   ManualEntityMetadata,
   ManualFieldMetadata,
 } from "../../core/model/metadata.types";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import { computeCatalogOverview } from "../../core/discovery/coverageCalculator";
-import type { MetadataRepositoryPort } from "../../core/ports/repository.port";
+import type {
+  MetadataRepositoryPort,
+  ReviewDecision,
+} from "../../core/ports/repository.port";
 import {
   fetchManifestStatus,
   triggerArchitectureScan,
@@ -45,14 +49,18 @@ export interface DataArchitectureContextValue {
   setSearchQuery: (q: string) => void;
   selectedEntityId: string | null;
   selectedFieldId: string | null;
+  selectedRelationshipId: string | null;
   selectEntity: (id: string | null) => void;
   selectField: (id: string | null) => void;
+  selectRelationship: (id: string | null) => void;
   refresh: () => Promise<void>;
   runScan: (mode: "code_only" | "full" | "collection") => Promise<void>;
   saveFieldManual: (fieldId: string, patch: ManualFieldMetadata) => Promise<void>;
   saveEntityManual: (entityId: string, patch: ManualEntityMetadata) => Promise<void>;
+  reviewRelationship: (relId: string, decision: ReviewDecision) => Promise<void>;
   filteredEntities: DaEntityDoc[];
   filteredFields: DaFieldDoc[];
+  filteredRelationships: DaRelationshipDoc[];
   enabledTabs: DataArchitectureTabId[];
 }
 
@@ -65,14 +73,20 @@ function normalize(text: string): string {
     .toLowerCase();
 }
 
-const PHASE1_TABS: DataArchitectureTabId[] = ["overview", "catalog", "dictionary"];
+const PHASE2_TABS: DataArchitectureTabId[] = [
+  "overview",
+  "catalog",
+  "dictionary",
+  "relationships",
+  "matrix",
+];
 
 export function DataArchitectureProvider({
   repository,
   actor,
   getIdToken,
   children,
-  enabledTabs = PHASE1_TABS,
+  enabledTabs = PHASE2_TABS,
 }: {
   repository: MetadataRepositoryPort;
   actor: ActorRef;
@@ -89,6 +103,7 @@ export function DataArchitectureProvider({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
+  const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -149,6 +164,14 @@ export function DataArchitectureProvider({
     [repository, actor, refresh]
   );
 
+  const reviewRelationship = useCallback(
+    async (relId: string, decision: ReviewDecision) => {
+      await repository.reviewRelationship(relId, decision, actor);
+      await refresh();
+    },
+    [repository, actor, refresh]
+  );
+
   const overview = useMemo(
     () => (catalog ? computeCatalogOverview(catalog) : null),
     [catalog]
@@ -173,6 +196,16 @@ export function DataArchitectureProvider({
     );
   }, [catalog, q]);
 
+  const filteredRelationships = useMemo(() => {
+    if (!catalog?.relationships) return [];
+    if (!q) return catalog.relationships;
+    return catalog.relationships.filter((r) =>
+      normalize(
+        `${r.relation_type} ${r.source_entity_id} ${r.target_entity_id} ${r.discovered.reference_field_path || ""} ${r.id}`
+      ).includes(q)
+    );
+  }, [catalog, q]);
+
   const value: DataArchitectureContextValue = {
     loading,
     scanning,
@@ -186,14 +219,18 @@ export function DataArchitectureProvider({
     setSearchQuery,
     selectedEntityId,
     selectedFieldId,
+    selectedRelationshipId,
     selectEntity: setSelectedEntityId,
     selectField: setSelectedFieldId,
+    selectRelationship: setSelectedRelationshipId,
     refresh,
     runScan,
     saveFieldManual,
     saveEntityManual,
+    reviewRelationship,
     filteredEntities,
     filteredFields,
+    filteredRelationships,
     enabledTabs,
   };
 

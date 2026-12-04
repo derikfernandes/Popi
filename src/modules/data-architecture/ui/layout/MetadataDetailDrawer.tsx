@@ -6,6 +6,8 @@ import type {
   ManualEntityMetadata,
   ManualFieldMetadata,
 } from "../../core/model/metadata.types";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types";
+import type { ReviewDecision } from "../../core/ports/repository.port";
 import { absenceLabel } from "../../core/discovery/coverageCalculator";
 import { useDataArchitecture } from "../context/DataArchitectureContext";
 
@@ -33,31 +35,37 @@ export default function MetadataDetailDrawer() {
     catalog,
     selectedEntityId,
     selectedFieldId,
+    selectedRelationshipId,
     selectEntity,
     selectField,
+    selectRelationship,
     saveEntityManual,
     saveFieldManual,
+    reviewRelationship,
   } = useDataArchitecture();
 
   const entity =
     catalog?.entities.find((e) => e.id === selectedEntityId) || null;
   const field = catalog?.fields.find((f) => f.id === selectedFieldId) || null;
+  const relationship =
+    catalog?.relationships?.find((r) => r.id === selectedRelationshipId) || null;
 
-  const open = !!(entity || field);
+  const open = !!(entity || field || relationship);
   if (!open) return null;
+
+  const title = field ? "Campo" : relationship ? "Relacionamento" : "Entidade";
 
   return (
     <aside className="w-full lg:w-[380px] shrink-0 border-l border-slate-200 bg-white flex flex-col max-h-[calc(100vh-8rem)]">
       <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-        <h3 className="text-sm font-black text-slate-800">
-          {field ? "Campo" : "Entidade"}
-        </h3>
+        <h3 className="text-sm font-black text-slate-800">{title}</h3>
         <button
           type="button"
           className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
           onClick={() => {
             selectField(null);
             selectEntity(null);
+            selectRelationship(null);
           }}
           aria-label="Fechar detalhe"
         >
@@ -68,11 +76,154 @@ export default function MetadataDetailDrawer() {
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {field ? (
           <FieldDetail field={field} onSave={saveFieldManual} />
+        ) : relationship ? (
+          <RelationshipDetail
+            relationship={relationship}
+            entities={catalog?.entities || []}
+            onReview={reviewRelationship}
+          />
         ) : entity ? (
           <EntityDetail entity={entity} onSave={saveEntityManual} />
         ) : null}
       </div>
     </aside>
+  );
+}
+
+function RelationshipDetail({
+  relationship,
+  entities,
+  onReview,
+}: {
+  relationship: DaRelationshipDoc;
+  entities: DaEntityDoc[];
+  onReview: (id: string, decision: ReviewDecision) => Promise<void>;
+}) {
+  const [notes, setNotes] = useState(relationship.manual.technical_notes || "");
+  const [status, setStatus] = useState(relationship.manual.validation_status);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setNotes(relationship.manual.technical_notes || "");
+    setStatus(relationship.manual.validation_status);
+  }, [relationship]);
+
+  const source =
+    entities.find((e) => e.id === relationship.source_entity_id)?.name ||
+    relationship.source_entity_id;
+  const target =
+    entities.find((e) => e.id === relationship.target_entity_id)?.name ||
+    relationship.target_entity_id;
+
+  return (
+    <div className="space-y-4">
+      <HeaderBlock
+        title={relationship.relation_type}
+        subtitle={`${source} → ${target}`}
+        badge={relationship.discovered.evidence_status}
+      />
+      <StatGrid
+        items={[
+          ["Cardinalidade", relationship.cardinality],
+          ["Método", relationship.discovered.association_method],
+          ["Confiança", `${Math.round(relationship.discovered.confidence * 100)}%`],
+          ["Campo", relationship.discovered.reference_field_path || "—"],
+        ]}
+      />
+      <section>
+        <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2">
+          Evidências
+        </h4>
+        <EvidenceList evidences={relationship.discovered.evidences} />
+      </section>
+      <section className="space-y-3 border-t border-slate-100 pt-4">
+        <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+          Validação humana
+        </h4>
+        <div>
+          <label className="block text-[11px] font-bold text-slate-500 mb-1">
+            Status
+          </label>
+          <select
+            className="w-full text-sm border border-slate-200 rounded-xl px-3 py-2"
+            value={status}
+            onChange={(e) =>
+              setStatus(e.target.value as ReviewDecision["validation_status"])
+            }
+          >
+            <option value="unreviewed">unreviewed</option>
+            <option value="validated">validated (aceitar)</option>
+            <option value="needs_attention">needs_attention (rejeitar/revisar)</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-[11px] font-bold text-slate-500 mb-1">
+            Notas
+          </label>
+          <textarea
+            className="w-full text-sm border border-slate-200 rounded-xl px-3 py-2 min-h-[60px]"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-sm font-bold rounded-xl py-2.5"
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onReview(relationship.id, {
+                  validation_status: "validated",
+                  technical_notes: notes || null,
+                });
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            Validar
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            className="bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-sm font-bold rounded-xl py-2.5"
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onReview(relationship.id, {
+                  validation_status: "needs_attention",
+                  technical_notes: notes || null,
+                });
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            Rejeitar
+          </button>
+        </div>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              await onReview(relationship.id, {
+                validation_status: status,
+                technical_notes: notes || null,
+              });
+            } finally {
+              setSaving(false);
+            }
+          }}
+          className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-bold rounded-xl py-2.5 transition"
+        >
+          {saving ? "Salvando..." : "Salvar status"}
+        </button>
+      </section>
+    </div>
   );
 }
 
