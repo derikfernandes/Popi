@@ -3,7 +3,7 @@ import { Type } from "@google/genai";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
 import { registerIntelligenceRoutes } from "./intelligence.js";
-import { registerDataArchitectureRoutes } from "./dataArchitecture.js";
+import { mountDataArchitectureLazy } from "./dataArchitectureMount.js";
 
 dotenv.config();
 
@@ -1063,10 +1063,10 @@ registerIntelligenceRoutes(app, {
   renderPrompt,
 });
 
-// 7. Data Architecture — Catálogo vivo de metadados (admin)
-// Import estático (sem top-level await — Vercel/@vercel/node pode emitir CJS).
-// O cold-start crash vinha de fileURLToPath(import.meta.url) em dataArchitecture.ts.
-registerDataArchitectureRoutes(app, {
+// 7. Data Architecture — lazy import (não carrega firebase-admin no cold start).
+// Se o módulo DA falhar ao importar, responde JSON 503 em vez de
+// FUNCTION_INVOCATION_FAILED text/plain.
+mountDataArchitectureLazy(app, {
   generateContentWithFallback,
   loadSemanticPromptTemplate: async () => {
     // Usa default do módulo; prompts editáveis em settings/prompts podem ser

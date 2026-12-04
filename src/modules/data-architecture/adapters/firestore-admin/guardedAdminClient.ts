@@ -1,18 +1,20 @@
 /**
  * Cliente Firebase Admin com trava estrutural: escritas apenas em coleções `da_*`.
  * Credenciais nunca expostas ao frontend.
+ *
+ * firebase-admin é carregado via import() dinâmico — não no top-level —
+ * para não derrubar o cold start do serverless (FUNCTION_INVOCATION_FAILED).
  */
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { cert, getApp, initializeApp, type App } from "firebase-admin/app";
-import { getAuth, type Auth } from "firebase-admin/auth";
-import {
-  getFirestore,
-  type CollectionReference,
-  type DocumentReference,
-  type Firestore,
-  type WriteBatch,
-  type WriteResult,
+import type { App } from "firebase-admin/app";
+import type { Auth } from "firebase-admin/auth";
+import type {
+  CollectionReference,
+  DocumentReference,
+  Firestore,
+  WriteBatch,
+  WriteResult,
 } from "firebase-admin/firestore";
 
 const ADMIN_APP_NAME = "popi-data-architecture";
@@ -175,6 +177,7 @@ function wrapBatch(batch: WriteBatch, prefix: string): GuardedWriteBatch {
 }
 
 let cached: GuardedAdminHandles | null = null;
+let cachedInit: Promise<GuardedAdminHandles> | null = null;
 
 export function isFirebaseAdminConfigured(): boolean {
   return !!(
@@ -184,71 +187,97 @@ export function isFirebaseAdminConfigured(): boolean {
   );
 }
 
-export function getGuardedAdmin(options?: {
+async function loadFirebaseAdminSdk() {
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth"),
+    import("firebase-admin/firestore"),
+  ]);
+  return {
+    cert: appMod.cert,
+    getApp: appMod.getApp,
+    initializeApp: appMod.initializeApp,
+    getAuth: authMod.getAuth,
+    getFirestore: fsMod.getFirestore,
+  };
+}
+
+export async function getGuardedAdmin(options?: {
   catalogPrefix?: string;
-}): GuardedAdminHandles {
+}): Promise<GuardedAdminHandles> {
   const prefix = options?.catalogPrefix || "da_";
   if (cached) return cached;
+  if (cachedInit) return cachedInit;
 
-  if (!isFirebaseAdminConfigured()) {
-    throw new Error(
-      "Firebase Admin não configurado. Defina FIREBASE_ADMIN_PROJECT_ID, FIREBASE_ADMIN_CLIENT_EMAIL e FIREBASE_ADMIN_PRIVATE_KEY."
-    );
-  }
+  cachedInit = (async () => {
+    if (!isFirebaseAdminConfigured()) {
+      throw new Error(
+        "Firebase Admin não configurado. Defina FIREBASE_ADMIN_PROJECT_ID, FIREBASE_ADMIN_CLIENT_EMAIL e FIREBASE_ADMIN_PRIVATE_KEY."
+      );
+    }
 
-  const projectId = process.env.FIREBASE_ADMIN_PROJECT_ID!;
-  const clientEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL!;
-  const privateKey = normalizePrivateKey(process.env.FIREBASE_ADMIN_PRIVATE_KEY!);
-  const databaseId = process.env.FIREBASE_ADMIN_DATABASE_ID || "(default)";
+    const { cert, getApp, initializeApp, getAuth, getFirestore } =
+      await loadFirebaseAdminSdk();
 
-  let app: App;
-  try {
-    app = getApp(ADMIN_APP_NAME);
-  } catch {
-    app = initializeApp(
-      {
-        credential: cert({ projectId, clientEmail, privateKey }),
-        projectId,
+    const projectId = process.env.FIREBASE_ADMIN_PROJECT_ID!;
+    const clientEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL!;
+    const privateKey = normalizePrivateKey(process.env.FIREBASE_ADMIN_PRIVATE_KEY!);
+    const databaseId = process.env.FIREBASE_ADMIN_DATABASE_ID || "(default)";
+
+    let app: App;
+    try {
+      app = getApp(ADMIN_APP_NAME);
+    } catch {
+      app = initializeApp(
+        {
+          credential: cert({ projectId, clientEmail, privateKey }),
+          projectId,
+        },
+        ADMIN_APP_NAME
+      );
+    }
+
+    const db =
+      databaseId && databaseId !== "(default)"
+        ? getFirestore(app, databaseId)
+        : getFirestore(app);
+    const auth = getAuth(app);
+
+    const handles: GuardedAdminHandles = {
+      app,
+      auth,
+      db,
+      isConfigured: true,
+      catalogCollection(name: string) {
+        assertCatalogCollectionPath(name, prefix);
+        return db.collection(name);
       },
-      ADMIN_APP_NAME
-    );
-  }
+      async guardedSet(ref, data, options) {
+        assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
+        if (options?.merge) return ref.set(data, { merge: true });
+        return ref.set(data);
+      },
+      async guardedUpdate(ref, data) {
+        assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
+        return ref.update(data);
+      },
+      async guardedDelete(ref) {
+        assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
+        return ref.delete();
+      },
+      createGuardedBatch() {
+        return wrapBatch(db.batch(), prefix);
+      },
+    };
 
-  const db =
-    databaseId && databaseId !== "(default)"
-      ? getFirestore(app, databaseId)
-      : getFirestore(app);
-  const auth = getAuth(app);
+    cached = handles;
+    return handles;
+  })().catch((err) => {
+    cachedInit = null;
+    throw err;
+  });
 
-  const handles: GuardedAdminHandles = {
-    app,
-    auth,
-    db,
-    isConfigured: true,
-    catalogCollection(name: string) {
-      assertCatalogCollectionPath(name, prefix);
-      return db.collection(name);
-    },
-    async guardedSet(ref, data, options) {
-      assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-      if (options?.merge) return ref.set(data, { merge: true });
-      return ref.set(data);
-    },
-    async guardedUpdate(ref, data) {
-      assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-      return ref.update(data);
-    },
-    async guardedDelete(ref) {
-      assertCatalogCollectionPath(topCollectionIdFromRef(ref), prefix);
-      return ref.delete();
-    },
-    createGuardedBatch() {
-      return wrapBatch(db.batch(), prefix);
-    },
-  };
-
-  cached = handles;
-  return handles;
+  return cachedInit;
 }
 
 export function readCodeManifestFile(absPath: string): {
@@ -263,4 +292,5 @@ export function readCodeManifestFile(absPath: string): {
 
 export function __resetGuardedAdminForTests(): void {
   cached = null;
+  cachedInit = null;
 }
