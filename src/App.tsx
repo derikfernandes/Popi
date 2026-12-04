@@ -15,6 +15,9 @@ const AdminPage = React.lazy(() => import("./pages/AdminPage"));
 const SecretariasPage = React.lazy(() => import("./pages/admin/SecretariasPage"));
 const UsuariosPage = React.lazy(() => import("./pages/admin/UsuariosPage"));
 const PromptsPage = React.lazy(() => import("./pages/admin/PromptsPage"));
+const DataArchitecturePage = React.lazy(
+  () => import("./modules/data-architecture/configs/popi/PopiDataArchitecturePage")
+);
 
 function LazyPage({ children }: { children: React.ReactNode }) {
   return (
@@ -110,6 +113,16 @@ export default function App() {
                 <AdminRoute>
                   <LazyPage>
                     <PromptsPage />
+                  </LazyPage>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path={ROUTES.adminDataArchitecture}
+              element={
+                <AdminRoute>
+                  <LazyPage>
+                    <DataArchitecturePage />
                   </LazyPage>
                 </AdminRoute>
               }

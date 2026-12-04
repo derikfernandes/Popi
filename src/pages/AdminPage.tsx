@@ -1,5 +1,5 @@
 import React from "react";
-import { Building2, Users, Terminal, Shield } from "lucide-react";
+import { Building2, Users, Terminal, Shield, Database } from "lucide-react";
 import { Link, Navigate } from "../router";
 import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
@@ -7,6 +7,7 @@ import {
   canManageSecretarias,
   canManageUsers,
   canManagePrompts,
+  canManageDataArchitecture,
 } from "../permissions";
 
 export default function AdminPage() {
@@ -33,6 +34,12 @@ export default function AdminPage() {
       description: "Prompts globais usados na geração e edição de POPIs.",
       icon: Terminal,
     },
+    canManageDataArchitecture(userProfile) && {
+      to: ROUTES.adminDataArchitecture,
+      title: "Data Architecture",
+      description: "Catálogo vivo de metadados, dicionário e inventário da arquitetura.",
+      icon: Database,
+    },
   ].filter(Boolean) as Array<{
     to: string;
     title: string;
@@ -57,12 +64,12 @@ export default function AdminPage() {
         <div>
           <h2 className="text-lg font-black text-slate-800">Painel Administrativo</h2>
           <p className="text-sm text-slate-500">
-            Gerencie secretarias, usuários e instruções de IA.
+            Gerencie secretarias, usuários, instruções de IA e arquitetura de dados.
           </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {links.map((item) => {
           const Icon = item.icon;
           return (

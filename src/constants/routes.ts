@@ -10,4 +10,5 @@ export const ROUTES = {
   adminSecretarias: "/admin/secretarias",
   adminUsuarios: "/admin/usuarios",
   adminPrompts: "/admin/prompts",
+  adminDataArchitecture: "/admin/arquitetura-dados",
 } as const;

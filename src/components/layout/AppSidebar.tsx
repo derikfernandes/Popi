@@ -7,6 +7,7 @@ import {
   Terminal,
   Users,
   Shield,
+  Database,
 } from "lucide-react";
 import { NavLink } from "../../router";
 import { ROUTES } from "../../constants/routes";
@@ -14,6 +15,7 @@ import {
   canManageSecretarias,
   canManageUsers,
   canManagePrompts,
+  canManageDataArchitecture,
 } from "../../permissions";
 import { usePopiData } from "../../contexts/PopiDataContext";
 
@@ -51,7 +53,8 @@ function AppSidebar() {
 
           {(canManageSecretarias(userProfile) ||
             canManageUsers(userProfile) ||
-            canManagePrompts(userProfile)) && (
+            canManagePrompts(userProfile) ||
+            canManageDataArchitecture(userProfile)) && (
             <>
               <span className="block pt-4 text-[10px] font-black tracking-wider text-slate-400 uppercase">
                 Administração
@@ -84,6 +87,17 @@ function AppSidebar() {
                 >
                   <Terminal className="w-4 h-4" />
                   Instruções de IA
+                </NavLink>
+              )}
+
+              {canManageDataArchitecture(userProfile) && (
+                <NavLink
+                  to={ROUTES.adminDataArchitecture}
+                  className={navClass}
+                  id="btn-nav-data-architecture"
+                >
+                  <Database className="w-4 h-4" />
+                  Data Architecture
                 </NavLink>
               )}
             </>

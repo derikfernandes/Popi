@@ -24,6 +24,13 @@ export function canManagePrompts(profile: UserProfile | null | undefined): boole
   return isAdminProfile(profile);
 }
 
+/** Data Architecture: qualquer admin ativo (sem flag tech_admin). */
+export function canManageDataArchitecture(
+  profile: UserProfile | null | undefined
+): boolean {
+  return isAdminProfile(profile);
+}
+
 export function canAccessSecretaria(
   profile: UserProfile | null | undefined,
   secretariaId: string
