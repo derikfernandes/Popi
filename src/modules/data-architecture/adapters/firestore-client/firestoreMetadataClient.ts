@@ -218,6 +218,12 @@ export async function readFetchFailure(res: Response): Promise<string> {
     ) {
       parts.push(`retry_after_seconds=${body.retry_after_seconds}`);
     }
+    if (
+      typeof body.reads_attempted === "number" &&
+      Number.isFinite(body.reads_attempted)
+    ) {
+      parts.push(`reads_attempted=${body.reads_attempted}`);
+    }
     if (body.private_key_debug && typeof body.private_key_debug === "object") {
       parts.push(`private_key_debug=${JSON.stringify(body.private_key_debug)}`);
     }

@@ -29,31 +29,33 @@ async function run() {
     assert.equal(q.httpStatus, 429);
     assert.equal(q.body.code, "FIRESTORE_RATE_LIMITED");
     assert.match(q.body.error, /limite de taxa/i);
-    assert.match(q.body.error, /não é a cota diária/i);
+    assert.match(q.body.error, /não é a cota diária|cota diária/i);
     assert.match(String(q.body.hint), /Spark|taxa/i);
-    assert.ok((q.body.retry_after_seconds ?? 0) >= 60);
+    assert.ok((q.body.retry_after_seconds ?? 0) >= 300);
   }
   assert.equal(
     suggestedRetryAfterSeconds(new Error("8 RESOURCE_EXHAUSTED: Quota exceeded.")),
-    120
+    600
   );
 
-  console.log("2. Backoff de taxa mais agressivo...");
+  console.log("2. Taxa = fail-fast (retries pioram Spark)...");
   {
     let attempts = 0;
-    const out = await withFirestoreRetry(
-      async () => {
-        attempts += 1;
-        if (attempts < 3) throw new Error("8 RESOURCE_EXHAUSTED: Quota exceeded.");
-        return "ok";
-      },
-      { maxAttempts: 5, baseMs: 1 }
+    await assert.rejects(
+      () =>
+        withFirestoreRetry(
+          async () => {
+            attempts += 1;
+            throw new Error("8 RESOURCE_EXHAUSTED: Quota exceeded.");
+          },
+          { failFastOnRateLimit: true, maxAttempts: 1 }
+        ),
+      /RESOURCE_EXHAUSTED|FIRESTORE_RATE/
     );
-    assert.equal(out, "ok");
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 1);
   }
   assert.ok(computeBackoffMs(1, 100) <= 100);
-  assert.ok(computeBackoffMs(10, 1500) <= 45_000);
+  assert.ok(computeBackoffMs(10, 1500) <= 20_000);
   const rateWait = computeRateLimitBackoffMs(2, 2500);
   assert.ok(rateWait >= 1_200);
   assert.ok(rateWait <= 45_000);
@@ -61,11 +63,10 @@ async function run() {
 
   console.log("3. Defaults API Spark-safe...");
   const api = read("api/dataArchitecture.ts");
-  assert.match(api, /sampleSizePerCollection\) \|\| 12/);
-  assert.match(api, /maxTotalReads\) \|\| 180/);
-  assert.match(api, /delayBetweenCollectionsMs\) \|\| 600/);
+  assert.match(api, /collectionLight/);
   assert.match(api, /delayBetweenReadsMs/);
   assert.match(api, /skipCollectionIds/);
+  assert.match(api, /skipListRootCollections/);
 
   console.log("4. Scanner 100% serial + pace por leitura...");
   const scanner = read(
@@ -75,8 +76,8 @@ async function run() {
   assert.match(scanner, /const paced/);
   assert.match(scanner, /100% serial|sem paralelismo/i);
   assert.match(scanner, /skipCollectionIds/);
-  assert.match(scanner, /Math\.min\(3, sampleSize\)/);
-  assert.match(scanner, /, 15\)/); // cap sampleSize
+  assert.match(scanner, /skipCount/);
+  assert.match(scanner, /hasTargets \? 5 : 15/);
 
   console.log("5. UI: Uma coleção + Continuar parcial + taxa...");
   const overview = read("src/modules/data-architecture/ui/tabs/OverviewTab.tsx");

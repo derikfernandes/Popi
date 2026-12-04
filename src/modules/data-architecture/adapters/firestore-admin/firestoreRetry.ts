@@ -1,8 +1,7 @@
 /**
- * Retry com backoff + jitter para erros transitórios do Firestore Admin
- * (RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, UNAVAILABLE).
- * No Spark, RESOURCE_EXHAUSTED costuma ser limite de TAXA (req/s), não cota diária.
- * Não aumenta o deadline cego — respeita budget de tentativas e AbortSignal.
+ * Retry com backoff + jitter para erros transitórios do Firestore Admin.
+ * No Spark, RESOURCE_EXHAUSTED = limite de TAXA — retries agressivos pioram.
+ * Preferir fail-fast + aguardar 5–10 min.
  */
 
 export class ScanCancelledError extends Error {
@@ -13,10 +12,30 @@ export class ScanCancelledError extends Error {
   }
 }
 
+/** Erro enriquecido com contagem de leituras tentadas no scan. */
+export class FirestoreRateLimitError extends Error {
+  readonly code = "FIRESTORE_RATE_LIMITED";
+  readonly reads_attempted: number;
+  readonly label?: string;
+  constructor(
+    message: string,
+    options?: { reads_attempted?: number; label?: string; cause?: unknown }
+  ) {
+    super(message);
+    this.name = "FirestoreRateLimitError";
+    this.reads_attempted = options?.reads_attempted ?? 0;
+    this.label = options?.label;
+    if (options?.cause !== undefined) {
+      (this as Error & { cause?: unknown }).cause = options.cause;
+    }
+  }
+}
+
 export function isFirestoreQuotaOrDeadlineError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   const code = String((err as { code?: unknown })?.code ?? "");
   return (
+    err instanceof FirestoreRateLimitError ||
     /RESOURCE_EXHAUSTED|Quota exceeded|quota exceeded/i.test(msg) ||
     /DEADLINE_EXCEEDED|Total timeout of API google\.firestore/i.test(msg) ||
     /UNAVAILABLE|Too many requests|rate.?limit/i.test(msg) ||
@@ -32,6 +51,7 @@ export function isFirestoreQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   const code = String((err as { code?: unknown })?.code ?? "");
   return (
+    err instanceof FirestoreRateLimitError ||
     /RESOURCE_EXHAUSTED|Quota exceeded|quota exceeded/i.test(msg) ||
     code === "8" ||
     /resource-exhausted/i.test(code)
@@ -66,16 +86,11 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * Backoff exponencial com jitter full (0..delay).
- * Cap 45s — Spark precisa de pausas longas após RESOURCE_EXHAUSTED.
- */
-export function computeBackoffMs(attempt: number, baseMs = 1500): number {
-  const exp = Math.min(45_000, baseMs * 2 ** Math.max(0, attempt - 1));
+export function computeBackoffMs(attempt: number, baseMs = 800): number {
+  const exp = Math.min(20_000, baseMs * 2 ** Math.max(0, attempt - 1));
   return Math.floor(Math.random() * (exp + 1));
 }
 
-/** Backoff mínimo mais alto quando é taxa (RESOURCE_EXHAUSTED). */
 export function computeRateLimitBackoffMs(attempt: number, baseMs = 2500): number {
   const exp = Math.min(45_000, baseMs * 2 ** Math.max(0, attempt - 1));
   const floor = Math.min(exp, Math.min(8_000, 1_200 * attempt));
@@ -89,11 +104,18 @@ export async function withFirestoreRetry<T>(
     baseMs?: number;
     signal?: AbortSignal;
     label?: string;
+    /**
+     * Se true (default no scan), RESOURCE_EXHAUSTED falha na 1ª tentativa —
+     * retry em loop só piora a taxa no Spark.
+     */
+    failFastOnRateLimit?: boolean;
+    /** Contagem de reads já feitas (para enriquecer o erro). */
+    readsAttempted?: number;
   }
 ): Promise<T> {
-  // Spark: mais tentativas + base maior (taxa, não timeout cego).
-  const maxAttempts = options?.maxAttempts ?? 7;
-  const baseMs = options?.baseMs ?? 1500;
+  const failFast = options?.failFastOnRateLimit !== false;
+  const maxAttempts = options?.maxAttempts ?? (failFast ? 2 : 4);
+  const baseMs = options?.baseMs ?? 800;
   let lastErr: unknown;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -103,12 +125,31 @@ export async function withFirestoreRetry<T>(
     } catch (err) {
       lastErr = err;
       if (err instanceof ScanCancelledError) throw err;
+
+      if (isFirestoreQuotaError(err)) {
+        const wrapped = new FirestoreRateLimitError(
+          err instanceof Error ? err.message : String(err),
+          {
+            reads_attempted: options?.readsAttempted ?? 0,
+            label: options?.label,
+            cause: err,
+          }
+        );
+        if (failFast || attempt >= maxAttempts) throw wrapped;
+        const wait = computeRateLimitBackoffMs(attempt, Math.max(baseMs, 2500));
+        console.warn(
+          `[data-architecture] Firestore rate-limit retry ${attempt}/${maxAttempts}` +
+            (options?.label ? ` (${options.label})` : "") +
+            ` wait=${wait}ms`
+        );
+        await sleep(wait, options?.signal);
+        continue;
+      }
+
       if (!isFirestoreQuotaOrDeadlineError(err) || attempt >= maxAttempts) {
         throw err;
       }
-      const wait = isFirestoreQuotaError(err)
-        ? computeRateLimitBackoffMs(attempt, Math.max(baseMs, 2500))
-        : computeBackoffMs(attempt, baseMs);
+      const wait = computeBackoffMs(attempt, baseMs);
       console.warn(
         `[data-architecture] Firestore retry ${attempt}/${maxAttempts}` +
           (options?.label ? ` (${options.label})` : "") +
@@ -122,8 +163,9 @@ export async function withFirestoreRetry<T>(
   throw lastErr;
 }
 
+/** Spark: pedir 5–10 min de espera após taxa. */
 export function suggestedRetryAfterSeconds(err: unknown): number {
-  if (isFirestoreQuotaError(err)) return 120;
-  if (isFirestoreQuotaOrDeadlineError(err)) return 45;
-  return 20;
+  if (isFirestoreQuotaError(err)) return 600;
+  if (isFirestoreQuotaOrDeadlineError(err)) return 120;
+  return 30;
 }

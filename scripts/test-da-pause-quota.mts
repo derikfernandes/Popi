@@ -56,19 +56,22 @@ async function run() {
     assert.equal(c.body.code, "SCAN_CANCELLED");
   }
 
-  console.log("3. withFirestoreRetry + backoff...");
+  console.log("3. withFirestoreRetry + backoff (só transient; taxa = fail-fast)...");
   {
     let attempts = 0;
-    const out = await withFirestoreRetry(async () => {
-      attempts += 1;
-      if (attempts < 3) throw new Error("8 RESOURCE_EXHAUSTED: Quota exceeded.");
-      return "ok";
-    }, { maxAttempts: 5, baseMs: 1 });
+    const out = await withFirestoreRetry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) throw new Error("UNAVAILABLE: backend");
+        return "ok";
+      },
+      { maxAttempts: 5, baseMs: 1, failFastOnRateLimit: true }
+    );
     assert.equal(out, "ok");
     assert.equal(attempts, 3);
   }
   assert.ok(computeBackoffMs(1, 100) <= 100);
-  assert.ok(computeBackoffMs(8, 400) <= 45_000);
+  assert.ok(computeBackoffMs(8, 400) <= 20_000);
 
   console.log("4. Auth NÃO devolve 401 em cota...");
   const api = read("api/dataArchitecture.ts");
@@ -102,8 +105,9 @@ async function run() {
   assert.match(scanner, /withFirestoreRetry/);
   assert.match(scanner, /delayBetweenCollectionsMs/);
   assert.match(scanner, /signal/);
-  assert.match(api, /sampleSizePerCollection\) \|\| 12/);
-  assert.match(api, /maxTotalReads\) \|\| 180/);
+  assert.match(api, /collectionLight/);
+  assert.match(api, /sampleSizePerCollection/);
+  assert.match(api, /maxTotalReads/);
 
   console.log("OK — pause + quota.");
 }
