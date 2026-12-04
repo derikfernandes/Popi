@@ -29,14 +29,57 @@ function MetricCard({
   );
 }
 
+function autoSyncLabel(state: string, scanning: boolean): string {
+  if (scanning || state === "scanning") return "Sincronizando catálogo automaticamente…";
+  if (state === "pending") return "Preparando sync automática…";
+  if (state === "skipped_recent") return "Catálogo recente — sync automática adiada.";
+  if (state === "synced") return "Catálogo sincronizado automaticamente.";
+  if (state === "error") return "Falha na sync automática (veja o erro abaixo).";
+  return "Sync automática ativa ao abrir esta página.";
+}
+
 export default function OverviewTab() {
-  const { overview, manifestStatus, scanning, runScan, catalog, error } =
-    useDataArchitecture();
+  const {
+    overview,
+    manifestStatus,
+    scanning,
+    autoSyncState,
+    runScan,
+    catalog,
+    error,
+  } = useDataArchitecture();
+
+  if (!overview && (scanning || autoSyncState === "scanning" || autoSyncState === "pending")) {
+    return (
+      <div className="text-sm text-slate-500 flex items-center gap-2">
+        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+        {autoSyncLabel(autoSyncState, scanning)}
+      </div>
+    );
+  }
 
   if (!overview) {
     return (
-      <div className="text-sm text-slate-500">
-        Carregue ou execute uma análise para ver o overview.
+      <div className="space-y-3">
+        {error && (
+          <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 text-amber-800 text-sm rounded-xl px-4 py-3">
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+        <div className="text-sm text-slate-500">
+          O catálogo sincroniza sozinho ao abrir esta página. Se preferir, execute a
+          análise manualmente.
+        </div>
+        <button
+          type="button"
+          disabled={scanning}
+          onClick={() => void runScan("full")}
+          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${scanning ? "animate-spin" : ""}`} />
+          Análise Completa (manual)
+        </button>
       </div>
     );
   }
@@ -51,7 +94,7 @@ export default function OverviewTab() {
           className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${scanning ? "animate-spin" : ""}`} />
-          Executar Análise Completa
+          Análise Completa
         </button>
         <button
           type="button"
@@ -61,6 +104,9 @@ export default function OverviewTab() {
         >
           Apenas Código
         </button>
+        <span className="text-[11px] text-slate-500 px-1">
+          {autoSyncLabel(autoSyncState, scanning)}
+        </span>
       </div>
 
       {error && (

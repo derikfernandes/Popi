@@ -227,6 +227,19 @@ export async function writeScanRun(
   await admin.guardedSet(ref, run as unknown as Record<string, unknown>, { merge: true });
 }
 
+/** Últimos runs de scan (mais recentes primeiro) para política de auto-sync. */
+export async function listRecentScanRuns(
+  admin: GuardedAdminHandles,
+  limitCount = 10
+): Promise<DaScanRunDoc[]> {
+  const snap = await admin
+    .catalogCollection("da_scan_runs")
+    .orderBy("started_at", "desc")
+    .limit(limitCount)
+    .get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaScanRunDoc);
+}
+
 const SNAPSHOT_INLINE_LIMIT = 700_000; // bytes approx (Firestore 1MB/doc)
 
 export async function writeArchitectureSnapshot(
