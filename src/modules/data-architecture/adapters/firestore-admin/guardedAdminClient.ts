@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
+import { cert, getApp, initializeApp, type App } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
 import {
   getFirestore,
@@ -15,6 +15,8 @@ import {
   type WriteResult,
 } from "firebase-admin/firestore";
 
+const ADMIN_APP_NAME = "popi-data-architecture";
+
 export class CatalogWriteGuardError extends Error {
   constructor(message: string) {
     super(message);
@@ -22,20 +24,83 @@ export class CatalogWriteGuardError extends Error {
   }
 }
 
+export interface PrivateKeyDebugInfo {
+  length: number;
+  starts_with_quote: boolean;
+  starts_with_brace: boolean;
+  has_begin_marker: boolean;
+  has_end_marker: boolean;
+  has_literal_backslash_n: boolean;
+  has_real_newline: boolean;
+}
+
+/** Metadados seguros da env (nunca inclui o material da chave). */
+export function inspectPrivateKeyEnv(raw: string | undefined): PrivateKeyDebugInfo {
+  const v = raw ?? "";
+  return {
+    length: v.length,
+    starts_with_quote: v.trimStart().startsWith('"') || v.trimStart().startsWith("'"),
+    starts_with_brace: v.trimStart().startsWith("{"),
+    has_begin_marker: /BEGIN [A-Z0-9 ]*PRIVATE KEY/.test(v),
+    has_end_marker: /END [A-Z0-9 ]*PRIVATE KEY/.test(v),
+    has_literal_backslash_n: /\\n/.test(v),
+    has_real_newline: /\n/.test(v),
+  };
+}
+
 /**
  * Normaliza PEM vindo da Vercel/env:
- * - remove aspas externas (usuário cola o exemplo documentado com aspas)
- * - converte `\n` literais em newlines reais
+ * - JSON completo da service account colado em PRIVATE_KEY
+ * - PEM JSON-stringificado (`"-----BEGIN...\\n..."`)
+ * - aspas externas
+ * - `\n` literais → newlines reais
  */
 export function normalizePrivateKey(raw: string): string {
   let key = raw.trim();
+
+  if (key.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(key) as { private_key?: unknown };
+      if (typeof parsed.private_key === "string") {
+        key = parsed.private_key.trim();
+      }
+    } catch {
+      /* continua com o valor original */
+    }
+  }
+
   if (
     (key.startsWith('"') && key.endsWith('"')) ||
     (key.startsWith("'") && key.endsWith("'"))
   ) {
-    key = key.slice(1, -1).trim();
+    try {
+      const parsed = JSON.parse(key);
+      if (typeof parsed === "string") {
+        key = parsed.trim();
+      } else {
+        key = key.slice(1, -1).trim();
+      }
+    } catch {
+      key = key.slice(1, -1).trim();
+    }
   }
-  return key.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r\n/g, "\n");
+
+  key = key
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .trim();
+
+  if (
+    !/BEGIN [A-Z0-9 ]*PRIVATE KEY/.test(key) ||
+    !/END [A-Z0-9 ]*PRIVATE KEY/.test(key)
+  ) {
+    throw new Error(
+      "Failed to parse private key: PEM markers missing (BEGIN/END PRIVATE KEY). Cole o PEM sem aspas, ou o JSON da service account inteiro."
+    );
+  }
+
+  return key;
 }
 
 export function assertCatalogCollectionPath(
@@ -136,12 +201,18 @@ export function getGuardedAdmin(options?: {
   const privateKey = normalizePrivateKey(process.env.FIREBASE_ADMIN_PRIVATE_KEY!);
   const databaseId = process.env.FIREBASE_ADMIN_DATABASE_ID || "(default)";
 
-  const app =
-    getApps()[0] ||
-    initializeApp({
-      credential: cert({ projectId, clientEmail, privateKey }),
-      projectId,
-    });
+  let app: App;
+  try {
+    app = getApp(ADMIN_APP_NAME);
+  } catch {
+    app = initializeApp(
+      {
+        credential: cert({ projectId, clientEmail, privateKey }),
+        projectId,
+      },
+      ADMIN_APP_NAME
+    );
+  }
 
   const db =
     databaseId && databaseId !== "(default)"

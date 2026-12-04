@@ -7,3 +7,5 @@ coverage/
 *.log
 .env*
 !.env.example
+# Cópia gerada no build Vercel (ver vercel.json buildCommand)
+api/data-architecture-code-manifest.json

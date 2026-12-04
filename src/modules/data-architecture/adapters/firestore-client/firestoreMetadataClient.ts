@@ -166,13 +166,34 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
   }
 }
 
+function readApiError(body: unknown, status: number): string {
+  if (body && typeof body === "object") {
+    const rec = body as Record<string, unknown>;
+    const detail =
+      typeof rec.detail === "string" && rec.detail.trim() ? ` — ${rec.detail}` : "";
+    if (typeof rec.error === "string" && rec.error.trim()) {
+      return `${rec.error}${detail}`;
+    }
+    if (rec.error && typeof rec.error === "object") {
+      const nested = rec.error as Record<string, unknown>;
+      if (typeof nested.message === "string" && nested.message.trim()) {
+        return `${nested.message}${detail}`;
+      }
+    }
+    if (typeof rec.message === "string" && rec.message.trim()) {
+      return `${rec.message}${detail}`;
+    }
+  }
+  return `HTTP ${status}`;
+}
+
 export async function fetchManifestStatus(idToken: string): Promise<Record<string, unknown>> {
   const res = await fetch("/api/data-architecture/manifest-status", {
     headers: { Authorization: `Bearer ${idToken}` },
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error((body as { error?: string }).error || `HTTP ${res.status}`);
+    throw new Error(readApiError(body, res.status));
   }
   return res.json();
 }
@@ -194,7 +215,7 @@ export async function triggerArchitectureScan(
   });
   if (!res.ok) {
     const payload = await res.json().catch(() => ({}));
-    throw new Error((payload as { error?: string }).error || `HTTP ${res.status}`);
+    throw new Error(readApiError(payload, res.status));
   }
   return res.json();
 }

@@ -1,12 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "buildCommand": "npm run da:scan-code && vite build",
+  "buildCommand": "npm run da:scan-code && cp generated/data-architecture-code-manifest.json api/data-architecture-code-manifest.json && vite build",
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
       "maxDuration": 300,
-      "includeFiles": "generated/**"
+      "includeFiles": "**/data-architecture-code-manifest.json"
     }
   },
   "rewrites": [
