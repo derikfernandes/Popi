@@ -203,6 +203,9 @@ export async function triggerArchitectureScan(
   body: {
     mode: "code_only" | "full" | "collection";
     targetCollections?: string[];
+    /** `auto` respeita TTL no backend; `manual` força novo scan. */
+    trigger?: "auto" | "manual";
+    force?: boolean;
   }
 ): Promise<Record<string, unknown>> {
   const res = await fetch("/api/data-architecture/scan", {

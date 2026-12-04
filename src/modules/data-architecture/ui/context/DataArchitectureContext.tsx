@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type {
@@ -18,6 +19,12 @@ import type {
 import type { DaIssueDoc } from "../../core/model/diagnostics.types";
 import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import { computeCatalogOverview } from "../../core/discovery/coverageCalculator";
+import {
+  AUTO_SCAN_FOCUS_DEBOUNCE_MS,
+  AUTO_SCAN_MIN_INTERVAL_MS,
+  AUTO_SCAN_POLL_INTERVAL_MS,
+  decideAutoScan,
+} from "../../core/discovery/autoScanPolicy";
 import type {
   IssueReviewDecision,
   MetadataRepositoryPort,
@@ -40,11 +47,20 @@ export type DataArchitectureTabId =
   | "diagnostics"
   | "history";
 
+export type AutoSyncState =
+  | "idle"
+  | "pending"
+  | "scanning"
+  | "skipped_recent"
+  | "synced"
+  | "error";
+
 export interface DataArchitectureContextValue {
   loading: boolean;
   scanning: boolean;
   enriching: boolean;
   snapshotting: boolean;
+  autoSyncState: AutoSyncState;
   error: string | null;
   catalog: CatalogState | null;
   overview: CatalogOverviewMetrics | null;
@@ -94,6 +110,11 @@ const PHASE4_TABS: DataArchitectureTabId[] = [
   "history",
 ];
 
+function readManifestSha(status: Record<string, unknown> | null): string | null {
+  const sha = status?.manifest_sha;
+  return typeof sha === "string" && sha.trim() ? sha : null;
+}
+
 export function DataArchitectureProvider({
   repository,
   actor,
@@ -111,6 +132,7 @@ export function DataArchitectureProvider({
   const [scanning, setScanning] = useState(false);
   const [enriching, setEnriching] = useState(false);
   const [snapshotting, setSnapshotting] = useState(false);
+  const [autoSyncState, setAutoSyncState] = useState<AutoSyncState>("pending");
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogState | null>(null);
   const [manifestStatus, setManifestStatus] = useState<Record<string, unknown> | null>(null);
@@ -120,21 +142,38 @@ export function DataArchitectureProvider({
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
 
+  const scanningRef = useRef(false);
+  const catalogRef = useRef<CatalogState | null>(null);
+  const manifestRef = useRef<Record<string, unknown> | null>(null);
+  const lastAutoAttemptRef = useRef(0);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountAutoDoneRef = useRef(false);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      let manifestErr: string | null = null;
       const [snap, status] = await Promise.all([
         repository.loadCatalogSnapshot(),
         getIdToken()
           .then((token) => fetchManifestStatus(token))
           .catch((err) => {
+            manifestErr = err?.message || String(err);
             console.warn("manifest-status:", err);
             return null;
           }),
       ]);
       setCatalog(snap);
+      catalogRef.current = snap;
       setManifestStatus(status);
+      manifestRef.current = status;
+      if (manifestErr) {
+        // Superfície clara para FIREBASE_ADMIN_* / 503 (como no #31).
+        setError(manifestErr);
+      } else if (status?.error && typeof status.error === "string") {
+        setError(status.error);
+      }
     } catch (err: any) {
       setError(err?.message || String(err));
     } finally {
@@ -147,21 +186,111 @@ export function DataArchitectureProvider({
   }, [refresh]);
 
   const runScan = useCallback(
-    async (mode: "code_only" | "full" | "collection") => {
+    async (
+      mode: "code_only" | "full" | "collection",
+      opts?: { trigger?: "auto" | "manual" }
+    ) => {
+      const trigger = opts?.trigger ?? "manual";
+      if (scanningRef.current) return;
+      scanningRef.current = true;
       setScanning(true);
+      if (trigger === "auto") setAutoSyncState("scanning");
       setError(null);
       try {
         const token = await getIdToken();
-        await triggerArchitectureScan(token, { mode });
+        const result = await triggerArchitectureScan(token, {
+          mode,
+          trigger,
+          force: trigger === "manual",
+        });
+        if (result?.skipped) {
+          setAutoSyncState("skipped_recent");
+          await refresh();
+          return;
+        }
         await refresh();
+        if (trigger === "auto") setAutoSyncState("synced");
+        else setAutoSyncState("synced");
       } catch (err: any) {
-        setError(err?.message || String(err));
+        const msg = err?.message || String(err);
+        setError(msg);
+        if (trigger === "auto") setAutoSyncState("error");
       } finally {
+        scanningRef.current = false;
         setScanning(false);
       }
     },
     [getIdToken, refresh]
   );
+
+  const maybeAutoScan = useCallback(
+    async (source: "mount" | "focus" | "interval") => {
+      if (scanningRef.current) return;
+      const now = Date.now();
+      // Debounce global entre tentativas automáticas (além do TTL do catálogo).
+      if (now - lastAutoAttemptRef.current < AUTO_SCAN_FOCUS_DEBOUNCE_MS) return;
+
+      const snap = catalogRef.current;
+      const status = manifestRef.current;
+      const decision = decideAutoScan({
+        catalog: snap,
+        preferredMode: "full",
+        manifestSha: readManifestSha(status),
+        nowMs: now,
+        minIntervalMs: AUTO_SCAN_MIN_INTERVAL_MS,
+      });
+
+      if (!decision.shouldScan) {
+        setAutoSyncState(
+          decision.reason === "recent_ok" || decision.reason === "already_running"
+            ? "skipped_recent"
+            : "idle"
+        );
+        return;
+      }
+
+      lastAutoAttemptRef.current = now;
+      console.info(`[data-architecture] auto-scan (${source}): ${decision.reason}`);
+      await runScan("full", { trigger: "auto" });
+    },
+    [runScan]
+  );
+
+  // Auto-scan ao montar, após o primeiro load do catálogo.
+  useEffect(() => {
+    if (loading) return;
+    if (mountAutoDoneRef.current) return;
+    mountAutoDoneRef.current = true;
+    void maybeAutoScan("mount");
+  }, [loading, maybeAutoScan]);
+
+  // Refresh razoável: foco da aba (debounce) + intervalo longo.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = setTimeout(() => {
+        void (async () => {
+          await refresh();
+          await maybeAutoScan("focus");
+        })();
+      }, AUTO_SCAN_FOCUS_DEBOUNCE_MS);
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    const poll = setInterval(() => {
+      void (async () => {
+        await refresh();
+        await maybeAutoScan("interval");
+      })();
+    }, AUTO_SCAN_POLL_INTERVAL_MS);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      clearInterval(poll);
+    };
+  }, [refresh, maybeAutoScan]);
 
   const enrichSemantics = useCallback(async () => {
     setEnriching(true);
@@ -275,6 +404,7 @@ export function DataArchitectureProvider({
     scanning,
     enriching,
     snapshotting,
+    autoSyncState,
     error,
     catalog,
     overview,

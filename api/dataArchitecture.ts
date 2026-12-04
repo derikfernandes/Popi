@@ -15,11 +15,16 @@ import {
 import { inspectFirestoreStructure } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.js";
 import {
   loadExistingCatalog,
+  listRecentScanRuns,
   listSnapshotSummaries,
   upsertCatalogDocuments,
   writeArchitectureSnapshot,
   writeScanRun,
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
+import {
+  AUTO_SCAN_MIN_INTERVAL_MS,
+  decideAutoScan,
+} from "../src/modules/data-architecture/core/discovery/autoScanPolicy.js";
 import { reconcileCatalog } from "../src/modules/data-architecture/core/discovery/reconciler.js";
 import { buildRelationships } from "../src/modules/data-architecture/core/relationships/relationshipEngine.js";
 import { buildLineageArtifacts } from "../src/modules/data-architecture/core/lineage/lineageBuilder.js";
@@ -41,7 +46,10 @@ import {
   snapshotId,
 } from "../src/modules/data-architecture/core/model/stableIds.js";
 import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.js";
-import type { DaScanRunDoc } from "../src/modules/data-architecture/core/model/metadata.types.js";
+import type {
+  CatalogState,
+  DaScanRunDoc,
+} from "../src/modules/data-architecture/core/model/metadata.types.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -252,6 +260,9 @@ export function registerDataArchitectureRoutes(
     requireAdmin,
     wrapAsync(async (req: AuthedRequest, res: Response) => {
       const mode = (req.body?.mode || "full") as "code_only" | "full" | "collection";
+      const trigger = req.body?.trigger === "auto" ? "auto" : "manual";
+      // Manual sempre força; auto respeita TTL / scan em andamento.
+      const force = trigger === "manual" || req.body?.force === true;
       const targetCollections = Array.isArray(req.body?.targetCollections)
         ? (req.body.targetCollections as string[])
         : undefined;
@@ -270,9 +281,55 @@ export function registerDataArchitectureRoutes(
         return;
       }
 
-      const admin = getGuardedAdmin({
-        catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
-      });
+      let admin;
+      try {
+        admin = getGuardedAdmin({
+          catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
+        });
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        res.status(503).json({
+          error:
+            "FIREBASE_ADMIN_* inválido ou ausente. Confira PROJECT_ID, CLIENT_EMAIL e PRIVATE_KEY (PEM sem aspas ou JSON da service account).",
+          detail: msg.slice(0, 240),
+          private_key_debug: inspectPrivateKeyEnv(
+            process.env.FIREBASE_ADMIN_PRIVATE_KEY
+          ),
+        });
+        return;
+      }
+
+      if (!force) {
+        const recentRuns = await listRecentScanRuns(admin, 20);
+        const entityProbe = await admin.catalogCollection("da_entities").limit(1).get();
+        const catalogProbe: CatalogState = {
+          // Só precisamos saber se há entidades; o conteúdo não entra na política.
+          entities: entityProbe.empty
+            ? []
+            : [{ id: "probe", kind: "collection", name: "probe" } as CatalogState["entities"][number]],
+          fields: [],
+          scanRuns: recentRuns,
+          glossary: [],
+          loadedAt: startedAt,
+        };
+        const decision = decideAutoScan({
+          catalog: catalogProbe,
+          preferredMode: mode,
+          manifestSha: sha,
+          force: false,
+          minIntervalMs: AUTO_SCAN_MIN_INTERVAL_MS,
+        });
+        if (!decision.shouldScan) {
+          res.json({
+            skipped: true,
+            reason: decision.reason,
+            trigger,
+            run: decision.lastRun,
+            summary: null,
+          });
+          return;
+        }
+      }
 
       const runBase: DaScanRunDoc = {
         id: runId,
@@ -422,18 +479,35 @@ export function registerDataArchitectureRoutes(
         });
       } catch (err: any) {
         console.error("[data-architecture] scan error:", err);
+        const msg = err?.message || String(err);
         const failed: DaScanRunDoc = {
           ...runBase,
           status: "failed",
           finished_at: new Date().toISOString(),
-          errors: [err?.message || String(err)],
+          errors: [msg],
         };
         try {
           await writeScanRun(admin, failed);
         } catch {
           /* ignore secondary */
         }
-        res.status(500).json({ error: err?.message || "Falha no scan", run: failed });
+        if (
+          /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key|PEM markers missing|Firebase Admin não configurado/i.test(
+            msg
+          )
+        ) {
+          res.status(503).json({
+            error:
+              "FIREBASE_ADMIN_* inválido ou ausente. Confira PROJECT_ID, CLIENT_EMAIL e PRIVATE_KEY (PEM sem aspas ou JSON da service account).",
+            detail: msg.slice(0, 240),
+            private_key_debug: inspectPrivateKeyEnv(
+              process.env.FIREBASE_ADMIN_PRIVATE_KEY
+            ),
+            run: failed,
+          });
+          return;
+        }
+        res.status(500).json({ error: msg || "Falha no scan", run: failed });
       }
     })
   );
