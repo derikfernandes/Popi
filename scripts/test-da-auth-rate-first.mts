@@ -24,6 +24,7 @@ import { mapScanError } from "../src/modules/data-architecture/adapters/firestor
 import {
   clearRateLimitCircuit,
   isRateLimitCircuitOpen,
+  isRateLimitWarm,
   markRateLimitCircuitOpen,
   rateLimitCircuitRemainingSeconds,
 } from "../src/modules/data-architecture/adapters/firestore-admin/rateLimitCircuit.ts";
@@ -118,13 +119,31 @@ async function run() {
     assert.doesNotMatch(String(mapped.body.hint), /Auth lê users/);
   }
 
-  console.log("6. Scanner conta tentativa antes do round-trip...");
+  console.log("6. Scanner conta tentativa + pausa pré-sample...");
   const scanner = read(
     "src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.ts"
   );
   assert.match(scanner, /const attempted = reads \+ 1/);
   assert.match(scanner, /sample:\$\{colId\}/);
   assert.doesNotMatch(scanner, /sample:\{id\}/);
+  assert.match(scanner, /preFirstReadDelayMs/);
+  assert.match(scanner, /didPreFirstDelay/);
+
+  console.log("6b. Soft-warm circuit...");
+  {
+    clearRateLimitCircuit();
+    assert.equal(isRateLimitWarm(), false);
+    markRateLimitCircuitOpen("sample:x", 1);
+    // hard open ~1s; warm extends +120s
+    assert.equal(isRateLimitCircuitOpen(), true);
+    assert.equal(isRateLimitWarm(), true);
+    clearRateLimitCircuit();
+  }
+  const circuitSrc = read(
+    "src/modules/data-architecture/adapters/firestore-admin/rateLimitCircuit.ts"
+  );
+  assert.match(circuitSrc, /isRateLimitWarm/);
+  assert.match(circuitSrc, /warmUntilMs/);
 
   console.log("7. API: allowlist antes de users.get; defer IO code_only+collection...");
   const api = read("api/dataArchitecture.ts");
@@ -141,6 +160,9 @@ async function run() {
   assert.match(api, /commitDelayMs:\s*600/);
   assert.match(api, /nunca probe da_\*/);
   assert.match(api, /isRateLimitCircuitOpen/);
+  assert.match(api, /isRateLimitWarm/);
+  assert.match(api, /preFirstReadDelayMs/);
+  assert.match(api, /scan\.circuit\.pre_sample/);
 
   console.log("8. Upsert: skipExistingLookups + delay; collection entitiesAndFieldsOnly...");
   const store = read(

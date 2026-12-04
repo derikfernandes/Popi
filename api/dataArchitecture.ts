@@ -35,6 +35,7 @@ import {
 } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreRetry.js";
 import {
   isRateLimitCircuitOpen,
+  isRateLimitWarm,
   markRateLimitCircuitOpen,
   rateLimitCircuitRemainingSeconds,
 } from "../src/modules/data-architecture/adapters/firestore-admin/rateLimitCircuit.js";
@@ -410,17 +411,26 @@ export function registerDataArchitectureRoutes(
       );
       const delayBetweenCollectionsMs = Math.min(
         Math.max(
-          Number(req.body?.delayBetweenCollectionsMs) || (collectionLight ? 1000 : 600),
+          Number(req.body?.delayBetweenCollectionsMs) || (collectionLight ? 1500 : 600),
           0
         ),
-        5000
+        8000
       );
       const delayBetweenReadsMs = Math.min(
         Math.max(
-          Number(req.body?.delayBetweenReadsMs) || (collectionLight ? 1000 : 500),
+          Number(req.body?.delayBetweenReadsMs) || (collectionLight ? 2000 : 500),
           0
         ),
-        5000
+        8000
+      );
+      // Taxa quente (soft circuit) → pausa maior antes do 1º sample.
+      const preFirstReadDelayMs = Math.min(
+        Math.max(
+          Number(req.body?.preFirstReadDelayMs) ||
+            (collectionLight ? (isRateLimitWarm() ? 6000 : 3500) : isRateLimitWarm() ? 4000 : 0),
+          0
+        ),
+        15_000
       );
       const skipCollectionIds = Array.isArray(req.body?.skipCollectionIds)
         ? (req.body.skipCollectionIds as string[])
@@ -549,6 +559,20 @@ export function registerDataArchitectureRoutes(
         // Sample ANTES de qualquer load de catálogo (só full/collection).
         let observation = null;
         if (mode === "full" || mode === "collection") {
+          // Re-checa circuit imediatamente antes do 1º sample.
+          if (isRateLimitCircuitOpen()) {
+            const retry = rateLimitCircuitRemainingSeconds();
+            res.status(429).json({
+              error: `Limite de taxa ativo (circuit) antes do sample. Aguarde ~${Math.max(5, Math.ceil(retry / 60))}–10 minutos.`,
+              code: "FIRESTORE_RATE_LIMITED",
+              stage: "scan.circuit.pre_sample",
+              failing_op: "scan.circuit.pre_sample",
+              reads_attempted: 0,
+              retry_after_seconds: retry,
+              hint: "Taxa ainda quente — não iniciou query sample.",
+            });
+            return;
+          }
           observation = await inspectFirestoreStructure(admin.db, popiArchitectureConfig, {
             targetCollections: mode === "collection" ? targetCollections : undefined,
             sampleSizePerCollection,
@@ -556,6 +580,7 @@ export function registerDataArchitectureRoutes(
             maxTotalReads,
             delayBetweenCollectionsMs,
             delayBetweenReadsMs,
+            preFirstReadDelayMs,
             skipCollectionIds,
             skipCount: collectionLight || req.body?.skipCount === true,
             skipListRootCollections: collectionLight,
