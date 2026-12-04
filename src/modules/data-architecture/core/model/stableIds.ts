@@ -77,6 +77,16 @@ export function glossaryTermId(term: string): string {
   return truncateStableId(`glo__${slugifyIdPart(term.toLowerCase())}`);
 }
 
+export function relationshipId(
+  sourceEntityId: string,
+  relationType: string,
+  targetEntityId: string
+): string {
+  return truncateStableId(
+    `rel__${slugifyIdPart(sourceEntityId)}__${slugifyIdPart(relationType)}__${slugifyIdPart(targetEntityId)}`
+  );
+}
+
 export function canonicalCollectionPath(
   parentPath: string | null,
   collectionId: string,

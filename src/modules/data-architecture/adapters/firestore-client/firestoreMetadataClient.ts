@@ -21,6 +21,7 @@ import type {
   ManualEntityMetadata,
   ManualFieldMetadata,
 } from "../../core/model/metadata.types";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import type {
   IssueReviewDecision,
   MetadataRepositoryPort,
@@ -32,9 +33,10 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
   constructor(private readonly db: Firestore) {}
 
   async loadCatalogSnapshot(): Promise<CatalogState> {
-    const [entitiesSnap, fieldsSnap, runsSnap, glossarySnap] = await Promise.all([
+    const [entitiesSnap, fieldsSnap, relsSnap, runsSnap, glossarySnap] = await Promise.all([
       getDocs(collection(this.db, "da_entities")),
       getDocs(collection(this.db, "da_fields")),
+      getDocs(collection(this.db, "da_relationships")),
       getDocs(query(collection(this.db, "da_scan_runs"), orderBy("started_at", "desc"), limit(20))),
       getDocs(collection(this.db, "da_glossary")),
     ]);
@@ -42,6 +44,7 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
     return {
       entities: entitiesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaEntityDoc),
       fields: fieldsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaFieldDoc),
+      relationships: relsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaRelationshipDoc),
       scanRuns: runsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaScanRunDoc),
       glossary: glossarySnap.docs.map((d) => ({ id: d.id, ...d.data() }) as GlossaryTermDoc),
       loadedAt: new Date().toISOString(),
@@ -79,11 +82,20 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
   }
 
   async reviewRelationship(
-    _relId: string,
-    _decision: ReviewDecision,
-    _actor: ActorRef
+    relId: string,
+    decision: ReviewDecision,
+    actor: ActorRef
   ): Promise<void> {
-    throw new Error("Revisão de relacionamentos disponível na Fase 2.");
+    const ref = doc(this.db, "da_relationships", relId);
+    await updateDoc(ref, {
+      manual: {
+        validation_status: decision.validation_status,
+        technical_notes: decision.technical_notes ?? null,
+        updated_by: actor.uid,
+        updated_by_name: actor.display_name || actor.email || null,
+        updated_at: new Date().toISOString(),
+      },
+    });
   }
 
   async reviewIssue(
