@@ -24,7 +24,7 @@ export function mapScanError(err: unknown): MappedScanError {
       body: {
         error: "Análise pausada pelo usuário.",
         code: "SCAN_CANCELLED",
-        hint: "Clique em Análise Completa para retomar quando quiser.",
+        hint: "Clique em Análise Completa ou Uma coleção para retomar quando quiser.",
       },
     };
   }
@@ -37,11 +37,11 @@ export function mapScanError(err: unknown): MappedScanError {
     return {
       httpStatus: 429,
       body: {
-        error: `Cota Firestore esgotada. Tente de novo em ${retry_after_seconds}s.`,
-        code: "FIRESTORE_QUOTA_EXCEEDED",
+        error: `Limite de taxa do Firestore (não é a cota diária). Aguarde ~${retry_after_seconds}s e use “Uma coleção” ou “Continuar parcial”.`,
+        code: "FIRESTORE_RATE_LIMITED",
         detail,
         retry_after_seconds,
-        hint: "Reduza a frequência de scans ou aguarde a cota liberar.",
+        hint: "No plano Spark, RESOURCE_EXHAUSTED costuma ser taxa (req/s). A cota diária (~50k) pode estar ok. Prefira scans leves e serializados.",
       },
     };
   }
@@ -50,11 +50,11 @@ export function mapScanError(err: unknown): MappedScanError {
     return {
       httpStatus: 503,
       body: {
-        error: `Firestore temporariamente indisponível (deadline/rate). Tente de novo em ${retry_after_seconds}s.`,
+        error: `Firestore temporariamente indisponível (deadline/taxa). Tente de novo em ${retry_after_seconds}s.`,
         code: "FIRESTORE_TRANSIENT",
         detail,
         retry_after_seconds,
-        hint: "O scan usa amostras menores e backoff; não aumentamos o timeout cego.",
+        hint: "O scan é 100% serial com delays; não aumentamos o timeout cego.",
       },
     };
   }

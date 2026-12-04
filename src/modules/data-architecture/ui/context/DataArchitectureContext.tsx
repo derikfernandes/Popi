@@ -72,7 +72,14 @@ export interface DataArchitectureContextValue {
   selectField: (id: string | null) => void;
   selectRelationship: (id: string | null) => void;
   refresh: () => Promise<void>;
-  runScan: (mode: "code_only" | "full" | "collection") => Promise<void>;
+  runScan: (
+    mode: "code_only" | "full" | "collection",
+    options?: {
+      targetCollections?: string[];
+      cursorsByCollection?: Record<string, string>;
+      skipCollectionIds?: string[];
+    }
+  ) => Promise<void>;
   /** Cancela o POST /scan em andamento (só por ação do usuário). */
   pauseScan: () => void;
   enrichSemantics: () => Promise<void>;
@@ -181,7 +188,14 @@ export function DataArchitectureProvider({
   }, []);
 
   const runScan = useCallback(
-    async (mode: "code_only" | "full" | "collection") => {
+    async (
+      mode: "code_only" | "full" | "collection",
+      options?: {
+        targetCollections?: string[];
+        cursorsByCollection?: Record<string, string>;
+        skipCollectionIds?: string[];
+      }
+    ) => {
       if (scanningRef.current) return;
       scanningRef.current = true;
       setScanning(true);
@@ -198,6 +212,9 @@ export function DataArchitectureProvider({
             mode,
             trigger: "manual",
             force: true,
+            targetCollections: options?.targetCollections,
+            cursorsByCollection: options?.cursorsByCollection,
+            skipCollectionIds: options?.skipCollectionIds,
           },
           { signal: controller.signal }
         );

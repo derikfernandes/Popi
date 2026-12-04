@@ -40,5 +40,8 @@ export interface DatabaseInspectorPort {
     subcollectionParentSample: number;
     maxTotalReads: number;
     cursorsByCollection?: Record<string, string>;
+    skipCollectionIds?: string[];
+    delayBetweenCollectionsMs?: number;
+    delayBetweenReadsMs?: number;
   }): Promise<DatabaseObservationReport>;
 }

@@ -184,22 +184,31 @@ export async function inspectFirestoreStructure(
     subcollectionParentSample: number;
     maxTotalReads: number;
     cursorsByCollection?: Record<string, string>;
-    /** Delay entre coleções para reduzir pressão de cota (ms). */
+    /** Coleções raiz já observadas a pular (continuar parcial). */
+    skipCollectionIds?: string[];
+    /** Delay entre coleções raiz (ms). Spark: 600+. */
     delayBetweenCollectionsMs?: number;
+    /** Delay mínimo entre CADA leitura Firestore (ms). 100% serial. */
+    delayBetweenReadsMs?: number;
     signal?: AbortSignal;
   }
 ): Promise<DatabaseObservationReport> {
-  // Cap mais baixo: preferir amostras menores + retry a timeout cego.
-  const sampleSize = Math.min(Math.max(options.sampleSizePerCollection, 1), 80);
+  // Spark: amostras pequenas + pacing serial (zero paralelismo).
+  const sampleSize = Math.min(Math.max(options.sampleSizePerCollection, 1), 15);
   const subParentSample = Math.max(options.subcollectionParentSample, 0);
-  const delayMs = Math.max(0, options.delayBetweenCollectionsMs ?? 180);
+  const delayMs = Math.max(0, options.delayBetweenCollectionsMs ?? 600);
+  const readDelayMs = Math.max(0, options.delayBetweenReadsMs ?? 500);
   const signal = options.signal;
   let reads = 0;
-  const notes: string[] = [];
+  let lastReadAt = 0;
+  const notes: string[] = [
+    "Scan 100% serial (sem paralelismo entre coleções/subcoleções).",
+  ];
   const cursors_by_collection: Record<string, string> = {
     ...(options.cursorsByCollection || {}),
   };
   let status: DatabaseObservationReport["status"] = "completed";
+  const skipIds = new Set(options.skipCollectionIds || []);
 
   const excluded = (id: string) =>
     config.excludedCollectionPatterns.some((p) => new RegExp(p).test(id)) ||
@@ -209,16 +218,33 @@ export async function inspectFirestoreStructure(
     if (signal?.aborted) throw new ScanCancelledError();
   };
 
-  const rootCols = await withFirestoreRetry(() => db.listCollections(), {
-    signal,
-    label: "listCollections",
-  });
+  /** Pace + retry: uma operação Firestore por vez. */
+  const paced = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
+    throwIfCancelled();
+    if (lastReadAt > 0 && readDelayMs > 0) {
+      const elapsed = Date.now() - lastReadAt;
+      const need = readDelayMs + Math.floor(Math.random() * 300);
+      if (elapsed < need) await sleep(need - elapsed, signal);
+    }
+    const result = await withFirestoreRetry(fn, { signal, label });
+    lastReadAt = Date.now();
+    return result;
+  };
+
+  const rootCols = await paced("listCollections", () => db.listCollections());
   reads += 1; // custo simbólico da listagem
 
   let targets = rootCols.map((c) => c.id).filter((id) => !excluded(id));
   if (options.targetCollections?.length) {
     const set = new Set(options.targetCollections);
     targets = targets.filter((id) => set.has(id));
+  }
+  if (skipIds.size) {
+    const before = targets.length;
+    targets = targets.filter((id) => !skipIds.has(id));
+    if (before !== targets.length) {
+      notes.push(`Pulando ${before - targets.length} coleção(ões) já observadas.`);
+    }
   }
 
   const collections: ObservedCollectionShape[] = [];
@@ -233,15 +259,12 @@ export async function inspectFirestoreStructure(
     }
 
     if (i > 0 && delayMs > 0) {
-      // Jitter leve entre coleções para não martelar a cota.
-      await sleep(delayMs + Math.floor(Math.random() * 120), signal);
+      // Extra spacing entre coleções raiz (além do pace por leitura).
+      await sleep(delayMs + Math.floor(Math.random() * 250), signal);
     }
 
     const colRef = db.collection(colId);
-    const countSnap = await withFirestoreRetry(() => colRef.count().get(), {
-      signal,
-      label: `count:${colId}`,
-    });
+    const countSnap = await paced(`count:${colId}`, () => colRef.count().get());
     reads += 1;
     const total_docs = countSnap.data().count || 0;
 
@@ -271,10 +294,7 @@ export async function inspectFirestoreStructure(
       query = colRef.orderBy("__name__").startAfter(cursor).limit(sampleSize);
     }
 
-    const snap = await withFirestoreRetry(() => query.get(), {
-      signal,
-      label: `sample:${colId}`,
-    });
+    const snap = await paced(`sample:${colId}`, () => query.get());
     reads += snap.size;
     for (const doc of snap.docs) {
       sampledDocs.push(doc);
@@ -298,10 +318,9 @@ export async function inspectFirestoreStructure(
         status = "partial_budget_reached";
         break;
       }
-      const subCols = await withFirestoreRetry(() => parentDoc.ref.listCollections(), {
-        signal,
-        label: `listSubs:${colId}`,
-      });
+      const subCols = await paced(`listSubs:${colId}`, () =>
+        parentDoc.ref.listCollections()
+      );
       reads += 1;
       for (const sub of subCols) {
         if (excluded(sub.id)) continue;
@@ -309,19 +328,17 @@ export async function inspectFirestoreStructure(
           discoveredSubs.set(sub.id, new Map());
           subTotals.set(sub.id, { total: 0, sampled: 0 });
         }
-        const subCount = await withFirestoreRetry(() => sub.count().get(), {
-          signal,
-          label: `countSub:${colId}/${sub.id}`,
-        });
+        const subCount = await paced(`countSub:${colId}/${sub.id}`, () =>
+          sub.count().get()
+        );
         reads += 1;
         const totals = subTotals.get(sub.id)!;
         totals.total += subCount.data().count || 0;
 
-        const subLimit = Math.min(5, sampleSize);
-        const subSnap = await withFirestoreRetry(() => sub.limit(subLimit).get(), {
-          signal,
-          label: `sampleSub:${colId}/${sub.id}`,
-        });
+        const subLimit = Math.min(3, sampleSize);
+        const subSnap = await paced(`sampleSub:${colId}/${sub.id}`, () =>
+          sub.limit(subLimit).get()
+        );
         reads += subSnap.size;
         totals.sampled += subSnap.size;
         const subFieldMap = discoveredSubs.get(sub.id)!;

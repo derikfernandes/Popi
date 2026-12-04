@@ -39,8 +39,8 @@ async function run() {
   {
     const q = mapScanError(new Error("8 RESOURCE_EXHAUSTED: Quota exceeded."));
     assert.equal(q.httpStatus, 429);
-    assert.equal(q.body.code, "FIRESTORE_QUOTA_EXCEEDED");
-    assert.match(q.body.error, /Cota Firestore|tente de novo/i);
+    assert.equal(q.body.code, "FIRESTORE_RATE_LIMITED");
+    assert.match(q.body.error, /limite de taxa|cota diária/i);
     assert.ok((q.body.retry_after_seconds ?? 0) >= 30);
   }
   {
@@ -68,7 +68,7 @@ async function run() {
     assert.equal(attempts, 3);
   }
   assert.ok(computeBackoffMs(1, 100) <= 100);
-  assert.ok(computeBackoffMs(8, 400) <= 20_000);
+  assert.ok(computeBackoffMs(8, 400) <= 45_000);
 
   console.log("4. Auth NÃO devolve 401 em cota...");
   const api = read("api/dataArchitecture.ts");
@@ -102,8 +102,8 @@ async function run() {
   assert.match(scanner, /withFirestoreRetry/);
   assert.match(scanner, /delayBetweenCollectionsMs/);
   assert.match(scanner, /signal/);
-  assert.match(api, /sampleSizePerCollection\) \|\| 25/);
-  assert.match(api, /maxTotalReads\) \|\| 600/);
+  assert.match(api, /sampleSizePerCollection\) \|\| 12/);
+  assert.match(api, /maxTotalReads\) \|\| 180/);
 
   console.log("OK — pause + quota.");
 }

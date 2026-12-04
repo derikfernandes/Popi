@@ -267,15 +267,19 @@ export class ScanPausedError extends Error {
   }
 }
 
+export type ArchitectureScanOptions = {
+  mode: "code_only" | "full" | "collection";
+  targetCollections?: string[];
+  cursorsByCollection?: Record<string, string>;
+  skipCollectionIds?: string[];
+  /** Mantido por compat; a UI atual só envia `manual` + `force`. */
+  trigger?: "auto" | "manual";
+  force?: boolean;
+};
+
 export async function triggerArchitectureScan(
   idToken: string,
-  body: {
-    mode: "code_only" | "full" | "collection";
-    targetCollections?: string[];
-    /** Mantido por compat; a UI atual só envia `manual` + `force`. */
-    trigger?: "auto" | "manual";
-    force?: boolean;
-  },
+  body: ArchitectureScanOptions,
   options?: { signal?: AbortSignal }
 ): Promise<Record<string, unknown>> {
   // AbortController só quando o usuário pausa — sem timeout automático no cliente.

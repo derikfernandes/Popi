@@ -291,20 +291,27 @@ export function registerDataArchitectureRoutes(
       const targetCollections = Array.isArray(req.body?.targetCollections)
         ? (req.body.targetCollections as string[])
         : undefined;
-      // Budget conservador: menos leituras + delay entre coleções (evita RESOURCE_EXHAUSTED).
+      // Spark: budget leve + pacing serial (taxa/req·s, não cota diária).
       const sampleSizePerCollection = Math.min(
-        Number(req.body?.sampleSizePerCollection) || 25,
-        80
-      );
-      const maxTotalReads = Math.min(Number(req.body?.maxTotalReads) || 600, 2000);
-      const subcollectionParentSample = Math.min(
-        Number(req.body?.subcollectionParentSample) || 5,
+        Number(req.body?.sampleSizePerCollection) || 12,
         15
       );
-      const delayBetweenCollectionsMs = Math.min(
-        Math.max(Number(req.body?.delayBetweenCollectionsMs) || 200, 0),
-        2000
+      const maxTotalReads = Math.min(Number(req.body?.maxTotalReads) || 180, 400);
+      const subcollectionParentSample = Math.min(
+        Number(req.body?.subcollectionParentSample) || 2,
+        5
       );
+      const delayBetweenCollectionsMs = Math.min(
+        Math.max(Number(req.body?.delayBetweenCollectionsMs) || 600, 0),
+        5000
+      );
+      const delayBetweenReadsMs = Math.min(
+        Math.max(Number(req.body?.delayBetweenReadsMs) || 500, 0),
+        3000
+      );
+      const skipCollectionIds = Array.isArray(req.body?.skipCollectionIds)
+        ? (req.body.skipCollectionIds as string[])
+        : undefined;
 
       const startedAt = new Date().toISOString();
       const runId = scanRunId(startedAt, `${req.daUser!.uid}:${mode}:${Date.now()}`);
@@ -417,6 +424,8 @@ export function registerDataArchitectureRoutes(
             subcollectionParentSample,
             maxTotalReads,
             delayBetweenCollectionsMs,
+            delayBetweenReadsMs,
+            skipCollectionIds,
             cursorsByCollection: req.body?.cursorsByCollection || undefined,
             signal: scanAbort.signal,
           });
