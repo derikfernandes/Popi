@@ -1,4 +1,4 @@
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { Type } from "@google/genai";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
@@ -1071,6 +1071,16 @@ registerDataArchitectureRoutes(app, {
     // carregados no futuro sem acoplar o scan ao Firestore de negócio aqui.
     return null;
   },
+});
+
+// Erro JSON explícito — evita HTML 500 do Express (UI mostra só "HTTP 500").
+app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  console.error("[api] unhandled:", err);
+  if (res.headersSent) return;
+  res.status(500).json({
+    error: err?.message || "Erro interno do servidor",
+    code: err?.code || null,
+  });
 });
 
 export default app;

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   getGuardedAdmin,
+  inspectPrivateKeyEnv,
   isFirebaseAdminConfigured,
   readCodeManifestFile,
 } from "../src/modules/data-architecture/adapters/firestore-admin/guardedAdminClient.js";
@@ -44,26 +45,54 @@ import type { DaScanRunDoc } from "../src/modules/data-architecture/core/model/m
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, "..");
-const MANIFEST_BASENAME = "data-architecture-code-manifest.json";
 
-/** Caminhos possíveis no serverless Vercel (cwd=/var/task) e em dev local. */
+/**
+ * Paths com literais estáticos para o NFT/Vercel File Tracing incluir o JSON.
+ * buildCommand também copia o manifesto para api/ (ao lado deste arquivo).
+ */
+const MANIFEST_PATH_STATIC = path.join(
+  __dirname,
+  "..",
+  "generated",
+  "data-architecture-code-manifest.json"
+);
+const MANIFEST_PATH_API_COPY = path.join(
+  __dirname,
+  "data-architecture-code-manifest.json"
+);
+
 function resolveManifestPath(): string {
   const candidates = [
-    path.join(process.cwd(), "generated", MANIFEST_BASENAME),
-    path.join(ROOT, "generated", MANIFEST_BASENAME),
-    path.join(__dirname, "..", "generated", MANIFEST_BASENAME),
-    path.join(__dirname, "generated", MANIFEST_BASENAME),
+    MANIFEST_PATH_API_COPY,
+    MANIFEST_PATH_STATIC,
+    path.join(process.cwd(), "api", "data-architecture-code-manifest.json"),
+    path.join(process.cwd(), "generated", "data-architecture-code-manifest.json"),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
   }
-  return candidates[0];
+  return MANIFEST_PATH_API_COPY;
 }
 
 type AuthedRequest = Request & {
   daUser?: { uid: string; email?: string; display_name?: string };
 };
+
+function wrapAsync(
+  handler: (req: AuthedRequest, res: Response, next: NextFunction) => Promise<void>
+) {
+  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    void handler(req, res, next).catch((err: any) => {
+      console.error("[data-architecture] unhandled:", err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: err?.message || "Erro interno Data Architecture.",
+          code: err?.code || null,
+        });
+      }
+    });
+  };
+}
 
 export interface DataArchitectureRouteDeps {
   generateContentWithFallback?: (
@@ -81,7 +110,7 @@ function parseBearer(req: Request): string | null {
   return m?.[1]?.trim() || null;
 }
 
-async function requireAdmin(
+async function requireAdminAsync(
   req: AuthedRequest,
   res: Response,
   next: NextFunction
@@ -91,6 +120,9 @@ async function requireAdmin(
       res.status(503).json({
         error:
           "Firebase Admin não configurado. Defina FIREBASE_ADMIN_PROJECT_ID, FIREBASE_ADMIN_CLIENT_EMAIL e FIREBASE_ADMIN_PRIVATE_KEY.",
+        private_key_debug: inspectPrivateKeyEnv(
+          process.env.FIREBASE_ADMIN_PRIVATE_KEY
+        ),
       });
       return;
     }
@@ -136,19 +168,25 @@ async function requireAdmin(
     console.error("[data-architecture] auth error:", err);
     // Credencial Admin inválida (aspas no PEM, \\n quebrado, chave truncada) → 503 claro.
     if (
-      /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key/i.test(
+      /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key|PEM markers missing/i.test(
         msg
       )
     ) {
       res.status(503).json({
         error:
-          "FIREBASE_ADMIN_PRIVATE_KEY inválida. Cole o PEM sem aspas externas; use \\n literais entre as linhas (ou multilinha na UI da Vercel).",
+          "FIREBASE_ADMIN_PRIVATE_KEY inválida. Na Vercel: cole o PEM multilinha sem aspas, ou o JSON inteiro da service account. Evite aspas externas no valor.",
+        detail: msg.slice(0, 240),
+        private_key_debug: inspectPrivateKeyEnv(
+          process.env.FIREBASE_ADMIN_PRIVATE_KEY
+        ),
       });
       return;
     }
     res.status(401).json({ error: msg || "Token inválido." });
   }
 }
+
+const requireAdmin = wrapAsync(requireAdminAsync);
 
 function loadManifest(): {
   manifest: StaticCodeManifest | null;
@@ -186,34 +224,33 @@ export function registerDataArchitectureRoutes(
   app.get(
     "/api/data-architecture/manifest-status",
     requireAdmin,
-    async (_req: AuthedRequest, res: Response) => {
-      try {
-        const { manifest, sha, error, path: manifestPath } = loadManifest();
-        res.json({
-          configured_admin_sdk: isFirebaseAdminConfigured(),
-          manifest_present: !!manifest,
-          manifest_sha: sha,
-          manifest_path: manifestPath || null,
-          generated_at: manifest?.generatedAt || null,
-          git_commit_sha: manifest?.gitCommitSha || null,
-          entity_count: manifest?.entities?.length || 0,
-          usage_count: manifest?.firestoreUsages?.length || 0,
-          route_count: manifest?.routes?.length || 0,
-          error: error || null,
-        });
-      } catch (err: any) {
-        console.error("[data-architecture] manifest-status error:", err);
-        res.status(500).json({
-          error: err?.message || "Falha ao ler status do manifesto.",
-        });
-      }
-    }
+    wrapAsync(async (_req: AuthedRequest, res: Response) => {
+      const { manifest, sha, error, path: manifestPath } = loadManifest();
+      // Touch estático ajuda o file tracer a ver o manifesto no bundle.
+      void MANIFEST_PATH_STATIC;
+      void MANIFEST_PATH_API_COPY;
+      res.json({
+        configured_admin_sdk: isFirebaseAdminConfigured(),
+        manifest_present: !!manifest,
+        manifest_sha: sha,
+        manifest_path: manifestPath || null,
+        generated_at: manifest?.generatedAt || null,
+        git_commit_sha: manifest?.gitCommitSha || null,
+        entity_count: manifest?.entities?.length || 0,
+        usage_count: manifest?.firestoreUsages?.length || 0,
+        route_count: manifest?.routes?.length || 0,
+        error: error || null,
+        private_key_debug: inspectPrivateKeyEnv(
+          process.env.FIREBASE_ADMIN_PRIVATE_KEY
+        ),
+      });
+    })
   );
 
   app.post(
     "/api/data-architecture/scan",
     requireAdmin,
-    async (req: AuthedRequest, res: Response) => {
+    wrapAsync(async (req: AuthedRequest, res: Response) => {
       const mode = (req.body?.mode || "full") as "code_only" | "full" | "collection";
       const targetCollections = Array.isArray(req.body?.targetCollections)
         ? (req.body.targetCollections as string[])
@@ -398,13 +435,13 @@ export function registerDataArchitectureRoutes(
         }
         res.status(500).json({ error: err?.message || "Falha no scan", run: failed });
       }
-    }
+    })
   );
 
   app.post(
     "/api/data-architecture/enrich-semantics",
     requireAdmin,
-    async (req: AuthedRequest, res: Response) => {
+    wrapAsync(async (req: AuthedRequest, res: Response) => {
       if (!deps.generateContentWithFallback) {
         res.status(503).json({
           error: "Enriquecimento semântico indisponível (Vertex AI não injetado).",
@@ -503,13 +540,13 @@ export function registerDataArchitectureRoutes(
         console.error("[data-architecture] enrich-semantics error:", err);
         res.status(500).json({ error: err?.message || "Falha no enriquecimento semântico" });
       }
-    }
+    })
   );
 
   app.post(
     "/api/data-architecture/snapshot",
     requireAdmin,
-    async (req: AuthedRequest, res: Response) => {
+    wrapAsync(async (req: AuthedRequest, res: Response) => {
       try {
         const admin = getGuardedAdmin({
           catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
@@ -580,6 +617,6 @@ export function registerDataArchitectureRoutes(
         console.error("[data-architecture] snapshot error:", err);
         res.status(500).json({ error: err?.message || "Falha ao publicar snapshot" });
       }
-    }
+    })
   );
 }
