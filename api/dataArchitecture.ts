@@ -2,7 +2,7 @@
  * Rotas Data Architecture — Admin SDK apenas no backend.
  * Autorização: Firebase ID Token + role admin ativo.
  */
-import type { Express, Request, Response, NextFunction } from "express";
+import type { IRouter, Request, Response, NextFunction } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -137,7 +137,7 @@ async function requireAdminAsync(
       return;
     }
 
-    const admin = getGuardedAdmin({
+    const admin = await getGuardedAdmin({
       catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
     });
     const decoded = await admin.auth.verifyIdToken(token);
@@ -221,12 +221,16 @@ function loadManifest(): {
   }
 }
 
+/**
+ * Registra rotas relativas no Router montado em `/api/data-architecture`
+ * (ver `dataArchitectureMount.ts`).
+ */
 export function registerDataArchitectureRoutes(
-  app: Express,
+  app: IRouter,
   deps: DataArchitectureRouteDeps = {}
 ): void {
   app.get(
-    "/api/data-architecture/manifest-status",
+    "/manifest-status",
     requireAdmin,
     wrapAsync(async (_req: AuthedRequest, res: Response) => {
       const { manifest, sha, error, path: manifestPath } = loadManifest();
@@ -253,7 +257,7 @@ export function registerDataArchitectureRoutes(
   );
 
   app.post(
-    "/api/data-architecture/scan",
+    "/scan",
     requireAdmin,
     wrapAsync(async (req: AuthedRequest, res: Response) => {
       const mode = (req.body?.mode || "full") as "code_only" | "full" | "collection";
@@ -280,7 +284,7 @@ export function registerDataArchitectureRoutes(
 
       let admin;
       try {
-        admin = getGuardedAdmin({
+        admin = await getGuardedAdmin({
           catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
         });
       } catch (err: any) {
@@ -510,7 +514,7 @@ export function registerDataArchitectureRoutes(
   );
 
   app.post(
-    "/api/data-architecture/enrich-semantics",
+    "/enrich-semantics",
     requireAdmin,
     wrapAsync(async (req: AuthedRequest, res: Response) => {
       if (!deps.generateContentWithFallback) {
@@ -521,7 +525,7 @@ export function registerDataArchitectureRoutes(
       }
 
       try {
-        const admin = getGuardedAdmin({
+        const admin = await getGuardedAdmin({
           catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
         });
         const catalog = await loadExistingCatalog(admin.db);
@@ -615,11 +619,11 @@ export function registerDataArchitectureRoutes(
   );
 
   app.post(
-    "/api/data-architecture/snapshot",
+    "/snapshot",
     requireAdmin,
     wrapAsync(async (req: AuthedRequest, res: Response) => {
       try {
-        const admin = getGuardedAdmin({
+        const admin = await getGuardedAdmin({
           catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
         });
         const catalog = await loadExistingCatalog(admin.db);

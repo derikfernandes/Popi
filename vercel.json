@@ -6,7 +6,7 @@
   "functions": {
     "api/index.ts": {
       "maxDuration": 300,
-      "includeFiles": "**/data-architecture-code-manifest.json"
+      "includeFiles": "{**/data-architecture-code-manifest.json,src/modules/data-architecture/**,api/dataArchitecture*.ts}"
     }
   },
   "rewrites": [
