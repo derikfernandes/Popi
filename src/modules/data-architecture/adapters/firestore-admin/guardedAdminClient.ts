@@ -22,8 +22,20 @@ export class CatalogWriteGuardError extends Error {
   }
 }
 
-function normalizePrivateKey(raw: string): string {
-  return raw.replace(/\\n/g, "\n");
+/**
+ * Normaliza PEM vindo da Vercel/env:
+ * - remove aspas externas (usuário cola o exemplo documentado com aspas)
+ * - converte `\n` literais em newlines reais
+ */
+export function normalizePrivateKey(raw: string): string {
+  let key = raw.trim();
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+  return key.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r\n/g, "\n");
 }
 
 export function assertCatalogCollectionPath(
