@@ -166,25 +166,81 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
   }
 }
 
-function readApiError(body: unknown, status: number): string {
-  if (body && typeof body === "object") {
-    const rec = body as Record<string, unknown>;
-    const detail =
-      typeof rec.detail === "string" && rec.detail.trim() ? ` — ${rec.detail}` : "";
-    if (typeof rec.error === "string" && rec.error.trim()) {
-      return `${rec.error}${detail}`;
-    }
-    if (rec.error && typeof rec.error === "object") {
-      const nested = rec.error as Record<string, unknown>;
-      if (typeof nested.message === "string" && nested.message.trim()) {
-        return `${nested.message}${detail}`;
+/**
+ * Extrai mensagem útil mesmo quando a Vercel devolve text/plain
+ * (FUNCTION_INVOCATION_FAILED) em vez do JSON do Express.
+ */
+export async function readFetchFailure(res: Response): Promise<string> {
+  const status = res.status;
+  const ctype = res.headers.get("content-type") || "";
+  const vercelError = res.headers.get("x-vercel-error") || "";
+  const vercelId = res.headers.get("x-vercel-id") || "";
+  const raw = await res.text().catch(() => "");
+
+  let body: Record<string, unknown> | null = null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        body = parsed as Record<string, unknown>;
       }
-    }
-    if (typeof rec.message === "string" && rec.message.trim()) {
-      return `${rec.message}${detail}`;
+    } catch {
+      body = null;
     }
   }
-  return `HTTP ${status}`;
+
+  const parts: string[] = [];
+
+  if (body) {
+    if (typeof body.error === "string" && body.error.trim()) {
+      parts.push(body.error.trim());
+    } else if (body.error && typeof body.error === "object") {
+      const nested = body.error as Record<string, unknown>;
+      if (typeof nested.message === "string" && nested.message.trim()) {
+        parts.push(nested.message.trim());
+      }
+    }
+    if (typeof body.message === "string" && body.message.trim()) {
+      if (!parts.includes(body.message.trim())) parts.push(body.message.trim());
+    }
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      parts.push(body.detail.trim());
+    }
+    if (typeof body.hint === "string" && body.hint.trim()) {
+      parts.push(body.hint.trim());
+    }
+    if (typeof body.code === "string" && body.code.trim()) {
+      parts.push(`code=${body.code.trim()}`);
+    }
+    if (body.private_key_debug && typeof body.private_key_debug === "object") {
+      parts.push(`private_key_debug=${JSON.stringify(body.private_key_debug)}`);
+    }
+  }
+
+  if (vercelError) {
+    parts.push(`x-vercel-error=${vercelError}`);
+  }
+
+  if (!body && raw.trim()) {
+    const snippet = raw.replace(/\s+/g, " ").trim().slice(0, 280);
+    if (snippet) parts.push(snippet);
+  }
+
+  if (ctype && !/json/i.test(ctype)) {
+    parts.push(`content-type=${ctype}`);
+  }
+
+  if (vercelId) {
+    parts.push(`x-vercel-id=${vercelId}`);
+  }
+
+  if (!parts.length) {
+    return `HTTP ${status}`;
+  }
+
+  // Prefixo com status quando a mensagem não deixa claro.
+  const joined = parts.join(" — ");
+  return joined.startsWith("HTTP ") ? joined : `HTTP ${status}: ${joined}`;
 }
 
 export async function fetchManifestStatus(idToken: string): Promise<Record<string, unknown>> {
@@ -192,8 +248,7 @@ export async function fetchManifestStatus(idToken: string): Promise<Record<strin
     headers: { Authorization: `Bearer ${idToken}` },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(readApiError(body, res.status));
+    throw new Error(await readFetchFailure(res));
   }
   return res.json();
 }
@@ -217,8 +272,7 @@ export async function triggerArchitectureScan(
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const payload = await res.json().catch(() => ({}));
-    throw new Error(readApiError(payload, res.status));
+    throw new Error(await readFetchFailure(res));
   }
   return res.json();
 }
@@ -236,8 +290,7 @@ export async function triggerSemanticEnrichment(
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const payload = await res.json().catch(() => ({}));
-    throw new Error((payload as { error?: string }).error || `HTTP ${res.status}`);
+    throw new Error(await readFetchFailure(res));
   }
   return res.json();
 }
@@ -255,8 +308,7 @@ export async function triggerArchitectureSnapshot(
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const payload = await res.json().catch(() => ({}));
-    throw new Error((payload as { error?: string }).error || `HTTP ${res.status}`);
+    throw new Error(await readFetchFailure(res));
   }
   return res.json();
 }
