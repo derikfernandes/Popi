@@ -3,7 +3,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { StaticRulesMatcher } from "../../core/ports/codeAnalyzer.port";
+import type { StaticRulesMatcher } from "../../core/ports/codeAnalyzer.port.js";
 
 export function parseFirestoreRules(rulesText: string): StaticRulesMatcher[] {
   const matchers: StaticRulesMatcher[] = [];

@@ -1,6 +1,6 @@
 /** Porta de enriquecimento semântico opcional (Camada 3). */
 
-import type { SensitivityClass } from "../model/metadata.types";
+import type { SensitivityClass } from "../model/metadata.types.js";
 
 /**
  * Digest sanitizado: apenas referências estruturais curtas.

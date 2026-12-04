@@ -5,12 +5,12 @@
 import {
   DEFAULT_DA_SEMANTIC_ENRICHMENT_PROMPT,
   validateSemanticSuggestions,
-} from "../../core/ai/semanticEnrichment";
+} from "../../core/ai/semanticEnrichment.js";
 import type {
   SanitizedArchitectureDigest,
   SemanticEnricherPort,
   SemanticSuggestionsResult,
-} from "../../core/ports/semanticAi.port";
+} from "../../core/ports/semanticAi.port.js";
 
 export type VertexGenerateFn = (
   params: { model: string; contents: unknown; config?: unknown },

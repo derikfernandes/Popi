@@ -1,4 +1,4 @@
-import type { ProjectArchitectureConfig } from "../../core/ports/config.port";
+import type { ProjectArchitectureConfig } from "../../core/ports/config.port.js";
 
 /**
  * Configuração específica do POPi.

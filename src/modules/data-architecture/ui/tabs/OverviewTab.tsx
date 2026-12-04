@@ -7,7 +7,7 @@ import {
   Layers,
   RefreshCw,
 } from "lucide-react";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
 
 function MetricCard({
   label,

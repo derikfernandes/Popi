@@ -1,4 +1,4 @@
-import type { StructuralKind, TechnicalEvidence } from "../model/metadata.types";
+import type { StructuralKind, TechnicalEvidence } from "../model/metadata.types.js";
 
 export interface StaticFieldDecl {
   name: string;

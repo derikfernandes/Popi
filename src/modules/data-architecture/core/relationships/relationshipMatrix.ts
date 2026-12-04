@@ -1,7 +1,7 @@
 /**
  * Matriz Coleção × Coleção a partir de relacionamentos descobertos.
  */
-import type { DaEntityDoc } from "../model/metadata.types";
+import type { DaEntityDoc } from "../model/metadata.types.js";
 import type {
   ArchitectureRelationType,
   DaRelationshipDoc,
@@ -9,7 +9,7 @@ import type {
   RelationCardinality,
   RelationshipMatrix,
   RelationshipMatrixCell,
-} from "../model/relationships.types";
+} from "../model/relationships.types.js";
 
 const STRUCTURAL_TYPES = new Set<ArchitectureRelationType>([
   "CONTAINS",

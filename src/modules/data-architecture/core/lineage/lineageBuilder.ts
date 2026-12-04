@@ -2,16 +2,16 @@
  * Constrói usos granulares (`da_usage`), cadeias de dependência (`da_dependencies`)
  * e entidades de UI/serviço a partir do catálogo + manifesto estático.
  */
-import type { ProjectArchitectureConfig } from "../ports/config.port";
-import type { StaticCodeManifest } from "../ports/codeAnalyzer.port";
+import type { ProjectArchitectureConfig } from "../ports/config.port.js";
+import type { StaticCodeManifest } from "../ports/codeAnalyzer.port.js";
 import type {
   DaEntityDoc,
   DaFieldDoc,
   EvidenceClassification,
   ManualEntityMetadata,
   TechnicalEvidence,
-} from "../model/metadata.types";
-import type { DaRelationshipDoc } from "../model/relationships.types";
+} from "../model/metadata.types.js";
+import type { DaRelationshipDoc } from "../model/relationships.types.js";
 import type {
   DaDependencyDoc,
   DaUsageDoc,
@@ -20,7 +20,7 @@ import type {
   LineageGraphNode,
   LineageStage,
   UsageOperation,
-} from "../model/lineage.types";
+} from "../model/lineage.types.js";
 import {
   dependencyId,
   entityIdForApiRoute,
@@ -29,7 +29,7 @@ import {
   entityIdForUiSymbol,
   fieldIdForPath,
   usageId,
-} from "../model/stableIds";
+} from "../model/stableIds.js";
 
 const DEFAULT_MANUAL: ManualEntityMetadata = {
   validation_status: "unreviewed",

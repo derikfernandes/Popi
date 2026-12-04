@@ -2,7 +2,7 @@
  * Política de sync automática do catálogo Data Architecture.
  * Decisões puras (sem I/O) para o cliente e testes.
  */
-import type { CatalogState, DaScanRunDoc } from "../model/metadata.types";
+import type { CatalogState, DaScanRunDoc } from "../model/metadata.types.js";
 
 /** Não re-scan automático se o último OK for mais recente que isto. */
 export const AUTO_SCAN_MIN_INTERVAL_MS = 15 * 60 * 1000;

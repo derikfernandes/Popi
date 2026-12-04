@@ -5,11 +5,11 @@ import type {
   DaFieldDoc,
   ManualEntityMetadata,
   ManualFieldMetadata,
-} from "../../core/model/metadata.types";
-import type { DaRelationshipDoc } from "../../core/model/relationships.types";
-import type { ReviewDecision } from "../../core/ports/repository.port";
-import { absenceLabel } from "../../core/discovery/coverageCalculator";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
+} from "../../core/model/metadata.types.js";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types.js";
+import type { ReviewDecision } from "../../core/ports/repository.port.js";
+import { absenceLabel } from "../../core/discovery/coverageCalculator.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
 
 function EvidenceList({
   evidences,

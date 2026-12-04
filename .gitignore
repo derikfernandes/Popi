@@ -9,3 +9,4 @@ coverage/
 !.env.example
 # Cópia gerada no build Vercel (ver vercel.json buildCommand)
 api/data-architecture-code-manifest.json
+api/dataArchitecture.bundled.js

@@ -1,9 +1,9 @@
 /**
  * Diff estrutural entre snapshots de arquitetura (§3.8).
  */
-import type { DaIssueDoc } from "../model/diagnostics.types";
-import type { DaEntityDoc, DaFieldDoc } from "../model/metadata.types";
-import type { DaRelationshipDoc } from "../model/relationships.types";
+import type { DaIssueDoc } from "../model/diagnostics.types.js";
+import type { DaEntityDoc, DaFieldDoc } from "../model/metadata.types.js";
+import type { DaRelationshipDoc } from "../model/relationships.types.js";
 
 export interface ArchitectureSnapshotPayload {
   version: number;

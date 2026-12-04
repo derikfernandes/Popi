@@ -4,7 +4,7 @@ import type {
   GlossaryTermDoc,
   ManualEntityMetadata,
   ManualFieldMetadata,
-} from "../model/metadata.types";
+} from "../model/metadata.types.js";
 
 export type ReviewDecision = {
   validation_status: "validated" | "needs_attention" | "unreviewed";

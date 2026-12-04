@@ -7,7 +7,7 @@ import ts from "typescript";
 import type {
   StaticApiRoute,
   StaticFirestoreUsage,
-} from "../../core/ports/codeAnalyzer.port";
+} from "../../core/ports/codeAnalyzer.port.js";
 
 function getStringLiteral(node: ts.Expression | undefined): string | null {
   if (!node) return null;

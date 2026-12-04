@@ -3,14 +3,14 @@
  * Descarta valores escalares imediatamente — persiste apenas tipos/formatos/contagens.
  */
 import type { Firestore, QueryDocumentSnapshot } from "firebase-admin/firestore";
-import type { ProjectArchitectureConfig } from "../../core/ports/config.port";
+import type { ProjectArchitectureConfig } from "../../core/ports/config.port.js";
 import type {
   DatabaseObservationReport,
   ObservedCollectionShape,
   ObservedFieldShape,
-} from "../../core/ports/dbInspector.port";
-import type { StructuralKind } from "../../core/model/metadata.types";
-import { computeCoverageMode } from "../../core/discovery/coverageCalculator";
+} from "../../core/ports/dbInspector.port.js";
+import type { StructuralKind } from "../../core/model/metadata.types.js";
+import { computeCoverageMode } from "../../core/discovery/coverageCalculator.js";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;

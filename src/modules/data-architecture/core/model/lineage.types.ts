@@ -3,7 +3,7 @@
 import type {
   EvidenceClassification,
   TechnicalEvidence,
-} from "./metadata.types";
+} from "./metadata.types.js";
 
 /** Operações granulares registradas em `da_usage`. */
 export type UsageOperation =

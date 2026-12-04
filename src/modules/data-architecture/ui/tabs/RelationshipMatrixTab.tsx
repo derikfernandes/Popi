@@ -3,8 +3,8 @@ import {
   buildRelationshipMatrix,
   getMatrixCell,
   summarizeMatrix,
-} from "../../core/relationships/relationshipMatrix";
-import { useDataArchitecture } from "../context/DataArchitectureContext";
+} from "../../core/relationships/relationshipMatrix.js";
+import { useDataArchitecture } from "../context/DataArchitectureContext.js";
 
 function cellClass(status: "confirmed" | "inferred" | "none", selected: boolean): string {
   const base = "w-7 h-7 rounded-md border text-[9px] font-bold transition";

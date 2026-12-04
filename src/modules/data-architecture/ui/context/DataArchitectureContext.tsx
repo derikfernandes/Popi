@@ -15,27 +15,27 @@ import type {
   DaFieldDoc,
   ManualEntityMetadata,
   ManualFieldMetadata,
-} from "../../core/model/metadata.types";
-import type { DaIssueDoc } from "../../core/model/diagnostics.types";
-import type { DaRelationshipDoc } from "../../core/model/relationships.types";
-import { computeCatalogOverview } from "../../core/discovery/coverageCalculator";
+} from "../../core/model/metadata.types.js";
+import type { DaIssueDoc } from "../../core/model/diagnostics.types.js";
+import type { DaRelationshipDoc } from "../../core/model/relationships.types.js";
+import { computeCatalogOverview } from "../../core/discovery/coverageCalculator.js";
 import {
   AUTO_SCAN_FOCUS_DEBOUNCE_MS,
   AUTO_SCAN_MIN_INTERVAL_MS,
   AUTO_SCAN_POLL_INTERVAL_MS,
   decideAutoScan,
-} from "../../core/discovery/autoScanPolicy";
+} from "../../core/discovery/autoScanPolicy.js";
 import type {
   IssueReviewDecision,
   MetadataRepositoryPort,
   ReviewDecision,
-} from "../../core/ports/repository.port";
+} from "../../core/ports/repository.port.js";
 import {
   fetchManifestStatus,
   triggerArchitectureScan,
   triggerArchitectureSnapshot,
   triggerSemanticEnrichment,
-} from "../../adapters/firestore-client/firestoreMetadataClient";
+} from "../../adapters/firestore-client/firestoreMetadataClient.js";
 
 export type DataArchitectureTabId =
   | "overview"

@@ -1,5 +1,5 @@
-import type { CoverageMode } from "../model/metadata.types";
-import type { CatalogOverviewMetrics, CatalogState, DaFieldDoc } from "../model/metadata.types";
+import type { CoverageMode } from "../model/metadata.types.js";
+import type { CatalogOverviewMetrics, CatalogState, DaFieldDoc } from "../model/metadata.types.js";
 
 export function computeCoverageMode(
   sampledDocs: number,

@@ -9,8 +9,8 @@ import ts from "typescript";
 import type {
   StaticFieldDecl,
   StaticTsEntity,
-} from "../../core/ports/codeAnalyzer.port";
-import type { StructuralKind } from "../../core/model/metadata.types";
+} from "../../core/ports/codeAnalyzer.port.js";
+import type { StructuralKind } from "../../core/model/metadata.types.js";
 
 function isExcluded(relPath: string, excludedGlobs: string[]): boolean {
   const normalized = relPath.replace(/\\/g, "/");

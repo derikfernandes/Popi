@@ -1,4 +1,4 @@
-import type { CoverageMode, StructuralKind } from "../model/metadata.types";
+import type { CoverageMode, StructuralKind } from "../model/metadata.types.js";
 
 export interface ObservedFieldShape {
   field_path: string;
