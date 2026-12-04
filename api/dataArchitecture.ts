@@ -5,7 +5,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   getGuardedAdmin,
   inspectPrivateKeyEnv,
@@ -51,35 +50,32 @@ import type {
   DaScanRunDoc,
 } from "../src/modules/data-architecture/core/model/metadata.types.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
 /**
- * Paths com literais estáticos para o NFT/Vercel File Tracing incluir o JSON.
- * buildCommand também copia o manifesto para api/ (ao lado deste arquivo).
+ * NÃO usar `fileURLToPath(import.meta.url)` no top-level.
+ * No serverless Vercel isso pode crashar o cold start (FUNCTION_INVOCATION_FAILED
+ * text/plain) antes de qualquer middleware Express — a UI só vê "HTTP 500".
+ *
+ * Literais abaixo ajudam o NFT/includeFiles; resolução real usa process.cwd().
  */
-const MANIFEST_PATH_STATIC = path.join(
-  __dirname,
-  "..",
-  "generated",
-  "data-architecture-code-manifest.json"
-);
-const MANIFEST_PATH_API_COPY = path.join(
-  __dirname,
-  "data-architecture-code-manifest.json"
-);
+const MANIFEST_BASENAME = "data-architecture-code-manifest.json";
+const NFT_MANIFEST_HINTS = [
+  "api/data-architecture-code-manifest.json",
+  "generated/data-architecture-code-manifest.json",
+] as const;
 
 function resolveManifestPath(): string {
+  const cwd = process.cwd();
   const candidates = [
-    MANIFEST_PATH_API_COPY,
-    MANIFEST_PATH_STATIC,
-    path.join(process.cwd(), "api", "data-architecture-code-manifest.json"),
-    path.join(process.cwd(), "generated", "data-architecture-code-manifest.json"),
+    path.join(cwd, "api", MANIFEST_BASENAME),
+    path.join(cwd, "generated", MANIFEST_BASENAME),
+    path.join(cwd, MANIFEST_BASENAME),
+    // Fallbacks legados (dev / layouts alternativos)
+    path.join(cwd, "api", "generated", MANIFEST_BASENAME),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
   }
-  return MANIFEST_PATH_API_COPY;
+  return candidates[0];
 }
 
 type AuthedRequest = Request & {
@@ -234,14 +230,15 @@ export function registerDataArchitectureRoutes(
     requireAdmin,
     wrapAsync(async (_req: AuthedRequest, res: Response) => {
       const { manifest, sha, error, path: manifestPath } = loadManifest();
-      // Touch estático ajuda o file tracer a ver o manifesto no bundle.
-      void MANIFEST_PATH_STATIC;
-      void MANIFEST_PATH_API_COPY;
+      // Touch estático: file tracer / includeFiles deve ver os literais do manifesto.
+      void NFT_MANIFEST_HINTS;
       res.json({
         configured_admin_sdk: isFirebaseAdminConfigured(),
         manifest_present: !!manifest,
         manifest_sha: sha,
         manifest_path: manifestPath || null,
+        manifest_hints: NFT_MANIFEST_HINTS,
+        cwd: process.cwd(),
         generated_at: manifest?.generatedAt || null,
         git_commit_sha: manifest?.gitCommitSha || null,
         entity_count: manifest?.entities?.length || 0,

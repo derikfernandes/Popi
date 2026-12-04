@@ -1064,6 +1064,8 @@ registerIntelligenceRoutes(app, {
 });
 
 // 7. Data Architecture — Catálogo vivo de metadados (admin)
+// Import estático (sem top-level await — Vercel/@vercel/node pode emitir CJS).
+// O cold-start crash vinha de fileURLToPath(import.meta.url) em dataArchitecture.ts.
 registerDataArchitectureRoutes(app, {
   generateContentWithFallback,
   loadSemanticPromptTemplate: async () => {
