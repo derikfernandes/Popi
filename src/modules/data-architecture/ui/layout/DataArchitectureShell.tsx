@@ -37,7 +37,6 @@ export default function DataArchitectureShell({
     setSearchQuery,
     loading,
     scanning,
-    autoSyncState,
     refresh,
     enabledTabs,
     overview,
@@ -57,11 +56,7 @@ export default function DataArchitectureShell({
               {overview?.last_scan_at
                 ? ` · última análise ${new Date(overview.last_scan_at).toLocaleString("pt-BR")}`
                 : ""}
-              {scanning || autoSyncState === "scanning"
-                ? " · sincronizando…"
-                : autoSyncState === "skipped_recent"
-                  ? " · sync automática ok"
-                  : ""}
+              {scanning ? " · analisando…" : ""}
             </p>
           </div>
         </div>
