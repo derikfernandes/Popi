@@ -22,6 +22,18 @@ async function loadAll<T extends { id: string }>(
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
 }
 
+const emptyCatalog = () => ({
+  entities: [] as DaEntityDoc[],
+  fields: [] as DaFieldDoc[],
+  relationships: [] as DaRelationshipDoc[],
+  usages: [] as DaUsageDoc[],
+  dependencies: [] as DaDependencyDoc[],
+  issues: [] as DaIssueDoc[],
+});
+
+/**
+ * Carga SERIAL do catálogo (sem Promise.all) — Spark não tolera 6 gets paralelos.
+ */
 export async function loadExistingCatalog(db: Firestore): Promise<{
   entities: DaEntityDoc[];
   fields: DaFieldDoc[];
@@ -30,16 +42,31 @@ export async function loadExistingCatalog(db: Firestore): Promise<{
   dependencies: DaDependencyDoc[];
   issues: DaIssueDoc[];
 }> {
-  const [entities, fields, relationships, usages, dependencies, issues] =
-    await Promise.all([
-      loadAll<DaEntityDoc>(db, "da_entities"),
-      loadAll<DaFieldDoc>(db, "da_fields"),
-      loadAll<DaRelationshipDoc>(db, "da_relationships"),
-      loadAll<DaUsageDoc>(db, "da_usage"),
-      loadAll<DaDependencyDoc>(db, "da_dependencies"),
-      loadAll<DaIssueDoc>(db, "da_issues"),
-    ]);
+  const entities = await loadAll<DaEntityDoc>(db, "da_entities");
+  const fields = await loadAll<DaFieldDoc>(db, "da_fields");
+  const relationships = await loadAll<DaRelationshipDoc>(db, "da_relationships");
+  const usages = await loadAll<DaUsageDoc>(db, "da_usage");
+  const dependencies = await loadAll<DaDependencyDoc>(db, "da_dependencies");
+  const issues = await loadAll<DaIssueDoc>(db, "da_issues");
   return { entities, fields, relationships, usages, dependencies, issues };
+}
+
+/**
+ * Mode collection: só entities + fields (2 gets serial), sem lineage/issues.
+ * Preserva manual no reconcile sem estourar taxa.
+ */
+export async function loadExistingCatalogSlim(db: Firestore): Promise<{
+  entities: DaEntityDoc[];
+  fields: DaFieldDoc[];
+  relationships: DaRelationshipDoc[];
+  usages: DaUsageDoc[];
+  dependencies: DaDependencyDoc[];
+  issues: DaIssueDoc[];
+}> {
+  const base = emptyCatalog();
+  base.entities = await loadAll<DaEntityDoc>(db, "da_entities");
+  base.fields = await loadAll<DaFieldDoc>(db, "da_fields");
+  return base;
 }
 
 /**
@@ -54,7 +81,14 @@ export async function upsertCatalogDocuments(
   relationships: DaRelationshipDoc[] = [],
   usages: DaUsageDoc[] = [],
   dependencies: DaDependencyDoc[] = [],
-  issues: DaIssueDoc[] = []
+  issues: DaIssueDoc[] = [],
+  options?: {
+    /** Mode collection: não relê ids via select(); usa sets conhecidos. */
+    knownEntityIds?: Set<string>;
+    knownFieldIds?: Set<string>;
+    /** Não upsert lineage/issues (mode collection leve). */
+    entitiesAndFieldsOnly?: boolean;
+  }
 ): Promise<{
   entities_upserted: number;
   fields_upserted: number;
@@ -63,18 +97,27 @@ export async function upsertCatalogDocuments(
   dependencies_upserted: number;
   issues_upserted: number;
 }> {
-  const existingEntityIds = new Set(
-    (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
-  );
-  const existingFieldIds = new Set(
-    (await admin.db.collection("da_fields").select().get()).docs.map((d) => d.id)
-  );
-  const existingRelIds = new Set(
-    (await admin.db.collection("da_relationships").select().get()).docs.map((d) => d.id)
-  );
-  const existingIssueIds = new Set(
-    (await admin.db.collection("da_issues").select().get()).docs.map((d) => d.id)
-  );
+  const entitiesAndFieldsOnly = options?.entitiesAndFieldsOnly === true;
+  const existingEntityIds =
+    options?.knownEntityIds ??
+    new Set(
+      (await admin.db.collection("da_entities").select().get()).docs.map((d) => d.id)
+    );
+  const existingFieldIds =
+    options?.knownFieldIds ??
+    new Set(
+      (await admin.db.collection("da_fields").select().get()).docs.map((d) => d.id)
+    );
+  const existingRelIds = entitiesAndFieldsOnly
+    ? new Set<string>()
+    : new Set(
+        (await admin.db.collection("da_relationships").select().get()).docs.map((d) => d.id)
+      );
+  const existingIssueIds = entitiesAndFieldsOnly
+    ? new Set<string>()
+    : new Set(
+        (await admin.db.collection("da_issues").select().get()).docs.map((d) => d.id)
+      );
 
   let entities_upserted = 0;
   let fields_upserted = 0;
@@ -145,7 +188,7 @@ export async function upsertCatalogDocuments(
     if (ops >= BATCH_LIMIT) await flush();
   }
 
-  for (const rel of relationships) {
+  if (!entitiesAndFieldsOnly) for (const rel of relationships) {
     const ref = admin.catalogCollection("da_relationships").doc(rel.id);
     if (existingRelIds.has(rel.id)) {
       const { manual: _m, ...rest } = rel;
@@ -171,7 +214,7 @@ export async function upsertCatalogDocuments(
     if (ops >= BATCH_LIMIT) await flush();
   }
 
-  for (const usage of usages) {
+  if (!entitiesAndFieldsOnly) for (const usage of usages) {
     const ref = admin.catalogCollection("da_usage").doc(usage.id);
     batch.set(ref, usage as unknown as Record<string, unknown>, { merge: true });
     usages_upserted += 1;
@@ -179,7 +222,7 @@ export async function upsertCatalogDocuments(
     if (ops >= BATCH_LIMIT) await flush();
   }
 
-  for (const dep of dependencies) {
+  if (!entitiesAndFieldsOnly) for (const dep of dependencies) {
     const ref = admin.catalogCollection("da_dependencies").doc(dep.id);
     batch.set(ref, dep as unknown as Record<string, unknown>, { merge: true });
     dependencies_upserted += 1;
@@ -187,7 +230,7 @@ export async function upsertCatalogDocuments(
     if (ops >= BATCH_LIMIT) await flush();
   }
 
-  for (const issue of issues) {
+  if (!entitiesAndFieldsOnly) for (const issue of issues) {
     const ref = admin.catalogCollection("da_issues").doc(issue.id);
     if (existingIssueIds.has(issue.id)) {
       const { manual: _m, ai_suggested: _a, ...rest } = issue;

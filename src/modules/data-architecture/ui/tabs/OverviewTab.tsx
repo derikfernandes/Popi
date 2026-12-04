@@ -71,8 +71,8 @@ function ErrorBanner({ error }: { error: string }) {
         <span className="block">{error}</span>
         {rateLimit ? (
           <span className="block text-[11px] text-orange-800/80">
-            No Spark isso costuma ser limite de taxa (req/s), não a cota diária de
-            leituras. Prefira “Uma coleção” ou “Continuar parcial”.
+            Limite de taxa (não cota diária). Aguarde 5–10 minutos sem novos scans;
+            depois use só “Uma coleção” (sample mínimo, sem list/count).
           </span>
         ) : null}
       </div>

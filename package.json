@@ -28,7 +28,8 @@
     "test:da-firestore-undef": "tsx scripts/test-da-firestore-undef.mts",
     "test:da-manual-sync": "tsx scripts/test-da-manual-sync.mts",
     "test:da-pause-quota": "tsx scripts/test-da-pause-quota.mts",
-    "test:da-spark-rate": "tsx scripts/test-da-spark-rate.mts"
+    "test:da-spark-rate": "tsx scripts/test-da-spark-rate.mts",
+    "test:da-collection-light": "tsx scripts/test-da-collection-light.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

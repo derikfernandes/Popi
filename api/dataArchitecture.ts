@@ -14,6 +14,7 @@ import {
 import { inspectFirestoreStructure } from "../src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.js";
 import {
   loadExistingCatalog,
+  loadExistingCatalogSlim,
   listRecentScanRuns,
   listSnapshotSummaries,
   upsertCatalogDocuments,
@@ -21,6 +22,12 @@ import {
   writeScanRun,
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import {
+  getCachedAdminUser,
+  setCachedAdminUser,
+  tokenFingerprint,
+} from "../src/modules/data-architecture/adapters/firestore-admin/authAdminCache.js";
+import {
+  FirestoreRateLimitError,
   isFirestoreQuotaOrDeadlineError,
   ScanCancelledError,
   withFirestoreRetry,
@@ -151,19 +158,30 @@ async function requireAdminAsync(
     const admin = await getGuardedAdmin({
       catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
     });
+    // verifyIdToken = Auth API (não Firestore). Fail-fast se Auth falhar.
     const decoded = await withFirestoreRetry(() => admin.auth.verifyIdToken(token), {
-      maxAttempts: 3,
+      maxAttempts: 2,
+      failFastOnRateLimit: true,
       label: "verifyIdToken",
     });
     const uid = decoded.uid;
     const email = (decoded.email || "").toLowerCase();
+    const tokenFp = tokenFingerprint(token);
 
-    // Leitura de perfil também sofre RESOURCE_EXHAUSTED — retry leve, sem 401 falso.
+    // Cache users/{uid} — evita 1 read Firestore por request no Spark.
+    let cached = getCachedAdminUser(uid, tokenFp);
+    let profile: Record<string, unknown> | null = null;
+    if (cached) {
+      req.daUser = cached;
+      next();
+      return;
+    }
+
     const userSnap = await withFirestoreRetry(
       () => admin.db.collection("users").doc(uid).get(),
-      { maxAttempts: 4, label: "users.get" }
+      { maxAttempts: 1, failFastOnRateLimit: true, label: "users.get" }
     );
-    const profile = userSnap.exists ? userSnap.data() : null;
+    profile = userSnap.exists ? (userSnap.data() as Record<string, unknown>) : null;
     const isAdmin =
       !!profile && profile.active === true && profile.role === "admin";
 
@@ -179,11 +197,16 @@ async function requireAdminAsync(
       return;
     }
 
-    req.daUser = {
+    const daUser = {
       uid,
-      email: decoded.email || profile?.email || null,
-      display_name: profile?.display_name || decoded.name || null,
+      email: decoded.email || (typeof profile?.email === "string" ? profile.email : null),
+      display_name:
+        (typeof profile?.display_name === "string" ? profile.display_name : null) ||
+        decoded.name ||
+        null,
     };
+    setCachedAdminUser(uid, tokenFp, daUser);
+    req.daUser = daUser;
     next();
   } catch (err: any) {
     const msg = err?.message || String(err);
@@ -291,23 +314,33 @@ export function registerDataArchitectureRoutes(
       const targetCollections = Array.isArray(req.body?.targetCollections)
         ? (req.body.targetCollections as string[])
         : undefined;
-      // Spark: budget leve + pacing serial (taxa/req·s, não cota diária).
+      // Spark: mode=collection é o caminho leve (sample 5, sem list/count).
+      const collectionLight = mode === "collection";
       const sampleSizePerCollection = Math.min(
-        Number(req.body?.sampleSizePerCollection) || 12,
-        15
+        Number(req.body?.sampleSizePerCollection) || (collectionLight ? 5 : 12),
+        collectionLight ? 5 : 15
       );
-      const maxTotalReads = Math.min(Number(req.body?.maxTotalReads) || 180, 400);
+      const maxTotalReads = Math.min(
+        Number(req.body?.maxTotalReads) || (collectionLight ? 40 : 180),
+        collectionLight ? 80 : 400
+      );
       const subcollectionParentSample = Math.min(
-        Number(req.body?.subcollectionParentSample) || 2,
-        5
+        Number(req.body?.subcollectionParentSample) || (collectionLight ? 0 : 2),
+        collectionLight ? 1 : 5
       );
       const delayBetweenCollectionsMs = Math.min(
-        Math.max(Number(req.body?.delayBetweenCollectionsMs) || 600, 0),
+        Math.max(
+          Number(req.body?.delayBetweenCollectionsMs) || (collectionLight ? 1000 : 600),
+          0
+        ),
         5000
       );
       const delayBetweenReadsMs = Math.min(
-        Math.max(Number(req.body?.delayBetweenReadsMs) || 500, 0),
-        3000
+        Math.max(
+          Number(req.body?.delayBetweenReadsMs) || (collectionLight ? 1000 : 500),
+          0
+        ),
+        5000
       );
       const skipCollectionIds = Array.isArray(req.body?.skipCollectionIds)
         ? (req.body.skipCollectionIds as string[])
@@ -401,8 +434,36 @@ export function registerDataArchitectureRoutes(
       req.on("aborted", onClientGone);
       req.on("close", onClientGone);
 
+      if (collectionLight && !targetCollections?.length) {
+        res.status(400).json({
+          error: "mode=collection exige targetCollections com ao menos 1 id.",
+          code: "TARGET_REQUIRED",
+        });
+        return;
+      }
+
+      let readsAttempted = 0;
       try {
         await writeScanRun(admin, runBase);
+
+        // Sample ANTES de reler catálogo — no Spark o load paralelo estourava a taxa.
+        let observation = null;
+        if (mode === "full" || mode === "collection") {
+          observation = await inspectFirestoreStructure(admin.db, popiArchitectureConfig, {
+            targetCollections: mode === "collection" ? targetCollections : undefined,
+            sampleSizePerCollection,
+            subcollectionParentSample,
+            maxTotalReads,
+            delayBetweenCollectionsMs,
+            delayBetweenReadsMs,
+            skipCollectionIds,
+            skipCount: collectionLight || req.body?.skipCount === true,
+            skipListRootCollections: collectionLight,
+            cursorsByCollection: req.body?.cursorsByCollection || undefined,
+            signal: scanAbort.signal,
+          });
+          readsAttempted = observation.reads_consumed;
+        }
 
         const existing =
           mode === "code_only"
@@ -414,26 +475,13 @@ export function registerDataArchitectureRoutes(
                 dependencies: [],
                 issues: [],
               }
-            : await loadExistingCatalog(admin.db);
-
-        let observation = null;
-        if (mode === "full" || mode === "collection") {
-          observation = await inspectFirestoreStructure(admin.db, popiArchitectureConfig, {
-            targetCollections: mode === "collection" ? targetCollections : undefined,
-            sampleSizePerCollection,
-            subcollectionParentSample,
-            maxTotalReads,
-            delayBetweenCollectionsMs,
-            delayBetweenReadsMs,
-            skipCollectionIds,
-            cursorsByCollection: req.body?.cursorsByCollection || undefined,
-            signal: scanAbort.signal,
-          });
-        }
+            : collectionLight
+              ? await loadExistingCatalogSlim(admin.db)
+              : await loadExistingCatalog(admin.db);
 
         // Para code_only ainda carregamos existing para preservar manual se já houver catálogo
         const existingForMerge =
-          mode === "code_only" ? await loadExistingCatalog(admin.db) : existing;
+          mode === "code_only" ? await loadExistingCatalogSlim(admin.db) : existing;
 
         const reconciled = reconcileCatalog({
           config: popiArchitectureConfig,
@@ -443,35 +491,47 @@ export function registerDataArchitectureRoutes(
           existingFields: existingForMerge.fields,
         });
 
-        const relationships = buildRelationships({
-          config: popiArchitectureConfig,
-          entities: reconciled.entities,
-          fields: reconciled.fields,
-          manifest,
-          existingRelationships: existingForMerge.relationships,
-        });
+        const relationships = collectionLight
+          ? []
+          : buildRelationships({
+              config: popiArchitectureConfig,
+              entities: reconciled.entities,
+              fields: reconciled.fields,
+              manifest,
+              existingRelationships: existingForMerge.relationships,
+            });
 
-        const lineage = buildLineageArtifacts({
-          config: popiArchitectureConfig,
-          entities: reconciled.entities,
-          fields: reconciled.fields,
-          relationships,
-          manifest,
-          existingUsages: existingForMerge.usages,
-          existingDependencies: existingForMerge.dependencies,
-        });
+        const lineage = collectionLight
+          ? {
+              uiEntities: [] as typeof reconciled.entities,
+              usages: [] as never[],
+              dependencies: [] as never[],
+            }
+          : buildLineageArtifacts({
+              config: popiArchitectureConfig,
+              entities: reconciled.entities,
+              fields: reconciled.fields,
+              relationships,
+              manifest,
+              existingUsages: existingForMerge.usages,
+              existingDependencies: existingForMerge.dependencies,
+            });
 
-        const entitiesForUpsert = [...reconciled.entities, ...lineage.uiEntities];
+        const entitiesForUpsert = collectionLight
+          ? reconciled.entities
+          : [...reconciled.entities, ...lineage.uiEntities];
 
-        const issues = runArchitectureDiagnostics({
-          config: popiArchitectureConfig,
-          entities: entitiesForUpsert,
-          fields: reconciled.fields,
-          relationships,
-          usages: lineage.usages,
-          dependencies: lineage.dependencies,
-          existingIssues: existingForMerge.issues,
-        });
+        const issues = collectionLight
+          ? []
+          : runArchitectureDiagnostics({
+              config: popiArchitectureConfig,
+              entities: entitiesForUpsert,
+              fields: reconciled.fields,
+              relationships,
+              usages: lineage.usages,
+              dependencies: lineage.dependencies,
+              existingIssues: existingForMerge.issues,
+            });
 
         const upserted = await upsertCatalogDocuments(
           admin,
@@ -480,7 +540,14 @@ export function registerDataArchitectureRoutes(
           relationships,
           lineage.usages,
           lineage.dependencies,
-          issues
+          issues,
+          collectionLight
+            ? {
+                entitiesAndFieldsOnly: true,
+                knownEntityIds: new Set(existingForMerge.entities.map((e) => e.id)),
+                knownFieldIds: new Set(existingForMerge.fields.map((f) => f.id)),
+              }
+            : undefined
         );
 
         const finishedAt = new Date().toISOString();
@@ -541,16 +608,23 @@ export function registerDataArchitectureRoutes(
           err instanceof ScanCancelledError ||
           err?.code === "SCAN_CANCELLED" ||
           scanAbort.signal.aborted;
+        const readsFromErr =
+          err instanceof FirestoreRateLimitError
+            ? err.reads_attempted
+            : typeof err?.reads_attempted === "number"
+              ? err.reads_attempted
+              : readsAttempted;
         const failed: DaScanRunDoc = {
           ...runBase,
           status: cancelled ? "cancelled" : "failed",
           finished_at: new Date().toISOString(),
+          reads_consumed: readsFromErr,
           errors: [msg],
         };
         try {
           await writeScanRun(admin, failed);
         } catch {
-          /* ignore secondary */
+          /* ignore secondary — não piorar taxa */
         }
         if (res.headersSent || res.writableEnded) return;
         if (
@@ -566,11 +640,16 @@ export function registerDataArchitectureRoutes(
               process.env.FIREBASE_ADMIN_PRIVATE_KEY
             ),
             run: failed,
+            reads_attempted: readsFromErr,
           });
           return;
         }
         const mapped = mapScanError(cancelled ? new ScanCancelledError(msg) : err);
-        res.status(mapped.httpStatus).json({ ...mapped.body, run: failed });
+        res.status(mapped.httpStatus).json({
+          ...mapped.body,
+          reads_attempted: mapped.body.reads_attempted ?? readsFromErr,
+          run: failed,
+        });
       } finally {
         req.off("aborted", onClientGone);
         req.off("close", onClientGone);
