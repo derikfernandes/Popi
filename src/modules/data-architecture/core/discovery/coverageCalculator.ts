@@ -52,6 +52,10 @@ export function computeCatalogOverview(state: CatalogState): CatalogOverviewMetr
       e.kind !== "domain"
   ).length;
 
+  const issues = state.issues || [];
+  const open_issues = issues.filter((i) => i.manual.validation_status !== "validated")
+    .length;
+
   return {
     collections,
     subcollections,
@@ -60,6 +64,8 @@ export function computeCatalogOverview(state: CatalogState): CatalogOverviewMetr
     relationships: state.relationships?.length || 0,
     usages: state.usages?.length || 0,
     dependencies: state.dependencies?.length || 0,
+    issues: issues.length,
+    open_issues,
     documented_fields_pct,
     last_scan_at: lastRun?.finished_at || lastRun?.started_at || null,
     last_scan_status: lastRun?.status || null,

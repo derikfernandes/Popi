@@ -20,8 +20,14 @@ import {
 import { reconcileCatalog } from "../src/modules/data-architecture/core/discovery/reconciler.js";
 import { buildRelationships } from "../src/modules/data-architecture/core/relationships/relationshipEngine.js";
 import { buildLineageArtifacts } from "../src/modules/data-architecture/core/lineage/lineageBuilder.js";
+import { runArchitectureDiagnostics } from "../src/modules/data-architecture/core/diagnostics/architectureDiagnostics.js";
+import {
+  applyFieldSuggestionsToCatalog,
+  buildSanitizedArchitectureDigest,
+} from "../src/modules/data-architecture/core/ai/semanticEnrichment.js";
+import { VertexSemanticEnricher } from "../src/modules/data-architecture/adapters/vertex-ai/vertexSemanticEnricher.js";
 import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.js";
-import { scanRunId } from "../src/modules/data-architecture/core/model/stableIds.js";
+import { scanRunId, glossaryTermId } from "../src/modules/data-architecture/core/model/stableIds.js";
 import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.js";
 import type { DaScanRunDoc } from "../src/modules/data-architecture/core/model/metadata.types.js";
 
@@ -33,6 +39,15 @@ const MANIFEST_PATH = path.join(ROOT, "generated", "data-architecture-code-manif
 type AuthedRequest = Request & {
   daUser?: { uid: string; email?: string; display_name?: string };
 };
+
+export interface DataArchitectureRouteDeps {
+  generateContentWithFallback?: (
+    params: { model: string; contents: any; config?: any },
+    maxRetries?: number
+  ) => Promise<{ text: string; modelUsed?: string }>;
+  /** Carrega template editável do prompt da-semantic-enrichment (opcional). */
+  loadSemanticPromptTemplate?: () => Promise<string | null>;
+}
 
 function parseBearer(req: Request): string | null {
   const header = req.headers.authorization;
@@ -117,7 +132,10 @@ function loadManifest(): {
   }
 }
 
-export function registerDataArchitectureRoutes(app: Express): void {
+export function registerDataArchitectureRoutes(
+  app: Express,
+  deps: DataArchitectureRouteDeps = {}
+): void {
   app.get(
     "/api/data-architecture/manifest-status",
     requireAdmin,
@@ -186,7 +204,14 @@ export function registerDataArchitectureRoutes(app: Express): void {
 
         const existing =
           mode === "code_only"
-            ? { entities: [], fields: [], relationships: [], usages: [], dependencies: [] }
+            ? {
+                entities: [],
+                fields: [],
+                relationships: [],
+                usages: [],
+                dependencies: [],
+                issues: [],
+              }
             : await loadExistingCatalog(admin.db);
 
         let observation = null;
@@ -232,13 +257,24 @@ export function registerDataArchitectureRoutes(app: Express): void {
 
         const entitiesForUpsert = [...reconciled.entities, ...lineage.uiEntities];
 
+        const issues = runArchitectureDiagnostics({
+          config: popiArchitectureConfig,
+          entities: entitiesForUpsert,
+          fields: reconciled.fields,
+          relationships,
+          usages: lineage.usages,
+          dependencies: lineage.dependencies,
+          existingIssues: existingForMerge.issues,
+        });
+
         const upserted = await upsertCatalogDocuments(
           admin,
           entitiesForUpsert,
           reconciled.fields,
           relationships,
           lineage.usages,
-          lineage.dependencies
+          lineage.dependencies,
+          issues
         );
 
         const finishedAt = new Date().toISOString();
@@ -266,6 +302,7 @@ export function registerDataArchitectureRoutes(app: Express): void {
           relationships_upserted: upserted.relationships_upserted,
           usages_upserted: upserted.usages_upserted,
           dependencies_upserted: upserted.dependencies_upserted,
+          issues_upserted: upserted.issues_upserted,
           cursors_by_collection: observation?.cursors_by_collection || null,
           coverage_summary: observation
             ? {
@@ -287,6 +324,7 @@ export function registerDataArchitectureRoutes(app: Express): void {
             relationships: relationships.length,
             usages: lineage.usages.length,
             dependencies: lineage.dependencies.length,
+            issues: issues.length,
             mode,
           },
         });
@@ -304,6 +342,111 @@ export function registerDataArchitectureRoutes(app: Express): void {
           /* ignore secondary */
         }
         res.status(500).json({ error: err?.message || "Falha no scan", run: failed });
+      }
+    }
+  );
+
+  app.post(
+    "/api/data-architecture/enrich-semantics",
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      if (!deps.generateContentWithFallback) {
+        res.status(503).json({
+          error: "Enriquecimento semântico indisponível (Vertex AI não injetado).",
+        });
+        return;
+      }
+
+      try {
+        const admin = getGuardedAdmin({
+          catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
+        });
+        const catalog = await loadExistingCatalog(admin.db);
+        if (!catalog.fields.length) {
+          res.status(400).json({
+            error: "Catálogo vazio. Execute um scan antes do enriquecimento semântico.",
+          });
+          return;
+        }
+
+        const maxFields = Math.min(Number(req.body?.maxFields) || 60, 100);
+        const digest = buildSanitizedArchitectureDigest({
+          config: popiArchitectureConfig,
+          entities: catalog.entities,
+          fields: catalog.fields,
+          maxFields,
+        });
+
+        const promptTemplate =
+          (deps.loadSemanticPromptTemplate
+            ? await deps.loadSemanticPromptTemplate()
+            : null) || undefined;
+
+        const enricher = new VertexSemanticEnricher({
+          generateContentWithFallback: deps.generateContentWithFallback,
+          promptTemplate,
+        });
+
+        const suggestions = await enricher.enrichCatalogBatch(digest);
+        const suggestedAt = new Date().toISOString();
+        const updatedFields = applyFieldSuggestionsToCatalog(
+          catalog.fields,
+          suggestions.field_suggestions,
+          suggestedAt
+        );
+
+        // Persiste apenas ai_suggested nos campos tocados (merge sem tocar manual)
+        const touched = updatedFields.filter((f) =>
+          suggestions.field_suggestions.some((s) => s.field_id === f.id)
+        );
+        if (touched.length) {
+          await upsertCatalogDocuments(
+            admin,
+            [],
+            touched,
+            [],
+            [],
+            [],
+            []
+          );
+        }
+
+        // Glossário sugerido (create/merge sem sobrescrever definição humana se já existir)
+        let glossary_upserted = 0;
+        for (const term of suggestions.glossary_suggestions.slice(0, 30)) {
+          const id = glossaryTermId(term.term);
+          const ref = admin.catalogCollection("da_glossary").doc(id);
+          const existing = await ref.get();
+          if (existing.exists) continue;
+          await admin.guardedSet(
+            ref,
+            {
+              id,
+              term: term.term,
+              definition: term.definition,
+              aliases: term.aliases || [],
+              updated_by: req.daUser!.uid,
+              updated_at: suggestedAt,
+            },
+            { merge: true }
+          );
+          glossary_upserted += 1;
+        }
+
+        res.json({
+          ok: true,
+          field_suggestions: suggestions.field_suggestions.length,
+          glossary_suggestions: suggestions.glossary_suggestions.length,
+          equivalence_suggestions: suggestions.equivalence_suggestions.length,
+          glossary_upserted,
+          rejected_count: suggestions.rejected_count,
+          notes: suggestions.notes,
+          model_used: suggestions.model_used,
+          digest_field_count: digest.fields.length,
+        });
+      } catch (err: any) {
+        console.error("[data-architecture] enrich-semantics error:", err);
+        res.status(500).json({ error: err?.message || "Falha no enriquecimento semântico" });
       }
     }
   );

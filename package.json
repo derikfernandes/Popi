@@ -15,7 +15,9 @@
     "test:da-relationships": "tsx scripts/test-da-relationships.mts",
     "test:da-relationships-ui": "tsx scripts/test-da-relationships-ui.mts",
     "test:da-lineage": "tsx scripts/test-da-lineage.mts",
-    "test:da-lineage-ui": "tsx scripts/test-da-lineage-ui.mts"
+    "test:da-lineage-ui": "tsx scripts/test-da-lineage-ui.mts",
+    "test:da-diagnostics": "tsx scripts/test-da-diagnostics.mts",
+    "test:da-diagnostics-ui": "tsx scripts/test-da-diagnostics-ui.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

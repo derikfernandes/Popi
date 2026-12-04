@@ -123,6 +123,18 @@ export function dependencyId(originId: string, targetId: string, seed = ""): str
   );
 }
 
+export function issueId(detectorCode: string, subjectId: string): string {
+  return truncateStableId(
+    `iss__${slugifyIdPart(detectorCode)}__${slugifyIdPart(subjectId)}`
+  );
+}
+
+export function snapshotId(version: number, timestampIso: string): string {
+  const v = String(Math.max(1, version)).padStart(4, "0");
+  const ts = slugifyIdPart(timestampIso.replace(/[:.]/g, "").slice(0, 15));
+  return truncateStableId(`snap__v${v}__${ts}`);
+}
+
 export function canonicalCollectionPath(
   parentPath: string | null,
   collectionId: string,

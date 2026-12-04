@@ -17,10 +17,12 @@ import type {
   DaEntityDoc,
   DaFieldDoc,
   DaScanRunDoc,
+  DaSnapshotSummary,
   GlossaryTermDoc,
   ManualEntityMetadata,
   ManualFieldMetadata,
 } from "../../core/model/metadata.types";
+import type { DaIssueDoc } from "../../core/model/diagnostics.types";
 import type { DaDependencyDoc, DaUsageDoc } from "../../core/model/lineage.types";
 import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import type {
@@ -40,6 +42,7 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
       relsSnap,
       usagesSnap,
       depsSnap,
+      issuesSnap,
       runsSnap,
       glossarySnap,
     ] = await Promise.all([
@@ -48,9 +51,24 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
       getDocs(collection(this.db, "da_relationships")),
       getDocs(collection(this.db, "da_usage")),
       getDocs(collection(this.db, "da_dependencies")),
+      getDocs(collection(this.db, "da_issues")),
       getDocs(query(collection(this.db, "da_scan_runs"), orderBy("started_at", "desc"), limit(20))),
       getDocs(collection(this.db, "da_glossary")),
     ]);
+
+    let snapshots: DaSnapshotSummary[] = [];
+    try {
+      const snapshotsSnap = await getDocs(
+        query(collection(this.db, "da_snapshots"), orderBy("created_at", "desc"), limit(50))
+      );
+      snapshots = snapshotsSnap.docs.map((d) => {
+        const data = d.data() as DaSnapshotSummary;
+        return { ...data, id: d.id };
+      });
+    } catch {
+      // Snapshots chegam na Fase 4B; falha de índice/vazio não bloqueia o catálogo.
+      snapshots = [];
+    }
 
     return {
       entities: entitiesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaEntityDoc),
@@ -58,6 +76,8 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
       relationships: relsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaRelationshipDoc),
       usages: usagesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaUsageDoc),
       dependencies: depsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaDependencyDoc),
+      issues: issuesSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaIssueDoc),
+      snapshots,
       scanRuns: runsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as DaScanRunDoc),
       glossary: glossarySnap.docs.map((d) => ({ id: d.id, ...d.data() }) as GlossaryTermDoc),
       loadedAt: new Date().toISOString(),
@@ -112,11 +132,20 @@ export class FirestoreMetadataClient implements MetadataRepositoryPort {
   }
 
   async reviewIssue(
-    _issueId: string,
-    _decision: IssueReviewDecision,
-    _actor: ActorRef
+    issueId: string,
+    decision: IssueReviewDecision,
+    actor: ActorRef
   ): Promise<void> {
-    throw new Error("Revisão de issues disponível na Fase 4.");
+    const ref = doc(this.db, "da_issues", issueId);
+    await updateDoc(ref, {
+      manual: {
+        validation_status: decision.validation_status,
+        technical_notes: decision.technical_notes ?? null,
+        reviewed_by: actor.uid,
+        reviewed_by_name: actor.display_name || actor.email || null,
+        reviewed_at: new Date().toISOString(),
+      },
+    });
   }
 
   async upsertGlossaryTerm(term: GlossaryTermDoc, actor: ActorRef): Promise<void> {
@@ -156,6 +185,25 @@ export async function triggerArchitectureScan(
   }
 ): Promise<Record<string, unknown>> {
   const res = await fetch("/api/data-architecture/scan", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new Error((payload as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function triggerSemanticEnrichment(
+  idToken: string,
+  body: { maxFields?: number } = {}
+): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/data-architecture/enrich-semantics", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${idToken}`,

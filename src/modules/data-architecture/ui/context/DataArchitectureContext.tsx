@@ -15,15 +15,18 @@ import type {
   ManualEntityMetadata,
   ManualFieldMetadata,
 } from "../../core/model/metadata.types";
+import type { DaIssueDoc } from "../../core/model/diagnostics.types";
 import type { DaRelationshipDoc } from "../../core/model/relationships.types";
 import { computeCatalogOverview } from "../../core/discovery/coverageCalculator";
 import type {
+  IssueReviewDecision,
   MetadataRepositoryPort,
   ReviewDecision,
 } from "../../core/ports/repository.port";
 import {
   fetchManifestStatus,
   triggerArchitectureScan,
+  triggerSemanticEnrichment,
 } from "../../adapters/firestore-client/firestoreMetadataClient";
 
 export type DataArchitectureTabId =
@@ -39,6 +42,7 @@ export type DataArchitectureTabId =
 export interface DataArchitectureContextValue {
   loading: boolean;
   scanning: boolean;
+  enriching: boolean;
   error: string | null;
   catalog: CatalogState | null;
   overview: CatalogOverviewMetrics | null;
@@ -55,12 +59,15 @@ export interface DataArchitectureContextValue {
   selectRelationship: (id: string | null) => void;
   refresh: () => Promise<void>;
   runScan: (mode: "code_only" | "full" | "collection") => Promise<void>;
+  enrichSemantics: () => Promise<void>;
   saveFieldManual: (fieldId: string, patch: ManualFieldMetadata) => Promise<void>;
   saveEntityManual: (entityId: string, patch: ManualEntityMetadata) => Promise<void>;
   reviewRelationship: (relId: string, decision: ReviewDecision) => Promise<void>;
+  reviewIssue: (issueId: string, decision: IssueReviewDecision) => Promise<void>;
   filteredEntities: DaEntityDoc[];
   filteredFields: DaFieldDoc[];
   filteredRelationships: DaRelationshipDoc[];
+  filteredIssues: DaIssueDoc[];
   enabledTabs: DataArchitectureTabId[];
 }
 
@@ -73,13 +80,14 @@ function normalize(text: string): string {
     .toLowerCase();
 }
 
-const PHASE3_TABS: DataArchitectureTabId[] = [
+const PHASE4A_TABS: DataArchitectureTabId[] = [
   "overview",
   "catalog",
   "dictionary",
   "relationships",
   "matrix",
   "lineage",
+  "diagnostics",
 ];
 
 export function DataArchitectureProvider({
@@ -87,7 +95,7 @@ export function DataArchitectureProvider({
   actor,
   getIdToken,
   children,
-  enabledTabs = PHASE3_TABS,
+  enabledTabs = PHASE4A_TABS,
 }: {
   repository: MetadataRepositoryPort;
   actor: ActorRef;
@@ -97,6 +105,7 @@ export function DataArchitectureProvider({
 }) {
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [enriching, setEnriching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogState | null>(null);
   const [manifestStatus, setManifestStatus] = useState<Record<string, unknown> | null>(null);
@@ -149,6 +158,20 @@ export function DataArchitectureProvider({
     [getIdToken, refresh]
   );
 
+  const enrichSemantics = useCallback(async () => {
+    setEnriching(true);
+    setError(null);
+    try {
+      const token = await getIdToken();
+      await triggerSemanticEnrichment(token, { maxFields: 60 });
+      await refresh();
+    } catch (err: any) {
+      setError(err?.message || String(err));
+    } finally {
+      setEnriching(false);
+    }
+  }, [getIdToken, refresh]);
+
   const saveFieldManual = useCallback(
     async (fieldId: string, patch: ManualFieldMetadata) => {
       await repository.saveManualFieldPatch(fieldId, patch, actor);
@@ -168,6 +191,14 @@ export function DataArchitectureProvider({
   const reviewRelationship = useCallback(
     async (relId: string, decision: ReviewDecision) => {
       await repository.reviewRelationship(relId, decision, actor);
+      await refresh();
+    },
+    [repository, actor, refresh]
+  );
+
+  const reviewIssue = useCallback(
+    async (issueId: string, decision: IssueReviewDecision) => {
+      await repository.reviewIssue(issueId, decision, actor);
       await refresh();
     },
     [repository, actor, refresh]
@@ -207,9 +238,20 @@ export function DataArchitectureProvider({
     );
   }, [catalog, q]);
 
+  const filteredIssues = useMemo(() => {
+    if (!catalog?.issues) return [];
+    if (!q) return catalog.issues;
+    return catalog.issues.filter((i) =>
+      normalize(
+        `${i.title} ${i.description} ${i.detector_code} ${i.category} ${i.id}`
+      ).includes(q)
+    );
+  }, [catalog, q]);
+
   const value: DataArchitectureContextValue = {
     loading,
     scanning,
+    enriching,
     error,
     catalog,
     overview,
@@ -226,12 +268,15 @@ export function DataArchitectureProvider({
     selectRelationship: setSelectedRelationshipId,
     refresh,
     runScan,
+    enrichSemantics,
     saveFieldManual,
     saveEntityManual,
     reviewRelationship,
+    reviewIssue,
     filteredEntities,
     filteredFields,
     filteredRelationships,
+    filteredIssues,
     enabledTabs,
   };
 

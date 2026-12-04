@@ -1,5 +1,6 @@
 /** Tipos de metadados do catálogo Data Architecture (núcleo agnóstico). */
 
+import type { DaIssueDoc } from "./diagnostics.types";
 import type { DaDependencyDoc, DaUsageDoc } from "./lineage.types";
 import type { DaRelationshipDoc } from "./relationships.types";
 
@@ -163,6 +164,7 @@ export interface DaScanRunDoc {
   relationships_upserted?: number;
   usages_upserted?: number;
   dependencies_upserted?: number;
+  issues_upserted?: number;
   target_collections?: string[] | null;
   cursors_by_collection?: Record<string, string> | null;
   coverage_summary?: {
@@ -194,9 +196,23 @@ export interface CatalogState {
   usages?: DaUsageDoc[];
   /** Cadeias de linhagem (Fase 3). */
   dependencies?: DaDependencyDoc[];
+  /** Diagnósticos arquiteturais (Fase 4). */
+  issues?: DaIssueDoc[];
+  /** Snapshots versionados (Fase 4B). */
+  snapshots?: DaSnapshotSummary[];
   scanRuns: DaScanRunDoc[];
   glossary: GlossaryTermDoc[];
   loadedAt: string;
+}
+
+/** Resumo leve de snapshot (payload completo em da_snapshots / chunks). */
+export interface DaSnapshotSummary {
+  id: string;
+  version: number;
+  created_at: string;
+  created_by?: string | null;
+  label?: string | null;
+  metrics?: Record<string, number> | null;
 }
 
 export interface CatalogOverviewMetrics {
@@ -207,6 +223,8 @@ export interface CatalogOverviewMetrics {
   relationships?: number;
   usages?: number;
   dependencies?: number;
+  issues?: number;
+  open_issues?: number;
   documented_fields_pct: number;
   last_scan_at: string | null;
   last_scan_status: DaScanRunDoc["status"] | null;
