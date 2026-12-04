@@ -21,6 +21,12 @@ import {
   writeScanRun,
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import {
+  isFirestoreQuotaOrDeadlineError,
+  ScanCancelledError,
+  withFirestoreRetry,
+} from "../src/modules/data-architecture/adapters/firestore-admin/firestoreRetry.js";
+import { mapScanError } from "../src/modules/data-architecture/adapters/firestore-admin/scanErrorMap.js";
+import {
   AUTO_SCAN_MIN_INTERVAL_MS,
   decideAutoScan,
 } from "../src/modules/data-architecture/core/discovery/autoScanPolicy.js";
@@ -89,6 +95,11 @@ function wrapAsync(
     void handler(req, res, next).catch((err: any) => {
       console.error("[data-architecture] unhandled:", err);
       if (!res.headersSent) {
+        if (isFirestoreQuotaOrDeadlineError(err)) {
+          const mapped = mapScanError(err);
+          res.status(mapped.httpStatus).json(mapped.body);
+          return;
+        }
         res.status(500).json({
           error: err?.message || "Erro interno Data Architecture.",
           code: err?.code || null,
@@ -140,11 +151,18 @@ async function requireAdminAsync(
     const admin = await getGuardedAdmin({
       catalogPrefix: popiArchitectureConfig.catalogCollectionPrefix,
     });
-    const decoded = await admin.auth.verifyIdToken(token);
+    const decoded = await withFirestoreRetry(() => admin.auth.verifyIdToken(token), {
+      maxAttempts: 3,
+      label: "verifyIdToken",
+    });
     const uid = decoded.uid;
     const email = (decoded.email || "").toLowerCase();
 
-    const userSnap = await admin.db.collection("users").doc(uid).get();
+    // Leitura de perfil também sofre RESOURCE_EXHAUSTED — retry leve, sem 401 falso.
+    const userSnap = await withFirestoreRetry(
+      () => admin.db.collection("users").doc(uid).get(),
+      { maxAttempts: 4, label: "users.get" }
+    );
     const profile = userSnap.exists ? userSnap.data() : null;
     const isAdmin =
       !!profile && profile.active === true && profile.role === "admin";
@@ -170,6 +188,12 @@ async function requireAdminAsync(
   } catch (err: any) {
     const msg = err?.message || String(err);
     console.error("[data-architecture] auth error:", err);
+    // Cota/deadline Firestore na auth NÃO é 401 — era o bug do banner amarelo.
+    if (isFirestoreQuotaOrDeadlineError(err)) {
+      const mapped = mapScanError(err);
+      res.status(mapped.httpStatus).json(mapped.body);
+      return;
+    }
     // Credencial Admin inválida (aspas no PEM, \\n quebrado, chave truncada) → 503 claro.
     if (
       /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key|PEM markers missing/i.test(
@@ -267,11 +291,20 @@ export function registerDataArchitectureRoutes(
       const targetCollections = Array.isArray(req.body?.targetCollections)
         ? (req.body.targetCollections as string[])
         : undefined;
+      // Budget conservador: menos leituras + delay entre coleções (evita RESOURCE_EXHAUSTED).
       const sampleSizePerCollection = Math.min(
-        Number(req.body?.sampleSizePerCollection) || 50,
-        200
+        Number(req.body?.sampleSizePerCollection) || 25,
+        80
       );
-      const maxTotalReads = Math.min(Number(req.body?.maxTotalReads) || 1500, 5000);
+      const maxTotalReads = Math.min(Number(req.body?.maxTotalReads) || 600, 2000);
+      const subcollectionParentSample = Math.min(
+        Number(req.body?.subcollectionParentSample) || 5,
+        15
+      );
+      const delayBetweenCollectionsMs = Math.min(
+        Math.max(Number(req.body?.delayBetweenCollectionsMs) || 200, 0),
+        2000
+      );
 
       const startedAt = new Date().toISOString();
       const runId = scanRunId(startedAt, `${req.daUser!.uid}:${mode}:${Date.now()}`);
@@ -302,7 +335,10 @@ export function registerDataArchitectureRoutes(
 
       if (!force) {
         const recentRuns = await listRecentScanRuns(admin, 20);
-        const entityProbe = await admin.catalogCollection("da_entities").limit(1).get();
+        const entityProbe = await withFirestoreRetry(
+          () => admin.catalogCollection("da_entities").limit(1).get(),
+          { label: "da_entities.probe" }
+        ) as { empty: boolean };
         const catalogProbe: CatalogState = {
           // Só precisamos saber se há entidades; o conteúdo não entra na política.
           entities: entityProbe.empty
@@ -349,6 +385,15 @@ export function registerDataArchitectureRoutes(
         errors: [],
       };
 
+      // Pause no cliente = abort do fetch → conexão fecha → marcamos cancelled em da_scan_runs.
+      const scanAbort = new AbortController();
+      const onClientGone = () => {
+        // Evita abortar após resposta OK (close também dispara no fim normal).
+        if (!res.writableEnded && !res.headersSent) scanAbort.abort();
+      };
+      req.on("aborted", onClientGone);
+      req.on("close", onClientGone);
+
       try {
         await writeScanRun(admin, runBase);
 
@@ -369,9 +414,11 @@ export function registerDataArchitectureRoutes(
           observation = await inspectFirestoreStructure(admin.db, popiArchitectureConfig, {
             targetCollections: mode === "collection" ? targetCollections : undefined,
             sampleSizePerCollection,
-            subcollectionParentSample: 15,
+            subcollectionParentSample,
             maxTotalReads,
+            delayBetweenCollectionsMs,
             cursorsByCollection: req.body?.cursorsByCollection || undefined,
+            signal: scanAbort.signal,
           });
         }
 
@@ -481,9 +528,13 @@ export function registerDataArchitectureRoutes(
       } catch (err: any) {
         console.error("[data-architecture] scan error:", err);
         const msg = err?.message || String(err);
+        const cancelled =
+          err instanceof ScanCancelledError ||
+          err?.code === "SCAN_CANCELLED" ||
+          scanAbort.signal.aborted;
         const failed: DaScanRunDoc = {
           ...runBase,
-          status: "failed",
+          status: cancelled ? "cancelled" : "failed",
           finished_at: new Date().toISOString(),
           errors: [msg],
         };
@@ -492,6 +543,7 @@ export function registerDataArchitectureRoutes(
         } catch {
           /* ignore secondary */
         }
+        if (res.headersSent || res.writableEnded) return;
         if (
           /DECODER routines|PEM|private key|invalid_grant|credential|Failed to parse private key|PEM markers missing|Firebase Admin não configurado/i.test(
             msg
@@ -508,7 +560,11 @@ export function registerDataArchitectureRoutes(
           });
           return;
         }
-        res.status(500).json({ error: msg || "Falha no scan", run: failed });
+        const mapped = mapScanError(cancelled ? new ScanCancelledError(msg) : err);
+        res.status(mapped.httpStatus).json({ ...mapped.body, run: failed });
+      } finally {
+        req.off("aborted", onClientGone);
+        req.off("close", onClientGone);
       }
     })
   );

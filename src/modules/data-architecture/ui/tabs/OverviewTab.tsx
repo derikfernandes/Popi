@@ -5,6 +5,7 @@ import {
   Database,
   FileText,
   Layers,
+  Pause,
   RefreshCw,
 } from "lucide-react";
 import { useDataArchitecture } from "../context/DataArchitectureContext.js";
@@ -50,12 +51,33 @@ function MetricCard({
   );
 }
 
+function ErrorBanner({ error }: { error: string }) {
+  const quota =
+    /FIRESTORE_QUOTA|cota Firestore|RESOURCE_EXHAUSTED|Quota exceeded|retry_after_seconds/i.test(
+      error
+    );
+  return (
+    <div
+      className={
+        quota
+          ? "flex items-start gap-2 bg-orange-50 border border-orange-200 text-orange-900 text-sm rounded-xl px-4 py-3"
+          : "flex items-start gap-2 bg-amber-50 border border-amber-100 text-amber-800 text-sm rounded-xl px-4 py-3"
+      }
+    >
+      <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+      <span>{error}</span>
+    </div>
+  );
+}
+
 export default function OverviewTab() {
   const {
     overview,
     manifestStatus,
     scanning,
+    scanPaused,
     runScan,
+    pauseScan,
     catalog,
     error,
     openCollectionsBrowser,
@@ -64,25 +86,37 @@ export default function OverviewTab() {
   if (!overview) {
     return (
       <div className="space-y-3">
-        {error && (
-          <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 text-amber-800 text-sm rounded-xl px-4 py-3">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-            <span>{error}</span>
+        {error && <ErrorBanner error={error} />}
+        {scanPaused && !error && (
+          <div className="text-sm text-slate-600 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3">
+            Análise pausada. Execute novamente quando quiser continuar.
           </div>
         )}
         <div className="text-sm text-slate-500">
           Catálogo vazio ou ainda não sincronizado. Execute uma análise manual para
           popular os metadados.
         </div>
-        <button
-          type="button"
-          disabled={scanning}
-          onClick={() => void runScan("full")}
-          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${scanning ? "animate-spin" : ""}`} />
-          Análise Completa
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={() => void runScan("full")}
+            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${scanning ? "animate-spin" : ""}`} />
+            Análise Completa
+          </button>
+          {scanning ? (
+            <button
+              type="button"
+              onClick={pauseScan}
+              className="inline-flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold px-4 py-2.5 rounded-xl transition"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              Pausar
+            </button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -108,9 +142,23 @@ export default function OverviewTab() {
           Apenas Código
         </button>
         {scanning ? (
+          <button
+            type="button"
+            onClick={pauseScan}
+            className="inline-flex items-center gap-2 bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-900 text-xs font-bold px-4 py-2.5 rounded-xl transition"
+          >
+            <Pause className="w-3.5 h-3.5" />
+            Pausar
+          </button>
+        ) : null}
+        {scanning ? (
           <span className="text-[11px] text-slate-500 px-1 flex items-center gap-1.5">
             <RefreshCw className="w-3 h-3 animate-spin" />
-            Análise em andamento (sem limite de tempo no cliente)…
+            Análise em andamento…
+          </span>
+        ) : scanPaused ? (
+          <span className="text-[11px] text-amber-700 px-1">
+            Análise pausada — pode retomar pelos botões.
           </span>
         ) : (
           <span className="text-[11px] text-slate-500 px-1">
@@ -119,12 +167,7 @@ export default function OverviewTab() {
         )}
       </div>
 
-      {error && (
-        <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 text-amber-800 text-sm rounded-xl px-4 py-3">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <ErrorBanner error={error} />}
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <MetricCard

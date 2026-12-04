@@ -26,6 +26,7 @@ import type {
 } from "../../core/ports/repository.port.js";
 import {
   fetchManifestStatus,
+  ScanPausedError,
   triggerArchitectureScan,
   triggerArchitectureSnapshot,
   triggerSemanticEnrichment,
@@ -44,6 +45,8 @@ export type DataArchitectureTabId =
 export interface DataArchitectureContextValue {
   loading: boolean;
   scanning: boolean;
+  /** true após Pausar (AbortController) — UI não trava. */
+  scanPaused: boolean;
   enriching: boolean;
   snapshotting: boolean;
   error: string | null;
@@ -66,6 +69,8 @@ export interface DataArchitectureContextValue {
   selectRelationship: (id: string | null) => void;
   refresh: () => Promise<void>;
   runScan: (mode: "code_only" | "full" | "collection") => Promise<void>;
+  /** Cancela o POST /scan em andamento (só por ação do usuário). */
+  pauseScan: () => void;
   enrichSemantics: () => Promise<void>;
   createSnapshot: (label?: string) => Promise<void>;
   saveFieldManual: (fieldId: string, patch: ManualFieldMetadata) => Promise<void>;
@@ -115,6 +120,7 @@ export function DataArchitectureProvider({
 }) {
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
   const [enriching, setEnriching] = useState(false);
   const [snapshotting, setSnapshotting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +134,7 @@ export function DataArchitectureProvider({
   const [browsingCollections, setBrowsingCollections] = useState(false);
 
   const scanningRef = useRef(false);
+  const scanAbortRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -162,24 +169,44 @@ export function DataArchitectureProvider({
     void refresh();
   }, [refresh]);
 
+  const pauseScan = useCallback(() => {
+    if (!scanningRef.current) return;
+    scanAbortRef.current?.abort();
+  }, []);
+
   const runScan = useCallback(
     async (mode: "code_only" | "full" | "collection") => {
       if (scanningRef.current) return;
       scanningRef.current = true;
       setScanning(true);
+      setScanPaused(false);
       setError(null);
+      const controller = new AbortController();
+      scanAbortRef.current = controller;
       try {
         const token = await getIdToken();
-        // Sem AbortController / deadline — o POST /scan pode demorar.
-        await triggerArchitectureScan(token, {
-          mode,
-          trigger: "manual",
-          force: true,
-        });
+        // AbortController só via pauseScan — sem timeout automático.
+        await triggerArchitectureScan(
+          token,
+          {
+            mode,
+            trigger: "manual",
+            force: true,
+          },
+          { signal: controller.signal }
+        );
         await refresh();
       } catch (err: any) {
-        setError(err?.message || String(err));
+        if (err instanceof ScanPausedError || err?.code === "SCAN_PAUSED") {
+          setScanPaused(true);
+          setError(null);
+          // Atualiza lista de runs (status cancelled no backend, se o disconnect chegou).
+          void refresh();
+        } else {
+          setError(err?.message || String(err));
+        }
       } finally {
+        if (scanAbortRef.current === controller) scanAbortRef.current = null;
         scanningRef.current = false;
         setScanning(false);
       }
@@ -342,6 +369,7 @@ export function DataArchitectureProvider({
   const value: DataArchitectureContextValue = {
     loading,
     scanning,
+    scanPaused,
     enriching,
     snapshotting,
     error,
@@ -363,6 +391,7 @@ export function DataArchitectureProvider({
     selectRelationship,
     refresh,
     runScan,
+    pauseScan,
     enrichSemantics,
     createSnapshot,
     saveFieldManual,

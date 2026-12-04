@@ -26,7 +26,8 @@
     "test:da-boot-error": "tsx scripts/test-da-boot-error.mts",
     "test:da-lazy-boot": "tsx scripts/test-da-lazy-boot.mts",
     "test:da-firestore-undef": "tsx scripts/test-da-firestore-undef.mts",
-    "test:da-manual-sync": "tsx scripts/test-da-manual-sync.mts"
+    "test:da-manual-sync": "tsx scripts/test-da-manual-sync.mts",
+    "test:da-pause-quota": "tsx scripts/test-da-pause-quota.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
