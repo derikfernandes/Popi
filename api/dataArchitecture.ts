@@ -22,6 +22,7 @@ import {
 } from "../src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.js";
 import {
   getCachedAdminUser,
+  isEmailAllowlisted,
   parseAdminEmailAllowlist,
   setCachedAdminUser,
   tokenFingerprint,
@@ -191,10 +192,11 @@ async function requireAdminAsync(
       readsAttempted: 0,
     });
     const uid = decoded.uid;
-    const email = (decoded.email || "").toLowerCase();
+    // E-mail do ID token Firebase Auth — allowlist deve bater EXATO (case-insensitive).
+    const email = (decoded.email || "").trim().toLowerCase();
     const tokenFp = tokenFingerprint(token);
     const allowlist = parseAdminEmailAllowlist();
-    const allowlisted = !!email && allowlist.includes(email);
+    const allowlisted = isEmailAllowlisted(email, allowlist);
 
     // Cache hit → zero Firestore.
     const cached = getCachedAdminUser(uid, tokenFp);

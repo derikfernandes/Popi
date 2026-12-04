@@ -243,21 +243,26 @@ export async function inspectFirestoreStructure(
       const need = readDelayMs + Math.floor(Math.random() * 200);
       if (elapsed < need) await sleep(need - elapsed, signal);
     }
+    // Conta a tentativa ANTES do round-trip — se RESOURCE_EXHAUSTED na 1ª
+    // query, reads_attempted não pode ficar 0 (senão o hint parece auth).
+    const attempted = reads + 1;
     try {
       const result = await withFirestoreRetry(fn, {
         signal,
         label,
         failFastOnRateLimit: true,
         maxAttempts: 1,
-        readsAttempted: reads,
+        readsAttempted: attempted,
       });
       lastReadAt = Date.now();
       return result;
     } catch (err) {
       if (err instanceof FirestoreRateLimitError) {
+        const stage = err.stage || err.label || label;
         throw new FirestoreRateLimitError(err.message, {
-          reads_attempted: reads,
-          label: err.label || label,
+          reads_attempted: Math.max(err.reads_attempted, attempted),
+          label: stage,
+          stage,
           cause: err,
         });
       }

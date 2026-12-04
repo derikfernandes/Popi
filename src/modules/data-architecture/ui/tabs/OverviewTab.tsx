@@ -71,9 +71,9 @@ function ErrorBanner({ error }: { error: string }) {
         <span className="block">{error}</span>
         {rateLimit ? (
           <span className="block text-[11px] text-orange-800/80">
-            Taxa bloqueando login admin (não cota diária). Se reads_attempted=0 /
-            stage auth.*, o 429 veio antes do manifesto — aguarde 5–10 min e
-            configure DATA_ARCH_ADMIN_EMAILS.
+            Taxa Spark (não cota diária). stage auth.* = allowlist/e-mail do
+            token; stage sample:NOME = allowlist ok, 1ª query de negócio
+            esgotou — aguarde 5–10 min. Secret nova exige redeploy.
           </span>
         ) : null}
       </div>

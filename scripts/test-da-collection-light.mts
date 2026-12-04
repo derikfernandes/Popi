@@ -115,7 +115,7 @@ async function run() {
   console.log("7. UI 5–10 min + auth stage...");
   const overview = read("src/modules/data-architecture/ui/tabs/OverviewTab.tsx");
   assert.match(overview, /5–10 min/);
-  assert.match(overview, /reads_attempted=0|DATA_ARCH_ADMIN_EMAILS|login admin/);
+  assert.match(overview, /sample:NOME|auth\.\*|DATA_ARCH_ADMIN_EMAILS|redeploy/);
 
   console.log("\n✅ test-da-collection-light: ok.");
 }

@@ -28,9 +28,19 @@ export function tokenFingerprint(token: string): string {
 
 export function parseAdminEmailAllowlist(): string[] {
   return (process.env.DATA_ARCH_ADMIN_EMAILS || process.env.DATA_ARCH_TECH_ADMIN_EMAILS || "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toLowerCase().replace(/^["']+|["']+$/g, ""))
+    .filter((s) => s.includes("@"));
+}
+
+/** Compara e-mail do token (já lowercased) com a allowlist. */
+export function isEmailAllowlisted(
+  email: string | null | undefined,
+  allowlist: string[] = parseAdminEmailAllowlist()
+): boolean {
+  const normalized = (email || "").trim().toLowerCase();
+  if (!normalized || !allowlist.length) return false;
+  return allowlist.includes(normalized);
 }
 
 export function getCachedAdminUser(

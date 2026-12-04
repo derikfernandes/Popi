@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import {
   clearAdminAuthCache,
   getCachedAdminUser,
+  isEmailAllowlisted,
   parseAdminEmailAllowlist,
   setCachedAdminUser,
   tokenFingerprint,
@@ -80,10 +81,13 @@ async function run() {
   markRateLimitCircuitOpen("auth.users.get", 600);
   assert.equal(isRateLimitCircuitOpen(), true);
 
-  console.log("4. Allowlist parsing + cache...");
+  console.log("4. Allowlist parsing + cache + case match...");
   const prev = process.env.DATA_ARCH_ADMIN_EMAILS;
-  process.env.DATA_ARCH_ADMIN_EMAILS = "admin@popi.app, other@x.com";
+  process.env.DATA_ARCH_ADMIN_EMAILS = 'Admin@Popi.app, "other@x.com"';
   assert.deepEqual(parseAdminEmailAllowlist(), ["admin@popi.app", "other@x.com"]);
+  assert.equal(isEmailAllowlisted("Admin@Popi.app"), true);
+  assert.equal(isEmailAllowlisted("admin@admin.com", ["admin@admin.com"]), true);
+  assert.equal(isEmailAllowlisted("outro@x.com", ["admin@admin.com"]), false);
   if (prev === undefined) delete process.env.DATA_ARCH_ADMIN_EMAILS;
   else process.env.DATA_ARCH_ADMIN_EMAILS = prev;
 
@@ -97,11 +101,36 @@ async function run() {
   });
   assert.equal(getCachedAdminUser("u1", fp)?.auth_source, "cache");
 
-  console.log("5. API: allowlist antes de users.get; defer IO code_only+collection...");
+  console.log("5. sample:coleção com reads=0 NÃO culpa allowlist...");
+  {
+    const mapped = mapScanError(
+      new FirestoreRateLimitError("8 RESOURCE_EXHAUSTED", {
+        reads_attempted: 0,
+        stage: "sample:organizacoes",
+        label: "sample:organizacoes",
+      })
+    );
+    assert.equal(mapped.httpStatus, 429);
+    assert.equal(mapped.body.stage, "sample:organizacoes");
+    assert.doesNotMatch(mapped.body.stage || "", /\{id\}/);
+    assert.match(mapped.body.error, /1ª query de sample/i);
+    assert.match(String(mapped.body.hint), /Allowlist\/auth ok|negócio/i);
+    assert.doesNotMatch(String(mapped.body.hint), /Auth lê users/);
+  }
+
+  console.log("6. Scanner conta tentativa antes do round-trip...");
+  const scanner = read(
+    "src/modules/data-architecture/adapters/firestore-admin/firestoreStructureScanner.ts"
+  );
+  assert.match(scanner, /const attempted = reads \+ 1/);
+  assert.match(scanner, /sample:\$\{colId\}/);
+  assert.doesNotMatch(scanner, /sample:\{id\}/);
+
+  console.log("7. API: allowlist antes de users.get; defer IO code_only+collection...");
   const api = read("api/dataArchitecture.ts");
   assert.match(api, /auth\.circuit/);
   assert.match(api, /auth\.users\.get/);
-  assert.match(api, /parseAdminEmailAllowlist/);
+  assert.match(api, /isEmailAllowlisted/);
   assert.match(api, /Allowlist ANTES/);
   assert.match(api, /deferCatalogIo/);
   assert.match(api, /codeOnlyLight/);
@@ -113,7 +142,7 @@ async function run() {
   assert.match(api, /nunca probe da_\*/);
   assert.match(api, /isRateLimitCircuitOpen/);
 
-  console.log("6. Upsert: skipExistingLookups + delay; collection entitiesAndFieldsOnly...");
+  console.log("8. Upsert: skipExistingLookups + delay; collection entitiesAndFieldsOnly...");
   const store = read(
     "src/modules/data-architecture/adapters/firestore-admin/adminMetadataStore.ts"
   );
@@ -122,11 +151,12 @@ async function run() {
   assert.match(store, /stripManualAlways/);
   assert.match(store, /entitiesAndFieldsOnly \|\| skipExistingLookups/);
 
-  console.log("7. Auth cache TTL longo (60 min)...");
+  console.log("9. Auth cache TTL longo (60 min)...");
   const cache = read(
     "src/modules/data-architecture/adapters/firestore-admin/authAdminCache.ts"
   );
   assert.match(cache, /60 \* 60_000/);
+  assert.match(cache, /isEmailAllowlisted/);
 
   clearRateLimitCircuit();
   console.log("\n✅ test-da-auth-rate-first: ok.");
