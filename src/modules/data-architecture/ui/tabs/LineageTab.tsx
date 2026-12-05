@@ -14,22 +14,33 @@ const KIND_TONE: Record<string, "blue" | "violet" | "amber" | "green" | "slate">
   api: "amber",
 };
 
+const LAYERS: Array<{ kind: string; label: string }> = [
+  { kind: "page", label: "Páginas" },
+  { kind: "component", label: "Componentes" },
+  { kind: "context", label: "Contextos" },
+  { kind: "api", label: "API" },
+  { kind: "service", label: "Serviços" },
+  { kind: "util", label: "Utilitários" },
+];
+const NOISE = new Set(["<module>", "App", "unsubscribe"]);
+
 function Chain({ op, chain }: { op: CodeOperation; chain: LineageStep[] }) {
-  const steps = [...chain].sort((a, b) => b.depth - a.depth);
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs py-1.5">
-      {steps.map((s, i) => (
-        <React.Fragment key={`${s.symbol}-${i}`}>
-          <span title={s.file} className="inline-flex items-center gap-1">
-            <Badge tone={KIND_TONE[s.kind] ?? "slate"}>{s.kind}</Badge>
-            <span className="font-mono">{s.name}</span>
-          </span>
-          <ArrowRight className="w-3 h-3 text-slate-300" />
-        </React.Fragment>
-      ))}
-      <span className="font-mono text-slate-500">
+    <div className="py-2 text-xs space-y-1 border-b border-slate-50 last:border-0">
+      {LAYERS.map(({ kind, label }) => {
+        const names = [...new Set(chain.filter((s) => s.kind === kind && !NOISE.has(s.name)).sort((a, b) => b.depth - a.depth).map((s) => s.name))];
+        if (!names.length) return null;
+        return (
+          <div key={kind} className="flex flex-wrap items-center gap-1.5">
+            <Badge tone={KIND_TONE[kind] ?? "slate"}>{label}</Badge>
+            <span className="font-mono text-slate-700">{names.join(", ")}</span>
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-1.5 font-mono text-slate-500">
+        <ArrowRight className="w-3 h-3 text-slate-300" />
         {op.op} <span className="text-slate-400">({op.file}:{op.line})</span>
-      </span>
+      </div>
     </div>
   );
 }

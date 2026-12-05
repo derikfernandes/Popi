@@ -276,5 +276,30 @@ await test("todas as abas renderizam (SSR) com catálogo de dados legados e parc
   }
 });
 
+await test("cota esgotada no carregamento vira aviso por fonte, sem lançar", async () => {
+  const { safeQuery } = await import("../src/modules/data-architecture/client/repository.ts");
+  const warnings: Array<{ source: string; message: string; quota: boolean }> = [];
+  const r = await safeQuery("observações (da_scan_runs)", async () => {
+    throw Object.assign(new Error("Quota exceeded."), { code: "resource-exhausted", name: "FirebaseError" });
+  }, warnings);
+  assert.deepEqual(r, { items: [], reads: 0 });
+  assert.equal(warnings[0].quota, true);
+  assert.match(warnings[0].message, /cota/i);
+  await safeQuery("curadoria (da_fields)", async () => {
+    throw Object.assign(new Error("Missing or insufficient permissions."), { code: "permission-denied" });
+  }, warnings);
+  assert.equal(warnings[1].quota, false);
+});
+
+await test("aviso de cota no carregamento renderiza mantendo a análise de código", async () => {
+  const { DataArchitectureContext } = await import("../src/modules/data-architecture/client/DataArchitectureProvider.tsx");
+  const { LoadWarnings } = await import("../src/modules/data-architecture/ui/DataArchitecturePage.tsx");
+  const base = { warnings: [{ source: "observações (da_scan_runs)", message: "cota", quota: true }], fromCache: false, loading: false, slowLoad: false, loadedReads: 0 };
+  const html = renderToString(React.createElement(DataArchitectureContext.Provider, { value: base as never }, React.createElement(LoadWarnings)));
+  assert.match(html, /cota diária do Firestore acabou/);
+  const slow = renderToString(React.createElement(DataArchitectureContext.Provider, { value: { ...base, warnings: [], loading: true, slowLoad: true } as never }, React.createElement(LoadWarnings)));
+  assert.match(slow, /demorando para responder/);
+});
+
 console.log(`\n${passed} testes passaram.`);
 process.exit(0);

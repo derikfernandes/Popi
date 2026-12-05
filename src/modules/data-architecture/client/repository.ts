@@ -88,7 +88,7 @@ export function writeLocalCache(observations: CollectionObservation[], runs: Sca
   }
 }
 
-async function safeQuery<T>(
+export async function safeQuery<T>(
   source: string,
   run: () => Promise<{ items: T[]; reads: number }>,
   warnings: LoadWarning[]

@@ -4,6 +4,13 @@ import { useDataArchitecture } from "../../client/DataArchitectureProvider";
 import { exportCatalogJson, exportCatalogMarkdown, exportFieldsCsv } from "../../core/exporters";
 import { buildSnapshotPayload, diffIsEmpty, diffSnapshots, type SnapshotDiff } from "../../core/snapshot";
 import { Badge, Card, Empty, Select, download, formatDate } from "../primitives";
+import { displayPath } from "../../core/paths";
+
+function pretty(key: string): string {
+  const m = /^fld:(.+?)#(.+)$/.exec(key);
+  if (m) return `${displayPath(m[1])} · ${m[2]}`;
+  return key.replace(/^(rel|iss|col):/, "").replace(/\*/g, "{id}");
+}
 
 const RUN_STATUS: Record<string, { label: string; tone: "green" | "amber" | "red" | "slate" | "blue" }> = {
   completed: { label: "concluída", tone: "green" },
@@ -21,16 +28,16 @@ function DiffView({ diff }: { diff: SnapshotDiff }) {
     items.length ? (
       <div>
         <div className="text-xs font-bold text-slate-500 uppercase">{title} ({items.length})</div>
-        <ul className="font-mono text-[12px] text-slate-700 max-h-40 overflow-auto">{items.map((i) => <li key={i}>{i}</li>)}</ul>
+        <ul className="font-mono text-[12px] text-slate-700 max-h-40 overflow-auto">{items.map((i) => <li key={i}>{pretty(i)}</li>)}</ul>
       </div>
     ) : null;
   return (
     <div className="space-y-3" data-testid="da-diff">
-      {block("Coleções novas", diff.collections_added)}
-      {block("Coleções removidas", diff.collections_removed)}
+      {block("Coleções novas", diff.collections_added.map(displayPath))}
+      {block("Coleções removidas", diff.collections_removed.map(displayPath))}
       {block("Campos novos", diff.fields_added)}
       {block("Campos removidos", diff.fields_removed)}
-      {block("Tipos alterados", diff.types_changed.map((t) => `${t.field}: ${t.before} → ${t.after}`))}
+      {block("Tipos alterados", diff.types_changed.map((t) => `${pretty(t.field)}: ${t.before} → ${t.after}`))}
       {block("Relações novas", diff.relationships_added)}
       {block("Relações removidas", diff.relationships_removed)}
       {block("Diagnósticos novos", diff.issues_new)}

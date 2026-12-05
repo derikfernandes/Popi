@@ -141,9 +141,18 @@ function SyncPanel() {
   );
 }
 
-function LoadWarnings() {
-  const { warnings, fromCache, loading, loadedReads } = useDataArchitecture();
+export function LoadWarnings() {
+  const { warnings, fromCache, loading, slowLoad, loadedReads } = useDataArchitecture();
   const [open, setOpen] = useState(false);
+  if (loading && slowLoad) {
+    return (
+      <div role="status" data-testid="da-load-slow" className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex items-start gap-2">
+        <Loader2 className="w-4 h-4 mt-0.5 animate-spin shrink-0" />
+        O Firestore está demorando para responder (rede instável ou serviço indisponível). A análise do código já está completa abaixo;
+        observações e curadoria salvas aparecem assim que o banco responder.
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className="text-sm text-slate-500 inline-flex items-center gap-2">

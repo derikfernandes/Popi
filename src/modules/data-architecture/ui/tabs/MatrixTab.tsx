@@ -16,12 +16,12 @@ const LETTER: Record<FirestoreOp, string> = {
   delete: "D",
 };
 
-type Axis = "file" | "page";
+type Axis = "page" | "symbol" | "file";
 
 export default function MatrixTab() {
   const { catalog } = useDataArchitecture();
   const select = useSelect();
-  const [axis, setAxis] = useState<Axis>("file");
+  const [axis, setAxis] = useState<Axis>("page");
 
   const matrix = useMemo(() => {
     if (!catalog) return null;
@@ -33,8 +33,8 @@ export default function MatrixTab() {
       cells.set(k, (cells.get(k) ?? new Set()).add(letter));
     };
     for (const c of catalog.collections) {
-      if (axis === "file") {
-        for (const o of c.operations) put(o.file, c.path, LETTER[o.op] ?? "?");
+      if (axis === "file" || axis === "symbol") {
+        for (const o of c.operations) put(axis === "file" ? o.file : o.symbol?.split("#").pop() ?? o.file, c.path, LETTER[o.op] ?? "?");
       } else {
         const lin = catalog.lineage[c.path];
         if (!lin) continue;
@@ -47,7 +47,7 @@ export default function MatrixTab() {
 
   if (!catalog || !matrix) return <Empty>Catálogo indisponível.</Empty>;
 
-  const short = (f: string) => (axis === "file" ? f.replace(/^src\//, "").replace(/\.(tsx?|mts)$/, "") : f);
+  const short = (f: string) => (axis !== "page" ? f.replace(/^src\//, "").replace(/\.(tsx?|mts)$/, "") : f);
 
   return (
     <div className="space-y-4" data-testid="da-matrix">
@@ -57,12 +57,13 @@ export default function MatrixTab() {
           value={axis}
           onChange={(v) => setAxis(v as Axis)}
           options={[
-            { value: "file", label: "Coleções × arquivos (CRUD)" },
             { value: "page", label: "Coleções × páginas (leitura/escrita)" },
+            { value: "symbol", label: "Coleções × funções (CRUD)" },
+            { value: "file", label: "Coleções × arquivos (CRUD)" },
           ]}
         />
         <span className="text-xs text-slate-500">
-          {axis === "file" ? "C = cria/grava, R = lê, L = escuta em tempo real, U = atualiza, D = apaga" : "R = a página lê, W = a página escreve (via contexto/serviço)"}
+          {axis !== "page" ? "C = cria/grava, R = lê, L = escuta em tempo real, U = atualiza, D = apaga" : "R = a página lê, W = a página escreve (via contexto/serviço)"}
         </span>
       </div>
       <Card>

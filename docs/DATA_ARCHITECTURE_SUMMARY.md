@@ -1,6 +1,6 @@
 # Arquitetura de dados — POPi — Procedimento Operacional Padrão Inteligente
 
-Gerado em 2026-12-05T12:49:48.732Z · commit 822f8b0de80f · banco não observado (só código).
+Gerado em 2026-12-05T13:15:36.009Z · commit 3bb9d0a4fd92 · banco não observado (só código).
 
 10 coleções, 5 subcoleções, 374 campos, 48 relações, 4 diagnósticos em aberto.
 

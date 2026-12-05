@@ -17,7 +17,12 @@ export default function OverviewTab() {
         <Stat label="Campos" value={m.fields} hint={`${m.sensitive_fields} sensíveis`} />
         <Stat label="Relações" value={m.relationships} />
         <Stat label="Diagnósticos" value={m.issues_open} tone={m.issues_open ? "amber" : "green"} hint={`${m.issues_total} no total`} />
-        <Stat label="Documentado" value={`${m.documented_pct}%`} tone={m.documented_pct > 60 ? "green" : "slate"} />
+        <Stat
+          label="Documentado"
+          value={`${m.documented_pct}%`}
+          tone={m.documented_pct > 60 ? "green" : "slate"}
+          hint={`${catalog.fields.filter((f) => f.manual.description).length} de ${m.fields} campos descritos`}
+        />
         <Stat
           label="Banco observado"
           value={sourceMode === "code_only" ? "—" : `${m.observed_collections}/${m.collections + m.subcollections}`}

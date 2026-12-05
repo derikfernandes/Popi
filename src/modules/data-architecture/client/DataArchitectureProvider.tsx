@@ -75,6 +75,7 @@ export interface DataArchitectureCtx {
   glossary: GlossaryTerm[];
   warnings: LoadWarning[];
   loading: boolean;
+  slowLoad: boolean;
   loadedReads: number;
   fromCache: boolean;
   reload: () => Promise<void>;
@@ -109,6 +110,7 @@ export function DataArchitectureProvider({ config, children }: { config: Project
   const [glossary, setGlossary] = useState<GlossaryTerm[]>([]);
   const [warnings, setWarnings] = useState<LoadWarning[]>([]);
   const [loading, setLoading] = useState(true);
+  const [slowLoad, setSlowLoad] = useState(false);
   const [loadedReads, setLoadedReads] = useState(0);
   const [fromCache, setFromCache] = useState(false);
   const [sourceMode, setSourceMode] = useState<SourceMode>("code_and_db");
@@ -125,6 +127,8 @@ export function DataArchitectureProvider({ config, children }: { config: Project
 
   const reload = useCallback(async () => {
     setLoading(true);
+    setSlowLoad(false);
+    const slowTimer = setTimeout(() => setSlowLoad(true), 15000);
     try {
       const s = await loadStoredState();
       setObservations(s.observations);
@@ -138,6 +142,7 @@ export function DataArchitectureProvider({ config, children }: { config: Project
     } catch (err) {
       setWarnings([{ source: "carregamento", message: errorText(err), quota: false }]);
     } finally {
+      clearTimeout(slowTimer);
       setLoading(false);
     }
   }, []);
@@ -373,6 +378,7 @@ export function DataArchitectureProvider({ config, children }: { config: Project
     glossary,
     warnings,
     loading,
+    slowLoad,
     loadedReads,
     fromCache,
     reload,
