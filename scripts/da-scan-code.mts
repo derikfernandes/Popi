@@ -1,92 +1,48 @@
 #!/usr/bin/env tsx
 /**
- * Gera generated/data-architecture-code-manifest.json a partir do código-fonte.
- * Executa em dev/build/CI — nunca no browser.
+ * Gera generated/data-architecture-code-model.json (análise estática do repositório).
+ * Roda no build da Vercel e localmente; nunca no browser.
  */
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { scanTsProgram, listProjectSourceFiles } from "../src/modules/data-architecture/adapters/code-analyzer-ts/astProgramScanner.ts";
-import { extractFirestoreAndRoutesFromFiles } from "../src/modules/data-architecture/adapters/code-analyzer-ts/firestoreCallExtractor.ts";
-import { extractUiFlowFromFiles } from "../src/modules/data-architecture/adapters/code-analyzer-ts/uiFlowExtractor.ts";
-import { loadProjectStaticArtifacts } from "../src/modules/data-architecture/adapters/code-analyzer-ts/rulesAndBlueprintParser.ts";
-import { popiArchitectureConfig } from "../src/modules/data-architecture/configs/popi/popiArchitectureConfig.ts";
-import type { StaticCodeManifest } from "../src/modules/data-architecture/core/ports/codeAnalyzer.port.ts";
+import { analyzeCode } from "../src/modules/data-architecture/analyzer/codeAnalyzer.ts";
+import { POPI_ANALYZER_EXCLUDE, POPI_ANALYZER_INCLUDE } from "../src/modules/data-architecture/config/popi.ts";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, "..");
-const outPath = path.join(rootDir, "generated", "data-architecture-code-manifest.json");
+const rootDir = process.cwd();
+const outPath = path.join(rootDir, "generated", "data-architecture-code-model.json");
 
-function gitSha(): string | null {
+function gitCommit(): string | null {
+  if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 12);
   try {
-    return execSync("git rev-parse --short HEAD", { cwd: rootDir, encoding: "utf8" }).trim();
+    return execSync("git rev-parse --short=12 HEAD", { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return null;
   }
 }
 
-function main() {
-  const excluded = popiArchitectureConfig.excludedCodeGlobs;
-  const includePrefixes = [
-    "src/types.ts",
-    "src/types/",
-    "src/firebaseSync.ts",
-    "src/firebaseIntelligenceSync.ts",
-    "src/firebase.ts",
-    "src/permissions.ts",
-    "src/components/",
-    "src/pages/",
-    "src/contexts/",
-    "src/services/",
-    "src/utils/",
-    "api/",
-  ];
-
-  console.log("[da:scan-code] Escaneando interfaces/types...");
-  const entities = scanTsProgram({
+const started = Date.now();
+try {
+  const model = analyzeCode({
     rootDir,
-    excludedGlobs: excluded,
-    includePathPrefixes: includePrefixes,
+    include: POPI_ANALYZER_INCLUDE,
+    exclude: POPI_ANALYZER_EXCLUDE,
+    rulesFile: path.join(rootDir, "firestore.rules"),
+    blueprintFile: path.join(rootDir, "firebase-blueprint.json"),
+    gitCommit: gitCommit(),
   });
-
-  console.log("[da:scan-code] Extraindo chamadas Firestore e rotas Express...");
-  const files = listProjectSourceFiles(rootDir, excluded).filter((abs) => {
-    const rel = path.relative(rootDir, abs).replace(/\\/g, "/");
-    return includePrefixes.some(
-      (p) => rel === p || rel.startsWith(p.replace(/\/$/, "") + "/") || rel.startsWith(p)
-    );
-  });
-  const { usages, routes } = extractFirestoreAndRoutesFromFiles(rootDir, files);
-
-  console.log("[da:scan-code] Extraindo UI, fetch(/api) e propriedades...");
-  const { uiSymbols, fetchCalls, propertyUsages } = extractUiFlowFromFiles(rootDir, files);
-
-  const artifacts = loadProjectStaticArtifacts(rootDir);
-
-  const manifest: StaticCodeManifest = {
-    schemaVersion: "1.1.0",
-    gitCommitSha: gitSha(),
-    generatedAt: new Date().toISOString(),
-    entities,
-    firestoreUsages: usages,
-    routes,
-    rulesMatchers: artifacts.rulesMatchers,
-    blueprintEntityNames: artifacts.blueprintEntityNames,
-    uiSymbols,
-    fetchCalls,
-    propertyUsages,
-    notes: artifacts.notes,
-  };
-
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-
+  fs.writeFileSync(outPath, JSON.stringify(model));
   console.log(
-    `[da:scan-code] OK → ${path.relative(rootDir, outPath)} ` +
-      `(entities=${entities.length}, usages=${usages.length}, routes=${routes.length}, ` +
-      `ui=${uiSymbols.length}, fetch=${fetchCalls.length}, props=${propertyUsages.length})`
+    `[da:scan-code] ${model.files_scanned} arquivos, ${model.operations.length} operações Firestore, ` +
+      `${Object.keys(model.collection_types).length} coleções tipadas, ${model.types.length} tipos, ` +
+      `${model.rules.matches.length} regras, ${model.field_usages.length} usos de campo — ${Date.now() - started}ms → ${path.relative(rootDir, outPath)}`
   );
+} catch (err) {
+  // O build não pode quebrar por causa do analisador: mantém o modelo versionado no repositório.
+  if (fs.existsSync(outPath)) {
+    console.warn(`[da:scan-code] falhou (${(err as Error)?.message}); mantendo ${path.relative(rootDir, outPath)} existente.`);
+  } else {
+    throw err;
+  }
 }
-
-main();

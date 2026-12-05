@@ -11,7 +11,7 @@ triggers:
   - da_entities
   - impacto de schema
 inputs:
-  - generated/data-architecture-code-manifest.json
+  - generated/data-architecture-code-model.json
   - docs/DATA_ARCHITECTURE_SUMMARY.md
   - firestore.rules
   - src/types.ts
@@ -39,7 +39,7 @@ Garantir que mudanças estruturais no POPi preservem o catálogo vivo de metadad
 5. Justificar a necessidade.
 6. Atualizar schemas e validações.
 7. Atualizar documentação da arquitetura (`npm run da:scan-code`, `npm run da:export-context` quando aplicável).
-8. Executar verificações (`npm run test:da-diagnostics`, typecheck).
+8. Executar verificações (`npm run test:da`, `npm run lint`).
 
 ## 3. Postura
 
