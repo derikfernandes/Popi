@@ -56,9 +56,9 @@ export default function DictionaryTab() {
         />
       </div>
       <p className="text-xs text-slate-500">{rows.length} campo(s).</p>
-      <div className="bg-white border border-slate-100 rounded-2xl overflow-x-auto">
+      <div className="bg-white border border-slate-100 rounded-2xl overflow-auto max-h-[70vh]" data-testid="da-dictionary-scroll">
         <table className="w-full text-sm">
-          <thead className="text-left text-[11px] uppercase text-slate-400">
+          <thead className="sticky top-0 z-10 bg-white text-left text-[11px] uppercase text-slate-400">
             <tr>
               <th className="px-4 py-2">Coleção</th>
               <th className="px-4 py-2">Campo</th>
