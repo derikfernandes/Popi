@@ -16,7 +16,7 @@ const SecretariasPage = React.lazy(() => import("./pages/admin/SecretariasPage")
 const UsuariosPage = React.lazy(() => import("./pages/admin/UsuariosPage"));
 const PromptsPage = React.lazy(() => import("./pages/admin/PromptsPage"));
 const DataArchitecturePage = React.lazy(
-  () => import("./modules/data-architecture/configs/popi/PopiDataArchitecturePage")
+  () => import("./modules/data-architecture/PopiDataArchitecturePage")
 );
 
 function LazyPage({ children }: { children: React.ReactNode }) {
