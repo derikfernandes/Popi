@@ -815,6 +815,30 @@ async function main() {
     if (!popis.includes("popi-g-pmsjc")) throw new Error("faltou popi da Prefeitura");
     if (popis.includes("popi-g-emp")) throw new Error("Empresa vazou");
   });
+  await check("G13 listagem sem filtro de organização é negada a quem não é admin global (inclusive equipe da Prefeitura)", async () => {
+    for (const uid of ["kamilla", "user-pmsjc", "admin-emp", "user-emp"]) {
+      const db = env.authenticatedContext(uid).firestore();
+      for (const col of ["popis", "secretarias", "popi_intelligence", "kg_runs", "kg_diagnostics"]) {
+        try {
+          await assertFails(getDocs(collection(db, col)));
+        } catch {
+          throw new Error(`${uid} conseguiu listar ${col} inteira (sem filtro de organização)`);
+        }
+      }
+    }
+  });
+  await check("G14 listagens COM filtro de organização continuam funcionando para admin e membros", async () => {
+    const kamilla = env.authenticatedContext("kamilla").firestore();
+    await assertSucceeds(getDocs(query(collection(kamilla, "popis"), where("organizacao_id", "==", PMSJC))));
+    await assertSucceeds(getDocs(query(collection(kamilla, "secretarias"), where("organizacao_id", "==", PMSJC))));
+    await assertSucceeds(getDocs(query(collection(kamilla, "popi_intelligence"), where("organizacao_id", "==", PMSJC))));
+    await assertSucceeds(getDocs(query(collection(kamilla, "kg_runs"), where("organizacao_id", "==", PMSJC), where("scope_key", "in", ["sec-pmsjc"]))));
+    await assertFails(getDocs(query(collection(kamilla, "popis"), where("organizacao_id", "==", EMP))));
+    await assertFails(getDocs(query(collection(kamilla, "secretarias"), where("organizacao_id", "==", EMP))));
+    const emp = env.authenticatedContext("admin-emp").firestore();
+    await assertSucceeds(getDocs(query(collection(emp, "popis"), where("organizacao_id", "==", EMP))));
+    await assertFails(getDocs(query(collection(emp, "popis"), where("organizacao_id", "==", PMSJC))));
+  });
   await check("G12 admin global lista os popis mesmo sem nenhum documento em organizacoes/", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
