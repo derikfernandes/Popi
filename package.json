@@ -10,6 +10,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:rules": "firebase emulators:exec --only firestore \"npx tsx scripts/test-firestore-rules.mts\"",
+    "test:rules:kamilla": "firebase emulators:exec --only firestore \"npx tsx scripts/repro-kamilla-firestore.mts\"",
+    "test:organizacao-id": "tsx src/utils/organizacaoId.test.ts",
     "migrate:organizacoes": "tsx scripts/migrate-organizacoes.mts"
   },
   "dependencies": {

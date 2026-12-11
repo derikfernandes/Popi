@@ -29,7 +29,7 @@ Below are the 12 exploitation vectors targeted by the system:
 11. **T11_IMMUTABLE_FIELD_OVERRIDE**: Attacker attempts to rewrite `created_at` or `sequential_number` of an existing active POPI document during update.
 12. **T12_SPOOF_EMAIL_VERIFIED**: User attempts to fetch/write data passing an unverified email token where verification is required.
 
-### Organizações (fase B) — vetores T13+
+### Organizações (isolamento por organização) — vetores T13+
 
 13. **T13_ADMIN_CREATE_ORG**: Admin global cria organização.
 14. **T14_USER_CREATE_ORG_DENIED**: Usuário comum / admin de org não cria organização.

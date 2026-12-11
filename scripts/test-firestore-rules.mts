@@ -1,5 +1,5 @@
 /**
- * Testes das Firestore rules (fase B — isolamento estrito) no emulador.
+ * Testes das Firestore rules (isolamento por organização (legado = Prefeitura SJC)) no emulador.
  *
  * Uso:
  *   firebase emulators:exec --only firestore "npx tsx scripts/test-firestore-rules.mts"
@@ -582,6 +582,76 @@ async function main() {
     const db = env.authenticatedContext("user-emp").firestore();
     await assertFails(getDoc(doc(db, "organizacoes/" + PMSJC + "/membros/user-pmsjc")));
     await assertFails(getDocs(collection(db, "organizacoes/" + PMSJC + "/membros")));
+  });
+
+
+  // --- Legado sem organização + Kamilla (admin Prefeitura) + Generator ---
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "users/kamilla"), {
+      ...profile("kamilla", "usuario"),
+      email: "kamilla.ar.ferreira@gmail.com",
+      display_name: "Kamilla Ferreira",
+      ultima_organizacao_id: PMSJC,
+    });
+    await setDoc(doc(db, "organizacoes/" + PMSJC + "/membros/kamilla"), membro("kamilla", PMSJC, "admin", []));
+    // Secretaria e POPI legados SEM organizacao_id
+    await setDoc(doc(db, "secretarias/sec-legado"), {
+      id: "sec-legado",
+      name: "Controladoria",
+      official_name: "Controladoria Geral",
+      acronym: "CGM",
+      active: true,
+      created_at: now,
+      updated_at: now,
+    });
+    const legado = popi("popi-legado", "sec-legado", "kamilla", PMSJC);
+    delete (legado as { organizacao_id?: string }).organizacao_id;
+    await setDoc(doc(db, "popis/popi-legado"), legado);
+    await setDoc(doc(db, "popi_intelligence/popi-legado"), {
+      popi_id: "popi-legado",
+      secretaria_id: "sec-legado",
+      entities: [],
+    });
+  });
+
+  await check("L01 Kamilla lê POPI legado sem organizacao_id", async () => {
+    const db = env.authenticatedContext("kamilla").firestore();
+    await assertSucceeds(getDoc(doc(db, "popis/popi-legado")));
+    await assertSucceeds(getDoc(doc(db, "secretarias/sec-legado")));
+  });
+  await check("L02 usuário da Empresa NÃO lê POPI legado da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDoc(doc(db, "popis/popi-legado")));
+    await assertFails(getDoc(doc(db, "secretarias/sec-legado")));
+  });
+  await check("L03 Kamilla atualiza POPI legado sem organizacao_id (Generator)", async () => {
+    const db = env.authenticatedContext("kamilla").firestore();
+    const legado = popi("popi-legado", "sec-legado", "kamilla", PMSJC);
+    delete (legado as { organizacao_id?: string }).organizacao_id;
+    await assertSucceeds(updateDoc(doc(db, "popis/popi-legado"), { ...legado, title: "Atualizado pela Kamilla", updated_at: now }));
+  });
+  await check("L04 Kamilla grava POPI carimbando organizacao_id da Prefeitura", async () => {
+    const db = env.authenticatedContext("kamilla").firestore();
+    await assertSucceeds(updateDoc(doc(db, "popis/popi-legado"), { ...popi("popi-legado", "sec-legado", "kamilla", PMSJC), title: "Com org" }));
+  });
+  await check("L05 usuário da Empresa NÃO cria POPI na Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(setDoc(doc(db, "popis/popi-invasao-2"), popi("popi-invasao-2", "sec-pmsjc", "user-emp", PMSJC)));
+    await assertFails(setDoc(doc(db, "popis/popi-invasao-3"), popi("popi-invasao-3", "sec-legado", "user-emp", PMSJC)));
+  });
+  await check("L06 create sem organizacao_id é tratado como Prefeitura", async () => {
+    const db = env.authenticatedContext("kamilla").firestore();
+    const novo = popi("popi-novo-legado", "sec-legado", "kamilla", PMSJC);
+    delete (novo as { organizacao_id?: string }).organizacao_id;
+    await assertSucceeds(setDoc(doc(db, "popis/popi-novo-legado"), novo));
+    const dbEmp = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDoc(doc(dbEmp, "popis/popi-novo-legado")));
+  });
+  await check("L07 dados migrados da Prefeitura continuam acessíveis à Kamilla", async () => {
+    const db = env.authenticatedContext("kamilla").firestore();
+    await assertSucceeds(getDoc(doc(db, "popis/popi-pmsjc")));
+    await assertSucceeds(updateDoc(doc(db, "popis/popi-pmsjc"), { title: "Migrado ok", updated_at: now }));
   });
 
   await env.cleanup();
