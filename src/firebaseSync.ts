@@ -4,7 +4,17 @@ import {
   query, where, updateDoc
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import { Secretaria, POPI, POPIInput, POPIDocument, POPIClassification, POPIVersion, UserProfile } from './types';
+import {
+  Secretaria,
+  POPI,
+  POPIInput,
+  POPIDocument,
+  POPIClassification,
+  POPIVersion,
+  UserProfile,
+  Organizacao,
+  MembroOrganizacao,
+} from './types';
 import { handleFirestoreError, OperationType } from './firebaseErrors';
 import { DEFAULT_PROMPTS } from './constants/defaultPrompts';
 
@@ -40,6 +50,116 @@ async function deleteSubcollection(popiId: string, subName: string): Promise<voi
   if (ops > 0) await batch.commit();
 }
 
+// --- ORGANIZAÇÕES ---
+export async function saveOrganizacaoToFirestore(org: Organizacao): Promise<void> {
+  const path = `organizacoes/${org.id}`;
+  try {
+    await setDoc(doc(db, 'organizacoes', org.id), org);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function loadOrganizacaoFromFirestore(orgId: string): Promise<Organizacao | null> {
+  const path = `organizacoes/${orgId}`;
+  try {
+    const snap = await getDoc(doc(db, 'organizacoes', orgId));
+    return snap.exists() ? (snap.data() as Organizacao) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function loadAllOrganizacoesFromFirestore(): Promise<Organizacao[]> {
+  const path = 'organizacoes';
+  try {
+    const snap = await getDocs(collection(db, 'organizacoes'));
+    return snap.docs
+      .map((d) => d.data() as Organizacao)
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return [];
+  }
+}
+
+export async function saveMembroOrganizacaoToFirestore(
+  membro: MembroOrganizacao
+): Promise<void> {
+  const path = `organizacoes/${membro.organizacao_id}/membros/${membro.uid}`;
+  try {
+    await setDoc(
+      doc(db, 'organizacoes', membro.organizacao_id, 'membros', membro.uid),
+      membro
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function loadMembroOrganizacaoFromFirestore(
+  orgId: string,
+  uid: string
+): Promise<MembroOrganizacao | null> {
+  const path = `organizacoes/${orgId}/membros/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'organizacoes', orgId, 'membros', uid));
+    return snap.exists() ? (snap.data() as MembroOrganizacao) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function loadMembrosOrganizacaoFromFirestore(
+  orgId: string
+): Promise<MembroOrganizacao[]> {
+  const path = `organizacoes/${orgId}/membros`;
+  try {
+    const snap = await getDocs(collection(db, 'organizacoes', orgId, 'membros'));
+    return snap.docs
+      .map((d) => d.data() as MembroOrganizacao)
+      .sort((a, b) => a.display_name.localeCompare(b.display_name, 'pt-BR'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return [];
+  }
+}
+
+/** Descobre vínculos do usuário via collection group `membros`. */
+export async function loadMembershipsForUser(
+  uid: string
+): Promise<MembroOrganizacao[]> {
+  const path = 'membros (collectionGroup)';
+  try {
+    const q = query(collectionGroup(db, 'membros'), where('uid', '==', uid));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as MembroOrganizacao);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return [];
+  }
+}
+
+export async function updateUltimaOrganizacaoId(
+  uid: string,
+  organizacaoId: string | null
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      ultima_organizacao_id: organizacaoId,
+      updated_at: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
 // --- SECRETARIAS ---
 export async function saveSecretariaToFirestore(sec: Secretaria): Promise<void> {
   const path = `secretarias/${sec.id}`;
@@ -50,9 +170,25 @@ export async function saveSecretariaToFirestore(sec: Secretaria): Promise<void> 
   }
 }
 
-export async function loadSecretariasFromFirestore(): Promise<Secretaria[]> {
-  const path = 'secretarias';
+/**
+ * Sem orgId: lista todas (legado / admin global pré-contexto).
+ * Com orgId: filtra por organização.
+ */
+export async function loadSecretariasFromFirestore(
+  organizacaoId?: string
+): Promise<Secretaria[]> {
+  const path = organizacaoId
+    ? `secretarias?organizacao_id=${organizacaoId}`
+    : 'secretarias';
   try {
+    if (organizacaoId) {
+      const q = query(
+        collection(db, 'secretarias'),
+        where('organizacao_id', '==', organizacaoId)
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => d.data() as Secretaria);
+    }
     const querySnapshot = await getDocs(collection(db, 'secretarias'));
     const list: Secretaria[] = [];
     querySnapshot.forEach((docSnap) => {
@@ -76,12 +212,24 @@ export async function savePOPIToFirestore(popi: POPI): Promise<void> {
 }
 
 /**
- * Admin: lista todos. Usuário: filtra por secretaria_ids (chunks de 10 — limite do `in`).
+ * Admin: lista todos (ou todos da organização, se `organizacaoId`).
+ * Usuário: filtra por secretaria_ids (chunks de 10 — limite do `in`).
  */
-export async function loadPOPIsFromFirestore(secretariaIds?: string[] | 'all'): Promise<POPI[]> {
-  const path = 'popis';
+export async function loadPOPIsFromFirestore(
+  secretariaIds?: string[] | 'all',
+  organizacaoId?: string
+): Promise<POPI[]> {
+  const path = organizacaoId ? `popis?organizacao_id=${organizacaoId}` : 'popis';
   try {
     if (secretariaIds === 'all' || secretariaIds === undefined) {
+      if (organizacaoId) {
+        const q = query(
+          collection(db, 'popis'),
+          where('organizacao_id', '==', organizacaoId)
+        );
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => d.data() as POPI);
+      }
       const querySnapshot = await getDocs(collection(db, 'popis'));
       return querySnapshot.docs.map((d) => d.data() as POPI);
     }
@@ -92,7 +240,13 @@ export async function loadPOPIsFromFirestore(secretariaIds?: string[] | 'all'): 
     const seen = new Set<string>();
     for (let i = 0; i < secretariaIds.length; i += 10) {
       const chunk = secretariaIds.slice(i, i + 10);
-      const q = query(collection(db, 'popis'), where('secretaria_id', 'in', chunk));
+      const q = organizacaoId
+        ? query(
+            collection(db, 'popis'),
+            where('organizacao_id', '==', organizacaoId),
+            where('secretaria_id', 'in', chunk)
+          )
+        : query(collection(db, 'popis'), where('secretaria_id', 'in', chunk));
       const snap = await getDocs(q);
       snap.forEach((docSnap) => {
         const data = docSnap.data() as POPI;
@@ -417,47 +571,21 @@ export async function loadLegacyUserPromptsFromFirestore(userId: string): Promis
   }
 }
 
-// --- SEED OR BULK SYNC LOCAL TO FIRESTORE ---
+/**
+ * @deprecated Desativado: empurrava dados do localStorage para o Firestore e
+ * vazaria POPIs/secretarias entre organizações. Mantido só como no-op tipado
+ * para não quebrar imports legados; não chama mais o Firestore.
+ */
 export async function syncLocalToFirestore(
-  secretarias: Secretaria[],
-  popis: POPI[],
-  inputs: Record<string, POPIInput>,
-  documents: Record<string, POPIDocument>,
-  classifications: Record<string, POPIClassification>,
-  versions: Record<string, POPIVersion[]>,
-  userId: string
+  _secretarias: Secretaria[],
+  _popis: POPI[],
+  _inputs: Record<string, POPIInput>,
+  _documents: Record<string, POPIDocument>,
+  _classifications: Record<string, POPIClassification>,
+  _versions: Record<string, POPIVersion[]>,
+  _userId: string
 ): Promise<void> {
-  // We'll write sequentially or in batches to ensure perfect sync
-  console.log("Synchronizing localStorage into Firestore database instance...");
-  
-  for (const sec of secretarias) {
-    await saveSecretariaToFirestore(sec);
-  }
-  for (const popi of popis) {
-    // Seed/demo usam "user-system" / "user-current"; a rule exige created_by == auth.uid
-    const placeholderOwner =
-      !popi.created_by ||
-      popi.created_by === "user-current" ||
-      popi.created_by === "user-system";
-    const updatedPopi = {
-      ...popi,
-      created_by: placeholderOwner ? userId : popi.created_by,
-      updated_by: placeholderOwner || !popi.updated_by ? userId : popi.updated_by,
-    };
-    await savePOPIToFirestore(updatedPopi);
-    
-    if (inputs[popi.id]) {
-      await savePOPIInputToFirestore(popi.id, inputs[popi.id]);
-    }
-    if (documents[popi.id]) {
-      await savePOPIDocumentToFirestore(popi.id, documents[popi.id]);
-    }
-    if (classifications[popi.id]) {
-      await savePOPIClassificationToFirestore(popi.id, classifications[popi.id]);
-    }
-    const popiVers = versions[popi.id] || [];
-    for (const v of popiVers) {
-      await savePOPIVersionToFirestore(popi.id, v);
-    }
-  }
+  console.warn(
+    "syncLocalToFirestore desativado: seed automático do localStorage foi removido para isolar organizações."
+  );
 }
