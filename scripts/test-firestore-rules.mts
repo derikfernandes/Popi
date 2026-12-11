@@ -15,6 +15,7 @@ import {
 import {
   collection,
   collectionGroup,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -23,6 +24,8 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
+
+import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
 
 const PROJECT_ID = "popi-rules-test";
 const RULES_PATH = resolve(process.cwd(), "firestore.rules");
@@ -652,6 +655,177 @@ async function main() {
     const db = env.authenticatedContext("kamilla").firestore();
     await assertSucceeds(getDoc(doc(db, "popis/popi-pmsjc")));
     await assertSucceeds(updateDoc(doc(db, "popis/popi-pmsjc"), { title: "Migrado ok", updated_at: now }));
+  });
+
+  // --- Admin global: listar tudo (inclusive legado sem organizacao_id) ---
+  // Firestore não casa documento SEM o campo com `where("organizacao_id", "==", X)`;
+  // por isso o app lista a coleção inteira como admin global e filtra no cliente.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "secretarias/sec-g-legado"), {
+      id: "sec-g-legado",
+      name: "Secretaria antiga",
+      official_name: "Secretaria antiga",
+      acronym: "SA",
+      active: true,
+      created_at: now,
+      updated_at: now,
+    });
+    const gLegado = popi("popi-g-legado", "sec-g-legado", "user-pmsjc", PMSJC);
+    delete (gLegado as { organizacao_id?: string }).organizacao_id;
+    await setDoc(doc(db, "popis/popi-g-legado"), gLegado);
+    await setDoc(doc(db, "popis/popi-g-pmsjc"), popi("popi-g-pmsjc", "sec-pmsjc", "user-pmsjc", PMSJC));
+    await setDoc(doc(db, "popis/popi-g-emp"), popi("popi-g-emp", "sec-emp", "user-emp", EMP));
+    await setDoc(doc(db, "popi_intelligence/popi-g-legado"), {
+      popi_id: "popi-g-legado",
+      secretaria_id: "sec-g-legado",
+      entities: [],
+    });
+    await setDoc(doc(db, "kg_runs/run-g-legado"), {
+      id: "run-g-legado",
+      scope_key: "sec-g-legado",
+      secretaria_ids: ["sec-g-legado"],
+    });
+  });
+
+  // O SDK do emulador tem tipos próprios; em runtime é o mesmo Firestore modular.
+  const asAppDb = (fs: unknown) => fs as import("firebase/firestore").Firestore;
+  const idsOf = (snap: { docs: { id: string }[] }) => snap.docs.map((d) => d.id);
+
+  await check("G01 admin global lista TODOS os popis sem filtro (legado + Prefeitura + Empresa)", async () => {
+    const db = env.authenticatedContext("admin-global").firestore();
+    const snap = await assertSucceeds(getDocs(collection(db, "popis")));
+    const ids = idsOf(snap);
+    for (const id of ["popi-g-legado", "popi-g-pmsjc", "popi-g-emp"]) {
+      if (!ids.includes(id)) throw new Error(`faltou ${id} na listagem do admin global`);
+    }
+  });
+  await check("G02 admin global lista TODAS as secretarias sem filtro (inclui legado)", async () => {
+    const db = env.authenticatedContext("admin-global").firestore();
+    const snap = await assertSucceeds(getDocs(collection(db, "secretarias")));
+    const ids = idsOf(snap);
+    for (const id of ["sec-g-legado", "sec-pmsjc", "sec-emp"]) {
+      if (!ids.includes(id)) throw new Error(`faltou ${id} na listagem do admin global`);
+    }
+  });
+  await check("G03 filtro organizacao_id == SJC NÃO devolve o popi legado (por isso a listagem inteira)", async () => {
+    const db = env.authenticatedContext("admin-global").firestore();
+    const snap = await assertSucceeds(
+      getDocs(query(collection(db, "popis"), where("organizacao_id", "==", PMSJC)))
+    );
+    const ids = idsOf(snap);
+    if (ids.includes("popi-g-legado")) throw new Error("legado não deveria casar com o filtro");
+    if (!ids.includes("popi-g-pmsjc")) throw new Error("popi da Prefeitura deveria casar");
+    if (ids.includes("popi-g-emp")) throw new Error("Empresa não pode aparecer no filtro da Prefeitura");
+  });
+  await check("G04 admin global lista só a Empresa com filtro da Empresa", async () => {
+    const db = env.authenticatedContext("admin-global").firestore();
+    const snap = await assertSucceeds(
+      getDocs(query(collection(db, "popis"), where("organizacao_id", "==", EMP)))
+    );
+    const ids = idsOf(snap);
+    if (!ids.includes("popi-g-emp")) throw new Error("popi da Empresa deveria aparecer");
+    if (ids.includes("popi-g-legado") || ids.includes("popi-g-pmsjc")) {
+      throw new Error("Prefeitura/legado não pode aparecer na Empresa");
+    }
+  });
+  await check("G05 admin global lista popi_intelligence e kg_* sem filtro", async () => {
+    const db = env.authenticatedContext("admin-global").firestore();
+    const intel = await assertSucceeds(getDocs(collection(db, "popi_intelligence")));
+    if (!idsOf(intel).includes("popi-g-legado")) throw new Error("faltou intelligence legada");
+    const runs = await assertSucceeds(getDocs(collection(db, "kg_runs")));
+    if (!idsOf(runs).includes("run-g-legado")) throw new Error("faltou kg_run legado");
+  });
+  await check("G06 admin da Prefeitura (não global) lista só com filtro; legado exige migração", async () => {
+    const db = env.authenticatedContext("kamilla").firestore();
+    const snap = await assertSucceeds(
+      getDocs(query(collection(db, "popis"), where("organizacao_id", "==", PMSJC)))
+    );
+    if (idsOf(snap).includes("popi-g-legado")) {
+      throw new Error("legado sem campo não deveria casar com o filtro");
+    }
+  });
+  await check("G07 membro comum lista por secretaria: `in` e `==` (fallback sem índice composto)", async () => {
+    const db = env.authenticatedContext("user-pmsjc").firestore();
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "popis"),
+          where("organizacao_id", "==", PMSJC),
+          where("secretaria_id", "in", ["sec-pmsjc"])
+        )
+      )
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "popis"),
+          where("organizacao_id", "==", PMSJC),
+          where("secretaria_id", "==", "sec-pmsjc")
+        )
+      )
+    );
+    await assertFails(
+      getDocs(
+        query(
+          collection(db, "popis"),
+          where("organizacao_id", "==", PMSJC),
+          where("secretaria_id", "==", "sec-emp")
+        )
+      )
+    );
+  });
+  await check("G08 loader do app: admin global na Prefeitura vê legado + Prefeitura, nunca a Empresa", async () => {
+    const db = asAppDb(env.authenticatedContext("admin-global").firestore());
+    const popis = idsOf({ docs: (await listPopisForOrg(db, "all", PMSJC, { includeLegacy: true })).map((p) => ({ id: p.id })) });
+    if (!popis.includes("popi-g-legado") || !popis.includes("popi-g-pmsjc")) {
+      throw new Error("faltou legado ou Prefeitura");
+    }
+    if (popis.includes("popi-g-emp") || popis.includes("popi-emp")) {
+      throw new Error("Empresa vazou para a Prefeitura");
+    }
+    const secs = (await listSecretariasForOrg(db, PMSJC, { includeLegacy: true })).map((x) => x.id);
+    if (!secs.includes("sec-g-legado") || !secs.includes("sec-pmsjc")) throw new Error("faltou secretaria");
+    if (secs.includes("sec-emp")) throw new Error("secretaria da Empresa vazou");
+    const extractions = (await listOrgDocs<{ organizacao_id?: string }>(db, "popi_intelligence", PMSJC, { includeLegacy: true })) as unknown as { popi_id: string }[];
+    const intelIds = extractions.map((x) => x.popi_id);
+    if (!intelIds.includes("popi-g-legado") || intelIds.includes("popi-emp")) {
+      throw new Error("intelligence: legado deve entrar e Empresa não");
+    }
+  });
+  await check("G09 loader do app: admin global na Empresa vê só a Empresa (sem legado)", async () => {
+    const db = asAppDb(env.authenticatedContext("admin-global").firestore());
+    const popis = (await listPopisForOrg(db, "all", EMP, { includeLegacy: false })).map((p) => p.id);
+    if (!popis.includes("popi-g-emp")) throw new Error("faltou popi da Empresa");
+    if (popis.some((id) => id.includes("legado") || id.includes("pmsjc"))) {
+      throw new Error("Prefeitura/legado vazou para a Empresa");
+    }
+    const secs = (await listSecretariasForOrg(db, EMP)).map((x) => x.id);
+    if (secs.includes("sec-g-legado") || secs.includes("sec-pmsjc")) throw new Error("secretaria vazou");
+  });
+  await check("G10 loader do app: membro comum usa `in`/`==` por secretaria e não vê outra org", async () => {
+    const db = asAppDb(env.authenticatedContext("user-pmsjc").firestore());
+    const popis = (await listPopisForOrg(db, ["sec-pmsjc"], PMSJC)).map((p) => p.id);
+    if (!popis.includes("popi-g-pmsjc")) throw new Error("faltou popi da secretaria");
+    if (popis.includes("popi-g-emp")) throw new Error("Empresa vazou");
+  });
+  await check("G11 loader do app: includeLegacy sem ser admin global cai para o filtro (sem falhar vazio)", async () => {
+    const db = asAppDb(env.authenticatedContext("kamilla").firestore());
+    const popis = (await listPopisForOrg(db, "all", PMSJC, { includeLegacy: true })).map((p) => p.id);
+    if (!popis.includes("popi-g-pmsjc")) throw new Error("faltou popi da Prefeitura");
+    if (popis.includes("popi-g-emp")) throw new Error("Empresa vazou");
+  });
+  await check("G12 admin global lista os popis mesmo sem nenhum documento em organizacoes/", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const orgId of [PMSJC, EMP, "org-a", "org-b", "org-nova"]) {
+        await deleteDoc(doc(db, "organizacoes/" + orgId));
+      }
+    });
+    const db = env.authenticatedContext("admin-global").firestore();
+    const snap = await assertSucceeds(getDocs(collection(db, "popis")));
+    if (!idsOf(snap).includes("popi-g-legado")) throw new Error("faltou o legado");
+    await assertSucceeds(getDocs(collection(db, "organizacoes")));
   });
 
   await env.cleanup();

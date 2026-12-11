@@ -17,6 +17,7 @@ import {
 } from './types';
 import { handleFirestoreError, OperationType } from './firebaseErrors';
 import { DEFAULT_PROMPTS } from './constants/defaultPrompts';
+import { listPopisForOrg, listSecretariasForOrg, type OrgQueryOptions } from './orgQueries';
 
 const PROMPT_METADATA_KEYS = new Set(['updated_at', 'updated_by']);
 
@@ -170,19 +171,18 @@ export async function saveSecretariaToFirestore(sec: Secretaria): Promise<void> 
   }
 }
 
-/** Lista secretarias de uma organização (fase B exige filtro). */
+/**
+ * Lista secretarias de uma organização. Com `includeLegacy` (admin global na
+ * organização inicial) também traz as antigas, sem `organizacao_id`.
+ */
 export async function loadSecretariasFromFirestore(
-  organizacaoId: string
+  organizacaoId: string,
+  options: OrgQueryOptions = {}
 ): Promise<Secretaria[]> {
   const path = `secretarias?organizacao_id=${organizacaoId}`;
   if (!organizacaoId) return [];
   try {
-    const q = query(
-      collection(db, 'secretarias'),
-      where('organizacao_id', '==', organizacaoId)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as Secretaria);
+    return await listSecretariasForOrg(db, organizacaoId, options);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return [];
@@ -200,47 +200,20 @@ export async function savePOPIToFirestore(popi: POPI): Promise<void> {
 }
 
 /**
- * Admin da org: `secretariaIds === 'all'` + organizacaoId.
- * Usuário: filtra por secretaria_ids (chunks de 10 — limite do `in`).
- * Sempre exige `organizacaoId` (fase B).
+ * Admin: `secretariaIds === 'all'` + organizacaoId.
+ * Usuário: filtra por secretaria_ids (lotes de 10, com alternativa sem índice composto).
+ * Com `includeLegacy` (admin global na organização inicial) inclui POPIs antigos
+ * sem `organizacao_id`. Sempre exige `organizacaoId`.
  */
 export async function loadPOPIsFromFirestore(
   secretariaIds: string[] | 'all',
-  organizacaoId: string
+  organizacaoId: string,
+  options: OrgQueryOptions = {}
 ): Promise<POPI[]> {
   const path = `popis?organizacao_id=${organizacaoId}`;
   if (!organizacaoId) return [];
   try {
-    if (secretariaIds === 'all') {
-      const q = query(
-        collection(db, 'popis'),
-        where('organizacao_id', '==', organizacaoId)
-      );
-      const snap = await getDocs(q);
-      return snap.docs.map((d) => d.data() as POPI);
-    }
-
-    if (secretariaIds.length === 0) return [];
-
-    const list: POPI[] = [];
-    const seen = new Set<string>();
-    for (let i = 0; i < secretariaIds.length; i += 10) {
-      const chunk = secretariaIds.slice(i, i + 10);
-      const q = query(
-        collection(db, 'popis'),
-        where('organizacao_id', '==', organizacaoId),
-        where('secretaria_id', 'in', chunk)
-      );
-      const snap = await getDocs(q);
-      snap.forEach((docSnap) => {
-        const data = docSnap.data() as POPI;
-        if (!seen.has(data.id)) {
-          seen.add(data.id);
-          list.push(data);
-        }
-      });
-    }
-    return list;
+    return await listPopisForOrg(db, secretariaIds, organizacaoId, options);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return [];
