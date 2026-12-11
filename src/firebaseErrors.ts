@@ -38,7 +38,11 @@ export function setFirestoreErrorObserver(fn: FirestoreErrorObserver | null) {
 function toFriendlyMessage(raw: string): string {
   const lower = raw.toLowerCase();
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return 'Permissão negada pelo Firestore. Seus dados foram salvos localmente, mas não na nuvem. É necessário publicar as regras de segurança (firestore.rules) no projeto Firebase para habilitar a sincronização.';
+    // Emulador/fase B: "Property organizacao_id is undefined on object"
+    if (lower.includes('organizacao_id')) {
+      return 'Permissão negada pelo Firestore: o POPI foi gravado sem organizacao_id. Com as rules da fase B (ou fase A após a migração), esse campo é obrigatório. Confira se a secretaria/usuário tem organização e se as rules publicadas batem com a versão do app.';
+    }
+    return 'Permissão negada pelo Firestore. Seus dados foram salvos localmente, mas não na nuvem. Verifique se as rules publicadas no Firebase correspondem à versão do app (fase A na main; fase B só após a pilha de organizações) e se o perfil tem organização vinculada.';
   }
   if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
     return 'Sem conexão com o Firestore no momento. Seus dados foram salvos localmente e serão enviados à nuvem quando a conexão voltar.';

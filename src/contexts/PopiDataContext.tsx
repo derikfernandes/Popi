@@ -51,6 +51,7 @@ import {
   filterPopisForUser,
 } from "../permissions";
 import { generateSequentialNumberAndReportNumber } from "../utils/sequentialNumber";
+import { withOrganizacaoId } from "../utils/organizacaoId";
 import {
   buildDocumentFromGeneration,
   emptyPopiDocument,
@@ -605,7 +606,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           setPopis((prev) => prev.map((p) => byId.get(p.id) || p));
           if (currentUser) {
             for (const p of touched) {
-              await savePOPIToFirestore(p);
+              await savePOPIToFirestore(
+                withOrganizacaoId(p, secretarias, userProfile)
+              );
             }
           }
         }
@@ -615,7 +618,28 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         await saveSecretariaToFirestore(updated);
       }
     },
-    [secretarias, popis, currentUser]
+    [secretarias, popis, currentUser, userProfile]
+  );
+
+  /** Grava POPI na nuvem sempre tentando anexar organizacao_id (rules A/B). */
+  const persistPopiToCloud = useCallback(
+    async (popi: POPI) => {
+      const enriched = withOrganizacaoId(popi, secretarias, userProfile);
+      if (
+        currentUser &&
+        !enriched.organizacao_id &&
+        (userProfile?.ultima_organizacao_id ||
+          secretarias.some((s) => s.organizacao_id))
+      ) {
+        // Inconsistência local: há org no ambiente, mas não resolvemos para este POPI.
+        setCloudError(
+          "Não foi possível determinar a organização deste POPI para sincronizar com a nuvem. Recarregue a página ou escolha de novo a secretaria."
+        );
+      }
+      await savePOPIToFirestore(enriched);
+      return enriched;
+    },
+    [secretarias, userProfile, currentUser]
   );
 
   const handleSavePOPIForm = useCallback(
@@ -661,38 +685,43 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const creatorName =
         currentUser?.displayName || currentUser?.email || "Servidor Municipal";
 
-      const organizacaoId =
-        existing?.organizacao_id || matchedSec?.organizacao_id;
-
-      const popiObj: POPI = {
-        id: targetId,
-        report_number: reportNumber,
-        sequential_number: seqNo,
-        year: currentYear,
-        secretaria_id: meta.secretariaId,
-        secretaria_name: secName,
-        ...(organizacaoId ? { organizacao_id: organizacaoId } : {}),
-        title: meta.title,
-        department: meta.department,
-        division: meta.division,
-        status: "rascunho",
-        routine_category: existing?.routine_category || "",
-        improvement_categories: existing?.improvement_categories || [],
-        created_by: existing?.created_by || creatorUid,
-        created_by_email: isNew
-          ? creatorEmail
-          : existing?.created_by_email || "",
-        created_by_name: isNew
-          ? creatorName
-          : existing?.created_by_name || "",
-        updated_by: creatorUid,
-        created_at: isNew
-          ? new Date().toISOString()
-          : existing?.created_at || new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        approved_at: null,
-        archived_at: null,
-      };
+      // Rules fase A (pós-migração) e fase B exigem organizacao_id no write.
+      // Fonte: POPI existente → secretaria → ultima_organizacao_id do perfil.
+      const popiObj: POPI = withOrganizacaoId(
+        {
+          id: targetId,
+          report_number: reportNumber,
+          sequential_number: seqNo,
+          year: currentYear,
+          secretaria_id: meta.secretariaId,
+          secretaria_name: secName,
+          title: meta.title,
+          department: meta.department,
+          division: meta.division,
+          status: "rascunho",
+          routine_category: existing?.routine_category || "",
+          improvement_categories: existing?.improvement_categories || [],
+          created_by: existing?.created_by || creatorUid,
+          created_by_email: isNew
+            ? creatorEmail
+            : existing?.created_by_email || "",
+          created_by_name: isNew
+            ? creatorName
+            : existing?.created_by_name || "",
+          updated_by: creatorUid,
+          created_at: isNew
+            ? new Date().toISOString()
+            : existing?.created_at || new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          approved_at: null,
+          archived_at: null,
+          ...(existing?.organizacao_id
+            ? { organizacao_id: existing.organizacao_id }
+            : {}),
+        },
+        secretarias,
+        userProfile
+      );
 
       setInputs((prev) => ({ ...prev, [targetId]: formInputs }));
       setPopis((prev) =>
@@ -727,7 +756,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       }));
 
       if (currentUser) {
-        await savePOPIToFirestore(popiObj);
+        await persistPopiToCloud(popiObj);
         await savePOPIInputToFirestore(targetId, formInputs);
         await savePOPIVersionToFirestore(targetId, newVersion);
       }
@@ -743,6 +772,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       documents,
       classifications,
       currentUser,
+      persistPopiToCloud,
     ]
   );
 
@@ -803,7 +833,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         }));
 
         if (currentUser) {
-          await savePOPIToFirestore(targetPopiObj);
+          await persistPopiToCloud(targetPopiObj);
           await savePOPIVersionToFirestore(id, newVer);
         }
       }
@@ -817,6 +847,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       inputs,
       documents,
       classifications,
+      persistPopiToCloud,
     ]
   );
 
@@ -855,7 +886,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       setPopis((prev) => prev.map((p) => (p.id === id ? classifiedPopi : p)));
 
       if (currentUser) {
-        await savePOPIToFirestore(classifiedPopi);
+        await persistPopiToCloud(classifiedPopi);
         await savePOPIClassificationToFirestore(id, classObj);
       }
 
@@ -899,12 +930,12 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       }));
 
       if (currentUser) {
-        await savePOPIToFirestore(updatedPopi);
+        await persistPopiToCloud(updatedPopi);
         await savePOPIDocumentToFirestore(id, docObj);
         await savePOPIVersionToFirestore(id, newVersion);
       }
     },
-    [popis, inputs, customPrompts, versions, currentUser]
+    [popis, inputs, customPrompts, versions, currentUser, persistPopiToCloud]
   );
 
   const handleRunQAInspection = useCallback(
@@ -987,13 +1018,21 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         }));
 
         if (currentUser) {
-          await savePOPIToFirestore(snapPopi);
+          await persistPopiToCloud(snapPopi);
           await savePOPIDocumentToFirestore(id, updatedDoc);
           await savePOPIVersionToFirestore(id, newVer);
         }
       }
     },
-    [documents, popis, versions, inputs, classifications, currentUser]
+    [
+      documents,
+      popis,
+      versions,
+      inputs,
+      classifications,
+      currentUser,
+      persistPopiToCloud,
+    ]
   );
 
   const handleRestoreVersion = useCallback(
@@ -1004,15 +1043,19 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
 
       const snap = targetVer.snapshot;
       const currentPopi = popis.find((p) => p.id === id);
-      // Versões antigas podem não ter organizacao_id; preserva o do POPI atual.
-      const restoredPopi: POPI = {
-        ...snap.popi,
-        ...(currentPopi?.organizacao_id
-          ? { organizacao_id: currentPopi.organizacao_id }
-          : snap.popi.organizacao_id
-            ? { organizacao_id: snap.popi.organizacao_id }
-            : {}),
-      };
+      // Versões antigas podem não ter organizacao_id; preserva do POPI/secretaria/perfil.
+      const restoredPopi: POPI = withOrganizacaoId(
+        {
+          ...snap.popi,
+          ...(currentPopi?.organizacao_id
+            ? { organizacao_id: currentPopi.organizacao_id }
+            : snap.popi.organizacao_id
+              ? { organizacao_id: snap.popi.organizacao_id }
+              : {}),
+        },
+        secretarias,
+        userProfile
+      );
       const restoredSnap = { ...snap, popi: restoredPopi };
 
       setPopis((prev) => prev.map((p) => (p.id === id ? restoredPopi : p)));
@@ -1041,7 +1084,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       }));
 
       if (currentUser) {
-        await savePOPIToFirestore(restoredPopi);
+        await persistPopiToCloud(restoredPopi);
         await savePOPIInputToFirestore(id, snap.input);
         await savePOPIDocumentToFirestore(id, snap.document);
         if (snap.classification) {
@@ -1054,7 +1097,14 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         `Snapshot da Versão #${targetVer.version_number} restaurado na área corporativa de trabalho.`
       );
     },
-    [versions, popis, currentUser]
+    [
+      versions,
+      popis,
+      currentUser,
+      secretarias,
+      userProfile,
+      persistPopiToCloud,
+    ]
   );
 
   const handleDeletePopi = useCallback(
@@ -1127,12 +1177,12 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         setPopis((prev) => prev.map((p) => (p.id === id ? updatedPopi : p)));
 
         if (currentUser) {
-          await savePOPIToFirestore(updatedPopi);
+          await persistPopiToCloud(updatedPopi);
           await savePOPIClassificationToFirestore(id, classObj);
         }
       }
     },
-    [inputs, customPrompts, popis, currentUser]
+    [inputs, customPrompts, popis, currentUser, persistPopiToCloud]
   );
 
   const handleSaveClassification = useCallback(
@@ -1148,11 +1198,11 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         setPopis((prev) => prev.map((p) => (p.id === id ? updatedPopi : p)));
 
         if (currentUser) {
-          await savePOPIToFirestore(updatedPopi);
+          await persistPopiToCloud(updatedPopi);
         }
       }
     },
-    [popis, currentUser]
+    [popis, currentUser, persistPopiToCloud]
   );
 
   const ensurePopiDetails = useCallback(
