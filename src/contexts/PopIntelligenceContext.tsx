@@ -14,6 +14,7 @@ import {
   loadPOPIInputFromFirestore,
 } from "../firebaseSync";
 import {
+  deleteDiagnosticsFromFirestore,
   deleteValidationFromFirestore,
   loadIntelligenceStateFromFirestore,
   readLocalIntelligenceCache,
@@ -25,6 +26,7 @@ import {
 } from "../firebaseIntelligenceSync";
 import {
   extractPopiIntelligence,
+  generateOrganizationalDiagnostics,
   resolveAndLinkKnowledge,
 } from "../services/intelligenceApi";
 import { RequestAbortedError } from "../services/popiApi";
@@ -38,10 +40,23 @@ import type {
   KgEntityResolutionDoc,
   KgRunDoc,
   KgValidationDoc,
+  DiagnosticView,
+  PerspectiveId,
   PopiIndexStatus,
   PopiIntelligenceDoc,
   ProjectedSubgraph,
 } from "../types/intelligence";
+import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
+import {
+  EMPTY_DIAGNOSTIC_SCOPE,
+  buildDiagnosticScopeOptions,
+  buildDiagnosticViews,
+  buildScopedDiagnosticContext,
+  resolveDiagnosticScope,
+  type DiagnosticScope,
+  type DiagnosticScopeOptions,
+} from "../utils/organizationalDiagnostics";
+import { MAX_DIAGNOSTIC_SECRETARIAS } from "../constants/intelligencePerspectives";
 import { computePopiContentHash, evaluatePopiIndexStatus } from "../utils/contentHash";
 import {
   buildDeterministicFirestoreId,
@@ -55,7 +70,7 @@ import {
 
 export interface AnalysisProgressState {
   running: boolean;
-  phase: "idle" | "extracting" | "linking";
+  phase: "idle" | "extracting" | "linking" | "diagnosing";
   completedCount: number;
   totalCount: number;
   currentLabel: string;
@@ -80,6 +95,30 @@ interface PopIntelligenceContextValue {
   selectNode: (nodeId: string | null, options?: { noToggle?: boolean }) => void;
   selectEdge: (edgeId: string | null) => void;
   clearSelection: () => void;
+
+  // Perspectivas de análise e diagnósticos organizacionais
+  perspective: PerspectiveId;
+  setPerspective: (perspective: PerspectiveId) => void;
+  diagnosticViews: DiagnosticView[];
+  highlightNodeIds: string[];
+  highlightNodes: (nodeIds: string[]) => void;
+  runDiagnostics: (options?: { focusPopiId?: string | null }) => Promise<void>;
+  validateDiagnostic: (
+    view: DiagnosticView,
+    status: "validated" | "rejected",
+    note?: string
+  ) => Promise<void>;
+  lastDiagnosticsNote: string | null;
+  diagnosticScope: DiagnosticScope & {
+    active: boolean;
+    label: string;
+    popiCount: number;
+    analyzedCount: number;
+    popiIds: Set<string>;
+    maxSecretarias: number;
+  };
+  diagnosticScopeOptions: DiagnosticScopeOptions;
+  setDiagnosticScope: (scope: DiagnosticScope) => void;
 
   // Execução de IA e curadoria humana
   progress: AnalysisProgressState;
@@ -144,6 +183,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [highlightNodeIds, setHighlightNodeIds] = useState<string[]>([]);
+  const [lastDiagnosticsNote, setLastDiagnosticsNote] = useState<string | null>(null);
+  const [scopeSelection, setScopeSelection] = useState<DiagnosticScope>(EMPTY_DIAGNOSTIC_SCOPE);
 
   const [progress, setProgress] = useState<AnalysisProgressState>({
     running: false,
@@ -275,8 +317,55 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   );
 
   const selection = useMemo(
-    () => ({ nodeId: selectedNodeId, edgeId: selectedEdgeId }),
-    [selectedNodeId, selectedEdgeId]
+    () => ({ nodeId: selectedNodeId, edgeId: selectedEdgeId, highlightNodeIds }),
+    [selectedNodeId, selectedEdgeId, highlightNodeIds]
+  );
+
+  const diagnosticScopeOptions = useMemo(
+    () => buildDiagnosticScopeOptions(visiblePopis, extractions),
+    [visiblePopis, extractions]
+  );
+
+  // Descarta secretarias ou categoria que deixaram de estar visíveis ao usuário
+  const effectiveScope = useMemo<DiagnosticScope>(() => {
+    const visibleSecretarias = new Set(diagnosticScopeOptions.secretarias.map((s) => s.id));
+    return {
+      secretariaIds: scopeSelection.secretariaIds.filter((id) => visibleSecretarias.has(id)),
+      routineCategory: diagnosticScopeOptions.categories.includes(scopeSelection.routineCategory)
+        ? scopeSelection.routineCategory
+        : "",
+    };
+  }, [scopeSelection, diagnosticScopeOptions]);
+
+  const diagnosticScope = useMemo(() => {
+    const resolved = resolveDiagnosticScope(visiblePopis, effectiveScope);
+    return {
+      ...effectiveScope,
+      active: resolved.active,
+      label: resolved.label,
+      popiCount: resolved.popis.length,
+      analyzedCount: resolved.popis.filter((p) => Boolean(extractions[p.id])).length,
+      popiIds: resolved.popiIds,
+      maxSecretarias: MAX_DIAGNOSTIC_SECRETARIAS,
+    };
+  }, [visiblePopis, effectiveScope, extractions]);
+
+  const setDiagnosticScope = useCallback((next: DiagnosticScope) => {
+    setScopeSelection({
+      secretariaIds: Array.from(new Set(next.secretariaIds)).slice(0, MAX_DIAGNOSTIC_SECRETARIAS),
+      routineCategory: next.routineCategory,
+    });
+  }, []);
+
+  const diagnosticViews = useMemo<DiagnosticView[]>(
+    () =>
+      buildDiagnosticViews({
+        diagnostics,
+        validations,
+        visiblePopis,
+        nodesById: graph.nodesById,
+      }),
+    [diagnostics, validations, visiblePopis, graph.nodesById]
   );
 
   const subgraph = useMemo<ProjectedSubgraph>(
@@ -307,6 +396,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   const selectNode = useCallback(
     (nodeId: string | null, options?: { noToggle?: boolean }) => {
       setSelectedEdgeId(null);
+      setHighlightNodeIds([]);
       setSelectedNodeId((prev) =>
         options?.noToggle ? nodeId : prev === nodeId ? null : nodeId
       );
@@ -316,13 +406,37 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
   const selectEdge = useCallback((edgeId: string | null) => {
     setSelectedNodeId(null);
+    setHighlightNodeIds([]);
     setSelectedEdgeId((prev) => (prev === edgeId ? null : edgeId));
   }, []);
 
   const clearSelection = useCallback(() => {
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
+    setHighlightNodeIds([]);
   }, []);
+
+  const highlightNodes = useCallback((nodeIds: string[]) => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setHighlightNodeIds(nodeIds);
+  }, []);
+
+  const perspective = filters.perspective;
+
+  const setPerspective = useCallback(
+    (next: PerspectiveId) => {
+      const meta = PERSPECTIVE_META[next];
+      setFilters((prev) => ({ ...prev, perspective: next }));
+      if (meta.entityTypes.length > 0) {
+        const allowed = new Set<string>(meta.entityTypes);
+        const selected = selectedNodeId ? graph.nodesById.get(selectedNodeId) : null;
+        if (selected && !allowed.has(selected.entity_type)) setSelectedNodeId(null);
+        if (selectedEdgeId) setSelectedEdgeId(null);
+      }
+    },
+    [graph.nodesById, selectedNodeId, selectedEdgeId]
+  );
 
   const resetFilters = useCallback(() => {
     setFilters(createDefaultGraphFilterState());
@@ -383,7 +497,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       ];
       const nextDiagnostics = [
         ...diagnosticsRef.current.filter(
-          (d) => !d.source_popi_ids.every((id) => analyzedPopiSet.has(id))
+          (d) =>
+            d.generated_by === "diagnostics" ||
+            !d.source_popi_ids.every((id) => analyzedPopiSet.has(id))
         ),
         ...linked.diagnostics,
       ];
@@ -672,6 +788,175 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     }
   }, [progress.running, ensurePromptsLoaded, executeTransversalStage]);
 
+  const runDiagnostics = useCallback(
+    async (options?: { focusPopiId?: string | null }) => {
+      if (!userProfile || progress.running) return;
+      const focusPopiId = options?.focusPopiId || null;
+
+      const { context, resolved: resolvedScope } = buildScopedDiagnosticContext({
+        fullGraph: graph,
+        visiblePopis,
+        extractions: extractionsRef.current,
+        resolutions: resolutionsRef.current,
+        crossRelations: crossRelationsRef.current,
+        validations: validationsRef.current,
+        scope: effectiveScope,
+        focusPopiId,
+      });
+
+      if (context.coverage.analyzed_popis === 0) {
+        setProgress((prev) => ({
+          ...prev,
+          error: resolvedScope.active
+            ? `Nenhum procedimento analisado na área escolhida (${resolvedScope.label}). Analise os procedimentos dessa área antes de gerar o diagnóstico.`
+            : "Analise ao menos um procedimento antes de gerar o diagnóstico organizacional.",
+        }));
+        return;
+      }
+
+      await ensurePromptsLoaded();
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const startedAt = new Date().toISOString();
+      setLastDiagnosticsNote(null);
+      setProgress({
+        running: true,
+        phase: "diagnosing",
+        completedCount: 0,
+        totalCount: 1,
+        currentLabel: focusPopiId
+          ? "Gerando diagnóstico do procedimento selecionado..."
+          : `Gerando diagnóstico de ${resolvedScope.label} a partir de ${context.signals.length} indício(s)...`,
+        error: null,
+      });
+
+      let errorMessage: string | null = null;
+      let generatedCount = 0;
+      try {
+        const result = await generateOrganizationalDiagnostics({
+          context,
+          customPrompt: customPromptsRef.current["intelligence-diagnostics"],
+          signal: controller.signal,
+        });
+
+        const fresh = result.diagnostics;
+        generatedCount = fresh.length;
+        const freshIds = new Set(fresh.map((d) => d.id));
+        const validationsNow = validationsRef.current;
+
+        // Substitui apenas diagnósticos gerados antes, ainda sem validação humana e do mesmo escopo
+        const staleIds: string[] = [];
+        const kept = diagnosticsRef.current.filter((d) => {
+          if (freshIds.has(d.id)) return false;
+          const sameScope =
+            d.generated_by === "diagnostics" &&
+            (d.focus_popi_id || null) === focusPopiId &&
+            (focusPopiId || !resolvedScope.active ||
+              d.source_popi_ids.every((id) => resolvedScope.popiIds.has(id))) &&
+            !validationsNow[d.id];
+          if (sameScope) {
+            staleIds.push(d.id);
+            return false;
+          }
+          return true;
+        });
+
+        setDiagnostics([...kept, ...fresh]);
+        await saveTransversalKnowledgeToFirestore({
+          resolutions: [],
+          crossRelations: [],
+          diagnostics: fresh,
+        });
+        await deleteDiagnosticsFromFirestore(staleIds);
+
+        const droppedTotal = Object.values(result.dropped || {}).reduce((a, b) => a + b, 0);
+        const notes: string[] = [];
+        if (result.note) notes.push(result.note);
+        else if (fresh.length === 0) {
+          notes.push("A IA não encontrou diagnósticos suficientemente sustentados pelas evidências.");
+        }
+        if (droppedTotal > 0 && result.dropped) {
+          const unsupported =
+            (result.dropped.sem_evidencia_real || 0) +
+            (result.dropped.sem_procedimento || 0) +
+            (result.dropped.secretarias_demais || 0);
+          if (unsupported > 0) {
+            notes.push(
+              `${unsupported} achado(s) foram descartados por não terem evidência verificável ou por abrangerem secretarias demais.`
+            );
+          }
+        }
+        setLastDiagnosticsNote(notes.join(" ") || null);
+      } catch (err: any) {
+        if (!(err instanceof RequestAbortedError)) {
+          console.error("Erro ao gerar diagnóstico organizacional:", err);
+          errorMessage = err?.message || "Não foi possível gerar o diagnóstico organizacional.";
+        }
+      } finally {
+        abortRef.current = null;
+        const { secretariaIds, scopeKey } = buildScopeKey(
+          context.popis.map((p) => p.secretaria_id)
+        );
+        if (!errorMessage && secretariaIds.length > 0) {
+          const runDoc: KgRunDoc = {
+            id: buildDeterministicFirestoreId("run", `${userProfile.uid}_diag_${startedAt}`),
+            run_type: "diagnostics",
+            triggered_by: userProfile.uid,
+            triggered_by_name: userProfile.display_name || userProfile.email,
+            secretaria_ids: secretariaIds,
+            scope_key: scopeKey,
+            popi_ids: context.popis.map((p) => p.popi_id),
+            entities_count: context.nodes.length,
+            relations_count: generatedCount,
+            status: "completed",
+            started_at: startedAt,
+            finished_at: new Date().toISOString(),
+            error_message: null,
+          };
+          setRuns((prev) => [runDoc, ...prev].slice(0, 30));
+          void saveKgRunToFirestore(runDoc);
+        }
+        setProgress({
+          running: false,
+          phase: "idle",
+          completedCount: 0,
+          totalCount: 0,
+          currentLabel: "",
+          error: errorMessage,
+        });
+      }
+    },
+    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded]
+  );
+
+  const validateDiagnostic = useCallback(
+    async (view: DiagnosticView, status: "validated" | "rejected", note?: string) => {
+      if (!userProfile) return;
+      const { doc } = view;
+      const { secretariaIds, scopeKey } = buildScopeKey(doc.secretaria_ids);
+      if (secretariaIds.length === 0) return;
+
+      const valDoc: KgValidationDoc = {
+        id: doc.id,
+        target_kind: "diagnostic",
+        target_id: doc.id,
+        status,
+        note: note?.trim() || null,
+        source_popi_ids: doc.source_popi_ids,
+        secretaria_ids: secretariaIds,
+        scope_key: scopeKey,
+        validated_by: userProfile.uid,
+        validated_by_name: userProfile.display_name || userProfile.email,
+        validated_at: new Date().toISOString(),
+      };
+
+      setValidations((prev) => ({ ...prev, [valDoc.target_id]: valDoc }));
+      await saveValidationToFirestore(valDoc);
+    },
+    [userProfile]
+  );
+
   const validateRelation = useCallback(
     async (edge: GraphEdge, status: "validated" | "rejected", note?: string) => {
       if (!userProfile) return;
@@ -756,6 +1041,17 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       selectNode,
       selectEdge,
       clearSelection,
+      perspective,
+      setPerspective,
+      diagnosticViews,
+      highlightNodeIds,
+      highlightNodes,
+      runDiagnostics,
+      validateDiagnostic,
+      lastDiagnosticsNote,
+      diagnosticScope,
+      diagnosticScopeOptions,
+      setDiagnosticScope,
       progress,
       dismissProgressError,
       cancelAnalysis,
@@ -782,6 +1078,17 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       selectNode,
       selectEdge,
       clearSelection,
+      perspective,
+      setPerspective,
+      diagnosticViews,
+      highlightNodeIds,
+      highlightNodes,
+      runDiagnostics,
+      validateDiagnostic,
+      lastDiagnosticsNote,
+      diagnosticScope,
+      diagnosticScopeOptions,
+      setDiagnosticScope,
       progress,
       dismissProgressError,
       cancelAnalysis,
