@@ -569,7 +569,21 @@ async function runTests() {
     "Usuário exclusivo da Saúde jamais consulta scope_key cruzada sec-gestao__sec-saude"
   );
 
-  const visibleForSaude = filterPopisForUser(allPopis, saudeOnlyUser);
+  const membroSaude = {
+    uid: saudeOnlyUser.uid,
+    organizacao_id: "org-prefeitura-sjc",
+    email: saudeOnlyUser.email,
+    display_name: saudeOnlyUser.display_name,
+    role: "usuario" as const,
+    secretaria_ids: ["sec-saude"],
+    active: true,
+    created_at: saudeOnlyUser.created_at,
+    updated_at: saudeOnlyUser.updated_at,
+    added_by: "admin",
+  };
+  const visibleForSaude = filterPopisForUser(allPopis, saudeOnlyUser, membroSaude);
+  // Sem vínculo de membro, o usuário comum não vê procedimento algum.
+  assert.equal(filterPopisForUser(allPopis, saudeOnlyUser).length, 0);
   assert.equal(visibleForSaude.length, 2);
 
   // Mesmo se todos os artefatos globais estivessem em memória, assembleKnowledgeGraph isola 100%:
@@ -611,7 +625,7 @@ async function runTests() {
     secretaria_ids: [],
   };
   const emptyGraph = assembleKnowledgeGraph({
-    visiblePopis: filterPopisForUser(allPopis, unassignedUser),
+    visiblePopis: filterPopisForUser(allPopis, unassignedUser, { ...membroSaude, uid: "uid-empty", secretaria_ids: [] }),
     extractions,
     resolutions,
     crossRelations,

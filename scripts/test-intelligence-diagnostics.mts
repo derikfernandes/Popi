@@ -173,7 +173,18 @@ async function runTests() {
   assert.ok(focused.signals.every((s) => s.popi_refs.includes(focusPopi.ref)), "Todo indício envolve o procedimento de foco");
 
   const saudeUser = makeUser(["sec-saude"]);
-  const saudePopis = filterPopisForUser(fx.popis, saudeUser);
+  const saudePopis = filterPopisForUser(fx.popis, saudeUser, {
+    uid: saudeUser.uid,
+    organizacao_id: "org-prefeitura-sjc",
+    email: saudeUser.email,
+    display_name: saudeUser.display_name,
+    role: "usuario",
+    secretaria_ids: saudeUser.secretaria_ids,
+    active: true,
+    created_at: NOW,
+    updated_at: NOW,
+    added_by: "admin",
+  });
   assert.equal(saudePopis.length, 3);
   const saudeGraph = assembleKnowledgeGraph({
     visiblePopis: saudePopis,

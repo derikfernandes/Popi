@@ -26,6 +26,7 @@ import type {
   RelationOriginKind,
 } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
+import { effectiveOrganizacaoId } from "./orgIsolation";
 import { assembleKnowledgeGraph } from "./knowledgeGraph";
 
 const MAX_SIGNALS_TOTAL = 40;
@@ -654,10 +655,11 @@ export function buildDiagnosticContext(params: BuildDiagnosticContextParams): Di
   let eligible = 0;
   for (const p of visiblePopis) if (p.status !== "arquivado") eligible++;
 
+  // Legado sem organizacao_id conta como organização inicial (migração).
   const orgIds = new Set(
-    Array.from(popiRefs.values())
-      .map((p) => p.organizacao_id)
-      .filter((id): id is string => Boolean(id))
+    Array.from(popiRefs.values()).map((p) =>
+      effectiveOrganizacaoId(p.organizacao_id)
+    )
   );
   const organizacaoId = orgIds.size === 1 ? Array.from(orgIds)[0] : undefined;
 

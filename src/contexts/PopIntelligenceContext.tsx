@@ -67,6 +67,7 @@ import {
   createDefaultGraphFilterState,
   projectFilteredGraph,
 } from "../utils/knowledgeGraph";
+import { belongsToOrganizacao } from "../utils/orgIsolation";
 
 export interface AnalysisProgressState {
   running: boolean;
@@ -343,8 +344,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         diagnostics,
         loadedInputs: inputs,
         loadedDocuments: documents,
+        organizacaoId: orgId,
       }),
     [
+      orgId,
       visiblePopis,
       extractions,
       resolutions,
@@ -397,16 +400,20 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const diagnosticViews = useMemo<DiagnosticView[]>(
-    () =>
-      buildDiagnosticViews({
-        diagnostics,
-        validations,
-        visiblePopis,
-        nodesById: graph.nodesById,
-      }),
-    [diagnostics, validations, visiblePopis, graph.nodesById]
-  );
+  const diagnosticViews = useMemo<DiagnosticView[]>(() => {
+    const visibleIds = new Set(visiblePopis.map((p) => p.id));
+    const orgDiagnostics = diagnostics.filter(
+      (d) =>
+        belongsToOrganizacao(d.organizacao_id, orgId) &&
+        d.source_popi_ids?.every((id) => visibleIds.has(id))
+    );
+    return buildDiagnosticViews({
+      diagnostics: orgDiagnostics,
+      validations,
+      visiblePopis,
+      nodesById: graph.nodesById,
+    });
+  }, [diagnostics, validations, visiblePopis, graph.nodesById, orgId]);
 
   const subgraph = useMemo<ProjectedSubgraph>(
     () => projectFilteredGraph(graph, filters, selection),
@@ -503,10 +510,26 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       signal: AbortSignal
     ) => {
       const visibleSet = new Set(visiblePopis.map((p) => p.id));
-      const allVisibleExtractions = Object.values(latestExtractionsMap).filter((e) =>
-        visibleSet.has(e.popi_id)
-      );
+      if (!orgId) return;
+      // Só extrações da organização ativa entram no cruzamento. Legado sem
+      // organizacao_id pertence à organização inicial (migração).
+      const allVisibleExtractions = Object.values(latestExtractionsMap)
+        .filter(
+          (e) =>
+            visibleSet.has(e.popi_id) && belongsToOrganizacao(e.organizacao_id, orgId)
+        )
+        .map((e) => ({ ...e, organizacao_id: orgId }));
       if (allVisibleExtractions.length < 2) return;
+      // O servidor também recusa lote com organizações misturadas.
+      const batchIds = new Set(allVisibleExtractions.map((e) => e.popi_id));
+      const foreign = visiblePopis.some(
+        (p) => batchIds.has(p.id) && !belongsToOrganizacao(p.organizacao_id, orgId)
+      );
+      if (foreign) {
+        throw new Error(
+          "Análise bloqueada: procedimentos de organizações diferentes não podem ser cruzados."
+        );
+      }
 
       setProgress((prev) => ({
         ...prev,
@@ -552,9 +575,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         resolutions: linked.entity_resolutions,
         crossRelations: linked.cross_relations,
         diagnostics: linked.diagnostics,
+        organizacaoId: orgId,
       });
     },
-    [visiblePopis]
+    [visiblePopis, orgId]
   );
 
   const analyzePopisByIds = useCallback(
@@ -640,7 +664,13 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             });
 
             const nowIso = new Date().toISOString();
-            const intelOrgId = popi.organizacao_id || orgId || undefined;
+            // POPI de outra organização nunca é analisado dentro da organização ativa.
+            if (!orgId || !belongsToOrganizacao(popi.organizacao_id, orgId)) {
+              completed++;
+              setProgress((prev) => ({ ...prev, completedCount: completed }));
+              continue;
+            }
+            const intelOrgId = orgId;
             const intelDoc: PopiIntelligenceDoc = {
               popi_id: popi.id,
               secretaria_id: popi.secretaria_id,
@@ -914,6 +944,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
           resolutions: [],
           crossRelations: [],
           diagnostics: fresh,
+          organizacaoId: orgId,
         });
         await deleteDiagnosticsFromFirestore(staleIds);
 

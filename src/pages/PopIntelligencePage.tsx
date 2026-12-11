@@ -6,6 +6,7 @@ import {
   usePopIntelligence,
 } from "../contexts/PopIntelligenceContext";
 import PageLoading from "../components/PageLoading";
+import OrgFilter from "../components/OrgFilter";
 import IntelligenceTopMetrics from "../components/intelligence/IntelligenceTopMetrics";
 import IntelligenceFilterPanel from "../components/intelligence/IntelligenceFilterPanel";
 import KnowledgeGraphCanvas from "../components/intelligence/KnowledgeGraphCanvas";
@@ -186,6 +187,13 @@ function PopIntelligenceWorkspace() {
       }
       data-testid="pop-intelligence-workspace"
     >
+      <div className="px-4 py-2 bg-white border-b border-slate-200 shrink-0 flex items-center gap-3">
+        <OrgFilter compact />
+        <span className="text-[11px] text-slate-500">
+          O grafo e os diagnósticos consideram só os procedimentos desta organização.
+        </span>
+      </div>
+
       {/* Área A: Indicadores Superiores com dados reais */}
       <IntelligenceTopMetrics
         metrics={graph.metrics}

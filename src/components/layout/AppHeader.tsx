@@ -61,9 +61,11 @@ function AppHeader() {
         </nav>
 
         {organizacoes.length > 1 && (
-          <label className="hidden sm:flex items-center gap-2 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700">
+          <label className="flex items-center gap-2 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700">
             <span className="text-slate-400 text-[10px] uppercase">Org</span>
             <select
+              aria-label="Organização ativa"
+              data-testid="header-org-select"
               className="bg-transparent text-white text-xs font-bold max-w-[180px] outline-none"
               value={organizacaoAtiva?.id || ""}
               onChange={(e) => {

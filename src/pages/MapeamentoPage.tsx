@@ -3,6 +3,7 @@ import { useNavigate } from "../router";
 import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
 import MetricsCards from "../components/layout/MetricsCards";
+import OrgFilter from "../components/OrgFilter";
 import PopiList from "../components/PopiList";
 import ImportPopModal from "../components/ImportPopModal";
 import type { ImportPopResponse } from "../services/popiApi";
@@ -67,7 +68,10 @@ export default function MapeamentoPage() {
     <>
       <MetricsCards />
       <div className="max-w-7xl mx-auto">
-        {!isAdmin && userProfile.secretaria_ids.length === 0 && (
+        <div className="mb-4">
+          <OrgFilter />
+        </div>
+        {!isAdmin && formSecretarias.length === 0 && (
           <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Seu usuário está ativo, mas ainda não tem secretaria atribuída. Peça a
             um administrador para liberar o acesso.
