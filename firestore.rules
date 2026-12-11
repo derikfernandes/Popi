@@ -101,6 +101,16 @@ service cloud.firestore {
         && docOrgId(get(/databases/$(database)/documents/secretarias/$(secId)).data) == orgId;
     }
 
+    // Em `list`, `resource.data` só tem os campos fixados pela consulta. Sem
+    // `where("organizacao_id", "==", X)` o campo "não existe" e docOrgId() cairia
+    // na Prefeitura de SJC, deixando a equipe dela listar a coleção inteira
+    // (inclusive outras organizações). Em listagens só vale org explícita.
+    function listaComOrg(data) {
+      return 'organizacao_id' in data
+        && data.organizacao_id is string
+        && data.organizacao_id.size() > 0;
+    }
+
     /** Organização efetiva imutável (legado sem campo = Prefeitura SJC). */
     function orgImutavel() {
       return docOrgId(request.resource.data) == docOrgId(resource.data);
@@ -301,7 +311,9 @@ service cloud.firestore {
 
     // 2. Secretarias — isoladas por organização (legado sem campo = Prefeitura SJC)
     match /secretarias/{secretariaId} {
-      allow read: if hasOrgAccess(docOrgId(resource.data));
+      allow get: if hasOrgAccess(docOrgId(resource.data));
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
       allow create: if isOrgAdmin(docOrgId(request.resource.data))
         && isValidId(secretariaId)
         && isValidSecretaria(request.resource.data);
@@ -320,10 +332,12 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_id
       );
-      allow list: if isOrgAdmin(docOrgId(resource.data))
-        || (isMember(docOrgId(resource.data))
-            && resource.data.secretaria_id
-                 in member(docOrgId(resource.data)).secretaria_ids);
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data)
+            && (isOrgAdmin(resource.data.organizacao_id)
+                || (isMember(resource.data.organizacao_id)
+                    && resource.data.secretaria_id
+                         in member(resource.data.organizacao_id).secretaria_ids)));
 
       allow create: if isActiveUser()
         && isValidId(popiId)
@@ -415,10 +429,12 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_id
       );
-      allow list: if isOrgAdmin(docOrgId(resource.data))
-        || (isMember(docOrgId(resource.data))
-            && resource.data.secretaria_id
-                 in member(docOrgId(resource.data)).secretaria_ids);
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data)
+            && (isOrgAdmin(resource.data.organizacao_id)
+                || (isMember(resource.data.organizacao_id)
+                    && resource.data.secretaria_id
+                         in member(resource.data.organizacao_id).secretaria_ids)));
       allow create: if isActiveUser()
         && isValidId(popiId)
         && request.resource.data.popi_id == popiId
@@ -451,7 +467,8 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_ids
       );
-      allow list: if hasOrgAccess(docOrgId(resource.data));
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
       allow create: if isActiveUser()
         && isValidId(resolutionId)
         && request.resource.data.scope_key is string
@@ -478,7 +495,8 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_ids
       );
-      allow list: if hasOrgAccess(docOrgId(resource.data));
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
       allow create: if isActiveUser()
         && isValidId(relationId)
         && request.resource.data.scope_key is string
@@ -505,7 +523,8 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_ids
       );
-      allow list: if hasOrgAccess(docOrgId(resource.data));
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
       allow create: if isActiveUser()
         && isValidId(validationId)
         && request.resource.data.validated_by == request.auth.uid
@@ -534,7 +553,8 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_ids
       );
-      allow list: if hasOrgAccess(docOrgId(resource.data));
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
       allow create: if isActiveUser()
         && isValidId(diagnosticId)
         && request.resource.data.scope_key is string
@@ -561,7 +581,8 @@ service cloud.firestore {
         docOrgId(resource.data),
         resource.data.secretaria_ids
       );
-      allow list: if hasOrgAccess(docOrgId(resource.data));
+      allow list: if isGlobalAdmin()
+        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
       allow create: if isActiveUser()
         && isValidId(runId)
         && request.resource.data.triggered_by == request.auth.uid
