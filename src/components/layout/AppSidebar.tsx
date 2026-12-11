@@ -7,7 +7,6 @@ import {
   Terminal,
   Users,
   Shield,
-  Landmark,
 } from "lucide-react";
 import { NavLink } from "../../router";
 import { ROUTES } from "../../constants/routes";
@@ -15,8 +14,6 @@ import {
   canManageSecretarias,
   canManageUsers,
   canManagePrompts,
-  canManageOrganizacoes,
-  canAccessAdminPanel,
 } from "../../permissions";
 import { usePopiData } from "../../contexts/PopiDataContext";
 
@@ -26,30 +23,13 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 function AppSidebar() {
-  const { userProfile, formSecretarias, membroAtivo, organizacaoAtiva } =
-    usePopiData();
+  const { userProfile, formSecretarias } = usePopiData();
 
   if (!userProfile) return null;
-
-  const showAdmin = canAccessAdminPanel(userProfile, membroAtivo);
 
   return (
     <aside className="w-64 bg-white border-r border-slate-200 p-5 hidden md:flex flex-col justify-between shrink-0">
       <div className="space-y-6">
-        {organizacaoAtiva && (
-          <div className="flex items-start gap-2 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
-            <Landmark className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
-            <div className="min-w-0">
-              <p className="text-[10px] font-black tracking-wider text-slate-400 uppercase">
-                Organização
-              </p>
-              <p className="text-xs font-bold text-slate-700 truncate">
-                {organizacaoAtiva.nome}
-              </p>
-            </div>
-          </div>
-        )}
-
         <div className="space-y-1">
           <span className="text-[10px] font-black tracking-wider text-slate-400 uppercase">
             Mapeamento Corporativo
@@ -69,7 +49,9 @@ function AppSidebar() {
             POP Intelligence
           </NavLink>
 
-          {showAdmin && (
+          {(canManageSecretarias(userProfile) ||
+            canManageUsers(userProfile) ||
+            canManagePrompts(userProfile)) && (
             <>
               <span className="block pt-4 text-[10px] font-black tracking-wider text-slate-400 uppercase">
                 Administração
@@ -80,21 +62,14 @@ function AppSidebar() {
                 Painel Admin
               </NavLink>
 
-              {canManageOrganizacoes(userProfile) && (
-                <NavLink to={ROUTES.adminOrganizacoes} className={navClass}>
-                  <Landmark className="w-4 h-4" />
-                  Organizações
-                </NavLink>
-              )}
-
-              {canManageSecretarias(userProfile, membroAtivo) && (
+              {canManageSecretarias(userProfile) && (
                 <NavLink to={ROUTES.adminSecretarias} className={navClass}>
                   <Building2 className="w-4 h-4" />
-                  Secretarias
+                  Secretarias Prefeitura
                 </NavLink>
               )}
 
-              {canManageUsers(userProfile, membroAtivo) && (
+              {canManageUsers(userProfile) && (
                 <NavLink to={ROUTES.adminUsuarios} className={navClass}>
                   <Users className="w-4 h-4" />
                   Usuários e Acessos
@@ -130,7 +105,7 @@ function AppSidebar() {
             }
             title={
               formSecretarias.length === 0
-                ? "Nenhuma secretaria na organização ativa"
+                ? "Nenhuma secretaria atribuída ao seu usuário"
                 : undefined
             }
             aria-disabled={formSecretarias.length === 0}

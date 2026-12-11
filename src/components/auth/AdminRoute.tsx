@@ -2,13 +2,13 @@ import React from "react";
 import { Navigate } from "../../router";
 import { ROUTES } from "../../constants/routes";
 import { usePopiData } from "../../contexts/PopiDataContext";
-import { canAccessAdminPanel } from "../../permissions";
+import { isAdminProfile } from "../../permissions";
 
-/** Protege rotas administrativas (admin global ou admin da organização). */
+/** Protege rotas administrativas com o perfil Firebase existente. */
 export default function AdminRoute({ children }: { children: React.ReactNode }) {
-  const { userProfile, membroAtivo } = usePopiData();
+  const { userProfile } = usePopiData();
 
-  if (!canAccessAdminPanel(userProfile, membroAtivo)) {
+  if (!isAdminProfile(userProfile)) {
     return <Navigate to={ROUTES.mapeamento} replace />;
   }
 
