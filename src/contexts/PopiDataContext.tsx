@@ -544,6 +544,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         setOrganizacaoAtiva(org);
         setMembroAtivo(membro);
         setOrgNeedsChoice(false);
+        // Garante que a tela não fique presa em "Carregando organização..."
+        // se o efeito de auth invalidar o orgGen no meio da troca.
+        setOrgReady(true);
         setUserProfile((prev) =>
           prev ? { ...prev, ultima_organizacao_id: orgId } : prev
         );
@@ -551,6 +554,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         await loadOrgScopedData(profile, org, membro, loadGen);
         if (loadGen !== orgLoadGenRef.current) return;
         setCloudSynced(true);
+        setOrgReady(true);
         // Volta ao mapeamento após troca
         if (typeof window !== "undefined") {
           window.history.pushState(null, "", "/");
@@ -615,7 +619,11 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           }
 
           const resolved = await resolveOrganizacoes(profile);
-          if (cancelled || orgGen !== orgLoadGenRef.current) return;
+          if (cancelled || orgGen !== orgLoadGenRef.current) {
+            // Outra carga (ex.: troca de organização) assumiu o controle.
+            if (organizacaoAtivaRef.current) setOrgReady(true);
+            return;
+          }
 
           if (resolved.needsChoice || !resolved.org) {
             clearWorkspaceState();
@@ -629,8 +637,12 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
             resolved.membro,
             orgGen
           );
-          if (cancelled || orgGen !== orgLoadGenRef.current) return;
+          if (cancelled || orgGen !== orgLoadGenRef.current) {
+            if (organizacaoAtivaRef.current) setOrgReady(true);
+            return;
+          }
           setCloudSynced(true);
+          setOrgReady(true);
         } catch (err) {
           if (cancelled || loadGen !== promptsLoadGenRef.current) return;
           console.error("Erro ao sincronizar Firestore ao autenticar:", err);
