@@ -11,15 +11,27 @@ export class OrgMixError extends Error {
   }
 }
 
-/** Exige que todos os itens tenham o mesmo `organizacao_id` não vazio. */
+/** Organização que recebe dados legados sem `organizacao_id` (igual a src/utils/orgIsolation.ts). */
+export const LEGACY_ORGANIZACAO_ID = "org-prefeitura-sjc";
+
+/**
+ * Exige que todos os itens pertençam à MESMA organização.
+ * Item sem `organizacao_id` conta como legado (organização inicial), então um
+ * legado misturado com outra organização também é recusado.
+ */
 export function requireSingleOrganizacaoId(
   items: Array<{ organizacao_id?: string | null }>,
   label = "itens"
 ): string {
+  if (items.length === 0) {
+    throw new OrgMixError(`Nenhum ${label} informado.`);
+  }
   const ids = new Set(
-    items
-      .map((i) => (typeof i.organizacao_id === "string" ? i.organizacao_id.trim() : ""))
-      .filter(Boolean)
+    items.map((i) =>
+      typeof i.organizacao_id === "string" && i.organizacao_id.trim()
+        ? i.organizacao_id.trim()
+        : LEGACY_ORGANIZACAO_ID
+    )
   );
   if (ids.size === 0) {
     throw new OrgMixError(

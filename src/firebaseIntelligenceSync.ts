@@ -22,6 +22,10 @@ import type {
 } from "./types/intelligence";
 import { buildAllowedScopeKeys } from "./utils/entityNormalization";
 import { intelligenceLocalCacheKey } from "./utils/orgStorage";
+import {
+  belongsToOrganizacao,
+  effectiveOrganizacaoId,
+} from "./utils/orgIsolation";
 
 const FALLBACK_CLASSIFICATION_DOC_ID = "kg_extraction";
 /** Prefixo legado (pré-organizações). Novas gravações usam `intelligenceLocalCacheKey`. */
@@ -203,8 +207,7 @@ async function loadFallbackExtractionsForPopis(
               data.popi_id === popiId &&
               Array.isArray(data.entities) &&
               (!organizacaoId ||
-                !data.organizacao_id ||
-                data.organizacao_id === organizacaoId)
+                belongsToOrganizacao(data.organizacao_id, organizacaoId))
             ) {
               map[popiId] = data;
             }
@@ -235,19 +238,18 @@ export async function loadIntelligenceStateFromFirestore(
   const localFallback = readLocalIntelligenceCache(profile.uid, organizacaoId);
 
   const filterLocalToVisible = (snap: LocalIntelligenceSnapshot): LocalIntelligenceSnapshot => {
+    const sameOrg = (docOrg: string | undefined) =>
+      belongsToOrganizacao(docOrg, organizacaoId);
     const filteredExtractions: Record<string, PopiIntelligenceDoc> = {};
     for (const [pid, ext] of Object.entries(snap.extractions)) {
-      if (
-        visibleSet.has(pid) &&
-        (!ext.organizacao_id || ext.organizacao_id === organizacaoId)
-      ) {
+      if (visibleSet.has(pid) && sameOrg(ext.organizacao_id)) {
         filteredExtractions[pid] = ext;
       }
     }
     const filteredValidations: Record<string, KgValidationDoc> = {};
     for (const [vid, val] of Object.entries(snap.validations)) {
       if (
-        (!val.organizacao_id || val.organizacao_id === organizacaoId) &&
+        sameOrg(val.organizacao_id) &&
         val.source_popi_ids?.every((id) => visibleSet.has(id))
       ) {
         filteredValidations[vid] = val;
@@ -257,23 +259,23 @@ export async function loadIntelligenceStateFromFirestore(
       extractions: filteredExtractions,
       resolutions: snap.resolutions.filter(
         (r) =>
-          (!r.organizacao_id || r.organizacao_id === organizacaoId) &&
+          sameOrg(r.organizacao_id) &&
           r.source_popi_ids?.every((id) => visibleSet.has(id))
       ),
       crossRelations: snap.crossRelations.filter(
         (r) =>
-          (!r.organizacao_id || r.organizacao_id === organizacaoId) &&
+          sameOrg(r.organizacao_id) &&
           r.source_popi_ids?.every((id) => visibleSet.has(id))
       ),
       validations: filteredValidations,
       diagnostics: snap.diagnostics.filter(
         (d) =>
-          (!d.organizacao_id || d.organizacao_id === organizacaoId) &&
+          sameOrg(d.organizacao_id) &&
           d.source_popi_ids?.every((id) => visibleSet.has(id))
       ),
       runs: snap.runs.filter(
         (r) =>
-          (!r.organizacao_id || r.organizacao_id === organizacaoId) &&
+          sameOrg(r.organizacao_id) &&
           r.popi_ids?.every((id) => visibleSet.has(id))
       ),
     };
@@ -295,7 +297,11 @@ export async function loadIntelligenceStateFromFirestore(
         const snap = await getDocs(q);
         snap.forEach((d) => {
           const data = d.data() as PopiIntelligenceDoc;
-          if (data?.popi_id && visibleSet.has(data.popi_id)) {
+          if (
+            data?.popi_id &&
+            visibleSet.has(data.popi_id) &&
+            belongsToOrganizacao(data.organizacao_id, organizacaoId)
+          ) {
             extractionsMap[data.popi_id] = data;
           }
         });
@@ -311,7 +317,11 @@ export async function loadIntelligenceStateFromFirestore(
           const snap = await getDocs(q);
           snap.forEach((d) => {
             const data = d.data() as PopiIntelligenceDoc;
-            if (data?.popi_id && visibleSet.has(data.popi_id)) {
+            if (
+              data?.popi_id &&
+              visibleSet.has(data.popi_id) &&
+              belongsToOrganizacao(data.organizacao_id, organizacaoId)
+            ) {
               extractionsMap[data.popi_id] = data;
             }
           });
@@ -335,27 +345,55 @@ export async function loadIntelligenceStateFromFirestore(
           queryByOrgAndScopeKeys<KgRunDoc>("kg_runs", profile, scope),
         ]);
 
+      // Mapa POPI -> organização, para descartar qualquer ligação entre organizações.
+      const popiOrg = new Map<string, string>();
+      for (const [pid, ext] of Object.entries(extractionsMap)) {
+        popiOrg.set(pid, effectiveOrganizacaoId(ext.organizacao_id));
+      }
+      const singleOrgSources = (ids: string[] | undefined) => {
+        if (!ids || ids.length === 0) return false;
+        const known = ids.map((id) => popiOrg.get(id)).filter(Boolean);
+        return known.every((o) => o === organizacaoId) && new Set(known).size <= 1;
+      };
+
       const validations: Record<string, KgValidationDoc> = {};
       for (const v of validationList) {
-        if (v?.target_id && v.source_popi_ids?.every((id) => visibleSet.has(id))) {
+        if (
+          v?.target_id &&
+          belongsToOrganizacao(v.organizacao_id, organizacaoId) &&
+          v.source_popi_ids?.every((id) => visibleSet.has(id))
+        ) {
           validations[v.target_id] = v;
         }
       }
 
       const snapshot: LocalIntelligenceSnapshot = {
         extractions: extractionsMap,
-        resolutions: resolutions.filter((r) =>
-          r.source_popi_ids?.every((id) => visibleSet.has(id))
+        resolutions: resolutions.filter(
+          (r) =>
+            belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
+            r.source_popi_ids?.every((id) => visibleSet.has(id)) &&
+            singleOrgSources(r.source_popi_ids)
         ),
-        crossRelations: crossRelations.filter((r) =>
-          r.source_popi_ids?.every((id) => visibleSet.has(id))
+        crossRelations: crossRelations.filter(
+          (r) =>
+            belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
+            r.source_popi_ids?.every((id) => visibleSet.has(id)) &&
+            singleOrgSources(r.source_popi_ids)
         ),
         validations,
-        diagnostics: diagnostics.filter((d) =>
-          d.source_popi_ids?.every((id) => visibleSet.has(id))
+        diagnostics: diagnostics.filter(
+          (d) =>
+            belongsToOrganizacao(d.organizacao_id, organizacaoId) &&
+            d.source_popi_ids?.every((id) => visibleSet.has(id)) &&
+            singleOrgSources(d.source_popi_ids)
         ),
         runs: runs
-          .filter((r) => r.popi_ids?.every((id) => visibleSet.has(id)))
+          .filter(
+            (r) =>
+              belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
+              r.popi_ids?.every((id) => visibleSet.has(id))
+          )
           .sort((a, b) => b.started_at.localeCompare(a.started_at)),
       };
 
@@ -422,8 +460,29 @@ export async function saveTransversalKnowledgeToFirestore(params: {
   resolutions: KgEntityResolutionDoc[];
   crossRelations: KgCrossRelationDoc[];
   diagnostics: KgDiagnosticDoc[];
+  /** Quando informado, documentos de outra organização são recusados. */
+  organizacaoId?: string | null;
 }): Promise<void> {
   if (topLevelCollectionsBlocked) return;
+  if (params.organizacaoId) {
+    const orgId = params.organizacaoId;
+    const foreign = [
+      ...params.resolutions,
+      ...params.crossRelations,
+      ...params.diagnostics,
+    ].filter((d) => !belongsToOrganizacao(d.organizacao_id, orgId));
+    if (foreign.length > 0) {
+      console.warn(
+        `POP Intelligence: ${foreign.length} documento(s) de outra organização recusado(s).`
+      );
+      params = {
+        ...params,
+        resolutions: params.resolutions.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
+        crossRelations: params.crossRelations.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
+        diagnostics: params.diagnostics.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
+      };
+    }
+  }
 
   try {
     let batch = writeBatch(db);

@@ -451,6 +451,139 @@ async function main() {
     await assertFails(getDoc(doc(dbB, "popis/popi-a/inputs/current")));
   });
 
+
+  // --- Separação Empresa x Prefeitura de São José dos Campos ---
+  const EMP = "org-empresa-teste";
+  const PMSJC = "org-prefeitura-sjc";
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "users/user-emp"), profile("user-emp", "usuario", { secretarias: ["sec-emp"] }));
+    await setDoc(doc(db, "users/user-pmsjc"), profile("user-pmsjc", "usuario", { secretarias: ["sec-pmsjc"] }));
+    await setDoc(doc(db, "users/admin-emp"), profile("admin-emp", "usuario"));
+    await setDoc(doc(db, "organizacoes/" + EMP), { ...org(EMP, "admin-global"), nome: "Empresa", tipo: "empresa" });
+    await setDoc(doc(db, "organizacoes/" + PMSJC), { ...org(PMSJC, "admin-global"), nome: "Prefeitura de São José dos Campos" });
+    await setDoc(doc(db, "organizacoes/" + EMP + "/membros/user-emp"), membro("user-emp", EMP, "usuario", ["sec-emp"]));
+    await setDoc(doc(db, "organizacoes/" + EMP + "/membros/admin-emp"), membro("admin-emp", EMP, "admin"));
+    await setDoc(doc(db, "organizacoes/" + PMSJC + "/membros/user-pmsjc"), membro("user-pmsjc", PMSJC, "usuario", ["sec-pmsjc"]));
+    await setDoc(doc(db, "secretarias/sec-emp"), secretaria("sec-emp", EMP));
+    await setDoc(doc(db, "secretarias/sec-pmsjc"), secretaria("sec-pmsjc", PMSJC));
+    await setDoc(doc(db, "popis/popi-emp"), popi("popi-emp", "sec-emp", "user-emp", EMP));
+    await setDoc(doc(db, "popis/popi-pmsjc"), popi("popi-pmsjc", "sec-pmsjc", "user-pmsjc", PMSJC));
+    await setDoc(doc(db, "popi_intelligence/popi-emp"), { popi_id: "popi-emp", secretaria_id: "sec-emp", organizacao_id: EMP, entities: [{ name: "Sistema SEI" }] });
+    await setDoc(doc(db, "popi_intelligence/popi-pmsjc"), { popi_id: "popi-pmsjc", secretaria_id: "sec-pmsjc", organizacao_id: PMSJC, entities: [{ name: "Sistema SEI" }] });
+    for (const [coll, id, orgId, sec] of [
+      ["kg_entity_resolutions", "res", PMSJC, "sec-pmsjc"],
+      ["kg_cross_relations", "rel", PMSJC, "sec-pmsjc"],
+      ["kg_diagnostics", "diag", PMSJC, "sec-pmsjc"],
+      ["kg_validations", "val", PMSJC, "sec-pmsjc"],
+      ["kg_runs", "run", PMSJC, "sec-pmsjc"],
+    ] as const) {
+      await setDoc(doc(db, coll + "/" + id + "-pmsjc"), {
+        id: id + "-pmsjc",
+        scope_key: sec,
+        secretaria_ids: [sec],
+        organizacao_id: orgId,
+        source_popi_ids: ["popi-pmsjc"],
+        canonical_name: "Sistema SEI",
+      });
+    }
+  });
+
+  const kgRel = (id: string, orgId: string, sec: string, sources: string[]) => ({
+    id,
+    source_canonical_key: "sistema_sei",
+    target_canonical_key: "sistema_sei",
+    relation_type: "related",
+    scope_key: sec,
+    secretaria_ids: [sec],
+    organizacao_id: orgId,
+    source_popi_ids: sources,
+  });
+
+  await check("S01 usuário da Empresa lê POPI da Empresa", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertSucceeds(getDoc(doc(db, "popis/popi-emp")));
+  });
+  await check("S02 usuário da Empresa NÃO lê POPI da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDoc(doc(db, "popis/popi-pmsjc")));
+  });
+  await check("S03 usuário da Prefeitura NÃO lê POPI da Empresa", async () => {
+    const db = env.authenticatedContext("user-pmsjc").firestore();
+    await assertFails(getDoc(doc(db, "popis/popi-emp")));
+  });
+  await check("S04 usuário da Empresa NÃO lista POPIs da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDocs(query(collection(db, "popis"), where("organizacao_id", "==", PMSJC), where("secretaria_id", "==", "sec-pmsjc"))));
+    await assertFails(getDocs(query(collection(db, "popis"), where("organizacao_id", "==", PMSJC))));
+    await assertFails(getDocs(collection(db, "popis")));
+  });
+  await check("S05 usuário da Empresa NÃO lê secretaria nem organização da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDoc(doc(db, "secretarias/sec-pmsjc")));
+    await assertFails(getDoc(doc(db, "organizacoes/" + PMSJC)));
+    await assertFails(getDocs(query(collection(db, "secretarias"), where("organizacao_id", "==", PMSJC))));
+  });
+  await check("S06 usuário da Empresa NÃO lê intelligence nem kg_* da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDoc(doc(db, "popi_intelligence/popi-pmsjc")));
+    for (const [coll, id] of [["kg_entity_resolutions", "res"], ["kg_cross_relations", "rel"], ["kg_diagnostics", "diag"], ["kg_validations", "val"], ["kg_runs", "run"]]) {
+      await assertFails(getDoc(doc(db, coll + "/" + id + "-pmsjc")));
+      await assertFails(getDocs(query(collection(db, coll), where("organizacao_id", "==", PMSJC))));
+      await assertFails(getDocs(collection(db, coll)));
+    }
+  });
+  await check("S07 usuário da Empresa NÃO grava POPI na Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(setDoc(doc(db, "popis/popi-invasao"), popi("popi-invasao", "sec-pmsjc", "user-emp", PMSJC)));
+    await assertFails(updateDoc(doc(db, "popis/popi-pmsjc"), { title: "alterado" }));
+  });
+  await check("S08 usuário da Empresa NÃO grava intelligence no POPI da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(setDoc(doc(db, "popi_intelligence/popi-pmsjc"), { popi_id: "popi-pmsjc", secretaria_id: "sec-pmsjc", organizacao_id: PMSJC, entities: [] }));
+    await assertFails(setDoc(doc(db, "popi_intelligence/popi-emp"), { popi_id: "popi-emp", secretaria_id: "sec-emp", organizacao_id: PMSJC, entities: [] }));
+  });
+  await check("S09 relação carimbada com a Prefeitura ou com secretaria da Prefeitura é recusada", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertSucceeds(setDoc(doc(db, "kg_cross_relations/rel-emp-ok"), kgRel("rel-emp-ok", EMP, "sec-emp", ["popi-emp"])));
+    // A relação carimbada com a Prefeitura é recusada; uma relação da própria
+    // Empresa que cite um id da Prefeitura não expõe o POPI alheio (leitura negada em S02)
+    // e o grafo descarta a ligação (teste unitário de isolamento).
+    await assertFails(setDoc(doc(db, "kg_cross_relations/rel-cruzada"), kgRel("rel-cruzada", PMSJC, "sec-pmsjc", ["popi-emp", "popi-pmsjc"])));
+    await assertFails(setDoc(doc(db, "kg_cross_relations/rel-cruzada-sec"), kgRel("rel-cruzada-sec", EMP, "sec-pmsjc", ["popi-emp"])));
+  });
+  await check("S10 resolução, diagnóstico, validação e execução gravados na Prefeitura, ou sem organização, são recusados", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    const base = { scope_key: "sec-emp", secretaria_ids: ["sec-emp"], organizacao_id: EMP };
+    await assertFails(setDoc(doc(db, "kg_entity_resolutions/res-cruzada"), { ...base, organizacao_id: PMSJC, id: "res-cruzada", source_popi_ids: ["popi-pmsjc"] }));
+    await assertFails(setDoc(doc(db, "kg_diagnostics/diag-cruzada"), { ...base, organizacao_id: PMSJC, id: "diag-cruzada", source_popi_ids: ["popi-emp", "popi-pmsjc"] }));
+    await assertFails(setDoc(doc(db, "kg_validations/val-cruzada"), { ...base, organizacao_id: PMSJC, id: "val-cruzada", validated_by: "user-emp", source_popi_ids: ["popi-pmsjc"] }));
+    await assertFails(setDoc(doc(db, "kg_runs/run-cruzada"), { ...base, organizacao_id: PMSJC, id: "run-cruzada", triggered_by: "user-emp", popi_ids: ["popi-emp", "popi-pmsjc"] }));
+    await assertFails(setDoc(doc(db, "kg_diagnostics/diag-sem-org"), { scope_key: "sec-emp", secretaria_ids: ["sec-emp"], id: "diag-sem-org", source_popi_ids: ["popi-emp"] }));
+    await assertSucceeds(setDoc(doc(db, "kg_diagnostics/diag-emp-ok"), { ...base, id: "diag-emp-ok", source_popi_ids: ["popi-emp"] }));
+  });
+  await check("S11 usuário da Empresa NÃO altera relação da Prefeitura para apontar a própria org", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(updateDoc(doc(db, "kg_cross_relations/rel-pmsjc"), { organizacao_id: EMP, secretaria_ids: ["sec-emp"] }));
+  });
+  await check("S12 admin da Empresa NÃO lê nem grava dados da Prefeitura", async () => {
+    const db = env.authenticatedContext("admin-emp").firestore();
+    await assertFails(getDoc(doc(db, "popis/popi-pmsjc")));
+    await assertFails(getDocs(query(collection(db, "popis"), where("organizacao_id", "==", PMSJC))));
+    await assertFails(setDoc(doc(db, "secretarias/sec-invasao"), secretaria("sec-invasao", PMSJC)));
+    await assertFails(setDoc(doc(db, "organizacoes/" + PMSJC + "/membros/user-emp"), membro("user-emp", PMSJC, "admin")));
+  });
+  await check("S13 admin global lê as duas organizações (uma de cada vez na interface)", async () => {
+    const db = env.authenticatedContext("admin-global").firestore();
+    await assertSucceeds(getDoc(doc(db, "popis/popi-emp")));
+    await assertSucceeds(getDoc(doc(db, "popis/popi-pmsjc")));
+  });
+  await check("S14 usuário da Empresa NÃO lê membros da Prefeitura", async () => {
+    const db = env.authenticatedContext("user-emp").firestore();
+    await assertFails(getDoc(doc(db, "organizacoes/" + PMSJC + "/membros/user-pmsjc")));
+    await assertFails(getDocs(collection(db, "organizacoes/" + PMSJC + "/membros")));
+  });
+
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

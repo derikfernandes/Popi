@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { usePopiData } from "../../contexts/PopiDataContext";
 import SecretariaAdmin from "../../components/SecretariaAdmin";
+import OrgFilter from "../../components/OrgFilter";
 
 export default function SecretariasPage() {
   const {
@@ -15,7 +16,8 @@ export default function SecretariasPage() {
   }, [runOrphanPurgeOnce]);
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="max-w-7xl mx-auto space-y-4">
+      <OrgFilter />
       <SecretariaAdmin
         secretarias={secretarias}
         onAddSecretaria={handleAddSecretaria}

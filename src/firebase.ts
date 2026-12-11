@@ -8,7 +8,8 @@ import {
   signInWithEmailAndPassword,
   updateProfile
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { connectAuthEmulator } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
 
 // Initialize Firebase App
@@ -22,6 +23,13 @@ export const auth = getAuth(app);
 
 // Authentication Provider Setup
 export const googleProvider = new GoogleAuthProvider();
+
+// Emuladores locais (somente quando VITE_USE_FIREBASE_EMULATORS=true).
+// Usado em testes de isolamento; nunca ativo em produção sem essa flag.
+if ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_USE_FIREBASE_EMULATORS === 'true') {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
 
 // Google Sign In Helper
 export async function signInWithGoogle() {

@@ -1,5 +1,6 @@
 import React from "react";
 import { Building2, Users, Terminal, Shield, Landmark, ArrowRightLeft } from "lucide-react";
+import OrgFilter from "../components/OrgFilter";
 import { Link, Navigate } from "../router";
 import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
@@ -66,6 +67,7 @@ export default function AdminPage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
+      <OrgFilter />
       <div className="flex items-center gap-3">
         <div className="bg-blue-50 p-2.5 rounded-xl text-blue-600">
           <Shield className="w-5 h-5" />
