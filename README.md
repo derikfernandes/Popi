@@ -64,3 +64,14 @@ O POPI não é apenas um documento. Ele é uma peça metodológica para transfor
 1. procedimento formal;
 2. diagnóstico de eficiência;
 3. base para automação futura.
+
+## Índices do Firestore
+
+Os índices ficam em `firestore.indexes.json` (referenciado em `firebase.json`). Após mudar consultas `collectionGroup` ou compostas:
+
+```bash
+npm run test:indexes
+firebase deploy --only firestore:indexes --project popi-5768a
+```
+
+Índices levam alguns minutos para ficar prontos. Se o deploy perguntar se deve apagar índices que não estão no arquivo, responda **N** (não) a menos que tenha certeza.
