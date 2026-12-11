@@ -19,6 +19,10 @@ import {
   type RelatedPopiSummary,
 } from "../types/intelligence";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
+import {
+  effectiveOrganizacaoId,
+  popiIdsShareSingleOrganizacao,
+} from "./orgIsolation";
 import { evaluatePopiIndexStatus } from "./contentHash";
 import {
   buildDeterministicFirestoreId,
@@ -93,6 +97,11 @@ export interface AssembleGraphParams {
   diagnostics?: KgDiagnosticDoc[];
   loadedInputs?: Record<string, POPIInput>;
   loadedDocuments?: Record<string, POPIDocument>;
+  /**
+   * Organização ativa. Quando informada, POPIs e documentos de outras
+   * organizações são descartados antes de montar o grafo.
+   */
+  organizacaoId?: string | null;
 }
 
 interface CanonicalResolutionTarget {
@@ -123,12 +132,29 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     diagnostics = [],
     loadedInputs = {},
     loadedDocuments = {},
+    organizacaoId = null,
   } = params;
 
+  // Separação entre organizações: o grafo é sempre de UMA organização.
+  // Com organização ativa, só entram POPIs dela; sem ela, usa a organização do
+  // primeiro POPI e descarta os demais, para nunca unir organizações diferentes.
+  const orgOf = (p: POPI) => effectiveOrganizacaoId(p.organizacao_id);
+  const graphOrgId =
+    organizacaoId || (visiblePopis.length > 0 ? orgOf(visiblePopis[0]) : null);
+
   const visiblePopiMap = new Map<string, POPI>();
+  const popiOrgById = new Map<string, string>();
   for (const p of visiblePopis) {
+    if (graphOrgId && orgOf(p) !== graphOrgId) continue;
     visiblePopiMap.set(p.id, p);
+    popiOrgById.set(p.id, orgOf(p));
   }
+
+  const docInGraphOrg = (docOrg: string | null | undefined) =>
+    !graphOrgId || effectiveOrganizacaoId(docOrg) === graphOrgId;
+
+  const sourcesInSingleOrg = (ids: string[] | undefined) =>
+    popiIdsShareSingleOrganizacao(ids, popiOrgById);
 
   // 1. Filtra extrações estritamente para POPIs visíveis e não arquivados
   const safeExtractions: PopiIntelligenceDoc[] = [];
@@ -136,15 +162,25 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     const popi = visiblePopiMap.get(popiId);
     if (!popi || popi.status === "arquivado") continue;
     if (ext.popi_id !== popiId) continue;
+    if (!docInGraphOrg(ext.organizacao_id ?? popi.organizacao_id)) continue;
+    if (
+      ext.organizacao_id &&
+      effectiveOrganizacaoId(ext.organizacao_id) !== orgOf(popi)
+    ) {
+      continue;
+    }
     safeExtractions.push(ext);
   }
 
   // 2. Filtra resoluções semânticas onde TODOS os source_popi_ids são visíveis
+  //    e pertencem à mesma organização.
   const resolutionByMemberKey = new Map<string, CanonicalResolutionTarget>();
   for (const res of resolutions) {
     if (
       !res.source_popi_ids?.length ||
-      !res.source_popi_ids.every((id) => visiblePopiMap.has(id))
+      !res.source_popi_ids.every((id) => visiblePopiMap.has(id)) ||
+      !sourcesInSingleOrg(res.source_popi_ids) ||
+      !docInGraphOrg(res.organizacao_id ?? graphOrgId ?? undefined)
     ) {
       continue;
     }
@@ -559,7 +595,9 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
   for (const crel of crossRelations) {
     if (
       !crel.source_popi_ids?.length ||
-      !crel.source_popi_ids.every((id) => visiblePopiMap.has(id))
+      !crel.source_popi_ids.every((id) => visiblePopiMap.has(id)) ||
+      !sourcesInSingleOrg(crel.source_popi_ids) ||
+      !docInGraphOrg(crel.organizacao_id ?? graphOrgId ?? undefined)
     ) {
       continue;
     }
@@ -746,13 +784,15 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     (d) =>
       d.source_popi_ids?.length > 0 &&
       d.source_popi_ids.every((id) => visiblePopiMap.has(id)) &&
+      sourcesInSingleOrg(d.source_popi_ids) &&
+      docInGraphOrg(d.organizacao_id ?? graphOrgId ?? undefined) &&
       validations[d.id]?.status !== "rejected"
   );
 
   // 9. Calcula os 6 Indicadores Superiores com dados 100% reais
   let eligibleProceduresCount = 0;
   let outdatedProceduresCount = 0;
-  for (const popi of visiblePopis) {
+  for (const popi of visiblePopiMap.values()) {
     const status = evaluatePopiIndexStatus(
       popi,
       extractions[popi.id],

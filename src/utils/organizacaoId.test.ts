@@ -90,8 +90,8 @@ assert.equal(
     secretaria: secSemOrg,
     ultimaOrganizacaoId: null,
   }),
-  undefined,
-  "sem fonte → undefined"
+  "org-prefeitura-sjc",
+  "sem fonte → organização inicial (Prefeitura SJC)"
 );
 
 const enriched = withOrganizacaoId(basePopi(), [secComOrg], profile);
@@ -111,6 +111,6 @@ const none = withOrganizacaoId(basePopi(), [secSemOrg], {
   ...profile,
   ultima_organizacao_id: undefined,
 });
-assert.equal(none.organizacao_id, undefined);
+assert.equal(none.organizacao_id, "org-prefeitura-sjc");
 
 console.log("organizacaoId.test.ts: ok");

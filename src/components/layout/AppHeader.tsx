@@ -1,13 +1,22 @@
 import React, { memo } from "react";
 import { Landmark, UserCheck, LogOut, Cloud, CloudOff, ListTodo, Network } from "lucide-react";
 import { logoutUser } from "../../firebase";
-import { roleLabel } from "../../permissions";
+import { orgRoleLabel } from "../../permissions";
 import { usePopiData } from "../../contexts/PopiDataContext";
 import { NavLink } from "../../router";
 import { ROUTES } from "../../constants/routes";
 
 function AppHeader() {
-  const { currentUser, userProfile, cloudError, syncingCloud } = usePopiData();
+  const {
+    currentUser,
+    userProfile,
+    cloudError,
+    syncingCloud,
+    organizacaoAtiva,
+    organizacoes,
+    trocarOrganizacao,
+    membroAtivo,
+  } = usePopiData();
 
   if (!currentUser || !userProfile) return null;
 
@@ -20,7 +29,7 @@ function AppHeader() {
         <div>
           <h1 className="text-sm font-black tracking-tight uppercase">POPI Generator</h1>
           <p className="text-[10px] text-blue-400 font-bold uppercase tracking-wider">
-            Prefeitura de São José dos Campos
+            {organizacaoAtiva?.nome || "Sem organização"}
           </p>
         </div>
       </div>
@@ -50,6 +59,27 @@ function AppHeader() {
             <span>Intelligence</span>
           </NavLink>
         </nav>
+
+        {organizacoes.length > 1 && (
+          <label className="flex items-center gap-2 bg-slate-800 px-2 py-1 rounded-xl border border-slate-700">
+            <span className="text-slate-400 text-[10px] uppercase">Org</span>
+            <select
+              aria-label="Organização ativa"
+              data-testid="header-org-select"
+              className="bg-transparent text-white text-xs font-bold max-w-[180px] outline-none"
+              value={organizacaoAtiva?.id || ""}
+              onChange={(e) => {
+                if (e.target.value) void trocarOrganizacao(e.target.value);
+              }}
+            >
+              {organizacoes.map((o) => (
+                <option key={o.id} value={o.id} className="text-slate-900">
+                  {o.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-700">
@@ -99,7 +129,7 @@ function AppHeader() {
           <UserCheck className="w-4 h-4 text-emerald-400" />
           <span className="text-slate-300">Perfil:</span>
           <span className="text-white bg-blue-600 px-2 py-0.5 rounded uppercase font-extrabold text-[10px]">
-            {roleLabel(userProfile.role)}
+            {orgRoleLabel(userProfile, membroAtivo)}
           </span>
         </div>
       </div>

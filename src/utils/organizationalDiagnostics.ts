@@ -26,6 +26,7 @@ import type {
   RelationOriginKind,
 } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
+import { effectiveOrganizacaoId } from "./orgIsolation";
 import { assembleKnowledgeGraph } from "./knowledgeGraph";
 
 const MAX_SIGNALS_TOTAL = 40;
@@ -567,6 +568,8 @@ export function buildDiagnosticContext(params: BuildDiagnosticContextParams): Di
     if (existing) return existing.ref;
     const popi = visibleMap.get(popiId)!;
     const ref = `P${popiRefs.size + 1}`;
+    const orgId =
+      popi.organizacao_id || extractions[popiId]?.organizacao_id || undefined;
     popiRefs.set(popiId, {
       ref,
       popi_id: popi.id,
@@ -576,6 +579,7 @@ export function buildDiagnosticContext(params: BuildDiagnosticContextParams): Di
       secretaria_name: popi.secretaria_name,
       department: popi.department || "",
       summary_digest: truncate(extractions[popiId]?.summary_digest || "", 420),
+      ...(orgId ? { organizacao_id: orgId } : {}),
     });
     return ref;
   };
@@ -651,7 +655,16 @@ export function buildDiagnosticContext(params: BuildDiagnosticContextParams): Di
   let eligible = 0;
   for (const p of visiblePopis) if (p.status !== "arquivado") eligible++;
 
+  // Legado sem organizacao_id conta como organização inicial (migração).
+  const orgIds = new Set(
+    Array.from(popiRefs.values()).map((p) =>
+      effectiveOrganizacaoId(p.organizacao_id)
+    )
+  );
+  const organizacaoId = orgIds.size === 1 ? Array.from(orgIds)[0] : undefined;
+
   return {
+    ...(organizacaoId ? { organizacao_id: organizacaoId } : {}),
     focus_popi_ref: focusRef,
     popis: Array.from(popiRefs.values()),
     nodes: Array.from(nodeRefs.values()),

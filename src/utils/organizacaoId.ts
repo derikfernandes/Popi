@@ -1,26 +1,26 @@
 import type { POPI, Secretaria, UserProfile } from "../types";
+import { LEGACY_ORGANIZACAO_ID } from "./orgIsolation";
 
 /**
  * Resolve o `organizacao_id` a gravar num POPI.
- * Ordem: valor já no POPI → secretaria → última organização do perfil.
- * Evita writes sem o campo quando as rules (fase A pós-migração / fase B)
- * exigem `organizacao_id` presente e imutável.
+ * Ordem: valor já no POPI → secretaria → organização ativa do perfil
+ * (`ultima_organizacao_id`) → organização inicial (Prefeitura de São José dos Campos).
  */
 export function resolveOrganizacaoId(opts: {
   existingOrgId?: string | null;
   secretaria?: Pick<Secretaria, "organizacao_id"> | null;
   ultimaOrganizacaoId?: string | null;
-}): string | undefined {
+}): string {
   const fromExisting = opts.existingOrgId?.trim();
   if (fromExisting) return fromExisting;
   const fromSec = opts.secretaria?.organizacao_id?.trim();
   if (fromSec) return fromSec;
   const fromProfile = opts.ultimaOrganizacaoId?.trim();
   if (fromProfile) return fromProfile;
-  return undefined;
+  return LEGACY_ORGANIZACAO_ID;
 }
 
-/** Garante `organizacao_id` no payload do POPI quando há fonte confiável. */
+/** Garante `organizacao_id` no payload do POPI. */
 export function withOrganizacaoId(
   popi: POPI,
   secretarias: Secretaria[],
@@ -31,6 +31,6 @@ export function withOrganizacaoId(
     secretaria: secretarias.find((s) => s.id === popi.secretaria_id) ?? null,
     ultimaOrganizacaoId: profile?.ultima_organizacao_id,
   });
-  if (!orgId || popi.organizacao_id === orgId) return popi;
+  if (popi.organizacao_id === orgId) return popi;
   return { ...popi, organizacao_id: orgId };
 }

@@ -1,7 +1,7 @@
 /**
  * Reprodução do permission-denied da Kamilla (POPI Generator / mapeamento).
  *
- * Cenário: rules fase B (docs/firestore.rules.latest ou FIRESTORE_RULES_PATH),
+ * Cenário: firestore.rules do repositório (ou FIRESTORE_RULES_PATH),
  * admin com Gmail pessoal, id popi-gen-*, secretaria Controladoria.
  *
  * Uso:
@@ -203,11 +203,8 @@ async function seedBase(
 async function main() {
   console.log(`Rules: ${RULES_PATH}`);
   const rules = readFileSync(RULES_PATH, "utf8");
-  // Comentários da fase A também mencionam "fase B"; use o cabeçalho da seção.
-  const isPhaseB =
-    rules.includes("ORGANIZAÇÕES (fase B") ||
-    rules.includes("canAccessSecretariaIn");
-  console.log(`Detectado: ${isPhaseB ? "fase B (estrito)" : "fase A / outro"}`);
+  const hasOrgIsolation = rules.includes("docOrgId") || rules.includes("organizacao_id");
+  console.log(`Detectado: rules com isolamento por organização=${hasOrgIsolation}`);
 
   const env = await initializeTestEnvironment({
     projectId: PROJECT_ID,
@@ -279,11 +276,10 @@ async function main() {
     existingPopiOrg: ORG_SJC,
   });
   await check(
-    "Update versão #2: setDoc full SEM organizacao_id (local sem org) → negado",
+    "Update versão #2: setDoc full SEM organizacao_id → permitido (legado = SJC)",
     async () => {
       const db = env.authenticatedContext(KAMILLA_UID).firestore();
-      // Generator faz setDoc do documento inteiro; se o estado local perdeu org_id, some do payload
-      await assertFails(
+      await assertSucceeds(
         setDoc(
           doc(db, `popis/${POPI_ID}`),
           popiPayload({
@@ -347,8 +343,8 @@ async function main() {
     }
   );
 
-  if (isPhaseB) {
-    console.log("\n== Fase B — negações específicas ==");
+  if (hasOrgIsolation) {
+    console.log("\n== Isolamento — casos de acesso ==");
 
     await seedBase(env, {
       kamillaRole: "admin",
@@ -358,10 +354,10 @@ async function main() {
       existingPopiOrg: undefined,
     });
     await check(
-      "Admin + Gmail + popi-gen-* SEM organizacao_id → CREATE negado",
+      "Admin + Gmail + popi-gen-* SEM organizacao_id → CREATE permitido (legado = SJC)",
       async () => {
         const db = env.authenticatedContext(KAMILLA_UID).firestore();
-        await assertFails(
+        await assertSucceeds(
           setDoc(
             doc(db, `popis/${POPI_ID}`),
             popiPayload({ uid: KAMILLA_UID, email: KAMILLA_EMAIL })
@@ -378,10 +374,10 @@ async function main() {
       existingPopiOrg: undefined,
     });
     await check(
-      "Write COM org_id mas secretaria sem organizacao_id → negado (secretariaDaOrg)",
+      "Write COM org_id e secretaria legada sem organizacao_id → permitido",
       async () => {
         const db = env.authenticatedContext(KAMILLA_UID).firestore();
-        await assertFails(
+        await assertSucceeds(
           setDoc(
             doc(db, `popis/${POPI_ID}`),
             popiPayload({
@@ -402,10 +398,10 @@ async function main() {
       existingPopiOrg: undefined,
     });
     await check(
-      "Admin global SEM membro, write SEM org_id → negado",
+      "Admin global SEM membro, write SEM org_id → permitido (admin global)",
       async () => {
         const db = env.authenticatedContext(KAMILLA_UID).firestore();
-        await assertFails(
+        await assertSucceeds(
           setDoc(
             doc(db, `popis/${POPI_ID}`),
             popiPayload({ uid: KAMILLA_UID, email: KAMILLA_EMAIL })
@@ -462,7 +458,7 @@ async function main() {
       }
     );
   } else {
-    console.log("\n== Controle fase A ==");
+    console.log("\n== Controle (legado) ==");
     await seedBase(env, {
       kamillaRole: "admin",
       kamillaEmail: KAMILLA_EMAIL,
@@ -471,7 +467,7 @@ async function main() {
       existingPopiOrg: undefined,
     });
     await check(
-      "Fase A: admin create SEM organizacao_id → permitido",
+      "Admin create SEM organizacao_id → permitido",
       async () => {
         const db = env.authenticatedContext(KAMILLA_UID).firestore();
         await assertSucceeds(

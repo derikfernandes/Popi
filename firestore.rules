@@ -35,36 +35,25 @@ service cloud.firestore {
       return isActiveUser() && userProfile().role == 'admin';
     }
 
-    // Alias explícito: admin global da plataforma (users.role == admin)
+    // Admin global da plataforma (users.role == admin)
     function isGlobalAdmin() {
       return isAdmin();
     }
 
-    function userSecretariaIds() {
-      return userProfile().secretaria_ids;
+    // Organização inicial: dados legados sem organizacao_id pertencem a ela.
+    function legacyOrgId() {
+      return 'org-prefeitura-sjc';
     }
 
-    function canAccessSecretaria(secretariaId) {
-      return isAdmin() || (isActiveUser() && secretariaId in userSecretariaIds());
+    function docOrgId(data) {
+      return ('organizacao_id' in data
+              && data.organizacao_id is string
+              && data.organizacao_id.size() > 0)
+        ? data.organizacao_id
+        : legacyOrgId();
     }
 
-    function canAccessAllSecretarias(secIds) {
-      return isAdmin()
-        || (isActiveUser()
-            && secIds is list
-            && secIds.size() > 0
-            && secIds.size() <= 50
-            && userSecretariaIds().hasAll(secIds));
-    }
-
-    function canAccessPopiDoc(popiId) {
-      return isAdmin()
-        || (isActiveUser()
-            && exists(/databases/$(database)/documents/popis/$(popiId))
-            && get(/databases/$(database)/documents/popis/$(popiId)).data.secretaria_id in userSecretariaIds());
-    }
-
-    // --- ORGANIZAÇÕES (fase A: aditivo; isolamento estrito na fase B) ---
+    // --- ORGANIZAÇÕES ---
     function orgPath(orgId) {
       return /databases/$(database)/documents/organizacoes/$(orgId);
     }
@@ -93,10 +82,36 @@ service cloud.firestore {
       return isGlobalAdmin() || (isMember(orgId) && member(orgId).role == 'admin');
     }
 
-    /** Imutabilidade de organizacao_id quando o campo já existe no documento. */
-    function orgImutavelQuandoPresente() {
-      return !('organizacao_id' in resource.data)
-        || request.resource.data.organizacao_id == resource.data.organizacao_id;
+    function canAccessSecretariaIn(orgId, secId) {
+      return isOrgAdmin(orgId)
+        || (isMember(orgId) && secId in member(orgId).secretaria_ids);
+    }
+
+    function canAccessAllSecretariasIn(orgId, secIds) {
+      return isOrgAdmin(orgId)
+        || (isMember(orgId)
+            && secIds is list
+            && secIds.size() > 0
+            && secIds.size() <= 50
+            && member(orgId).secretaria_ids.hasAll(secIds));
+    }
+
+    function secretariaDaOrg(secId, orgId) {
+      return exists(/databases/$(database)/documents/secretarias/$(secId))
+        && docOrgId(get(/databases/$(database)/documents/secretarias/$(secId)).data) == orgId;
+    }
+
+    /** Organização efetiva imutável (legado sem campo = Prefeitura SJC). */
+    function orgImutavel() {
+      return docOrgId(request.resource.data) == docOrgId(resource.data);
+    }
+
+    /**
+     * Troca de organização de POP: só admin global (pedido do usuário / PR-7).
+     * Secretarias e kg_* continuam estritamente imutáveis.
+     */
+    function orgImutavelOuAdminGlobal() {
+      return orgImutavel() || isGlobalAdmin();
     }
 
     function isValidOrganizacao(data) {
@@ -132,6 +147,7 @@ service cloud.firestore {
           && data.acronym is string && data.acronym.size() <= 32
           && data.active is bool
           && (!('organizacao_id' in data)
+              || data.organizacao_id == null
               || (data.organizacao_id is string && data.organizacao_id.size() <= 128));
     }
 
@@ -145,6 +161,7 @@ service cloud.firestore {
           && data.sequential_number is number
           && data.year is number
           && (!('organizacao_id' in data)
+              || data.organizacao_id == null
               || (data.organizacao_id is string && data.organizacao_id.size() <= 128));
     }
 
@@ -191,6 +208,14 @@ service cloud.firestore {
           );
     }
 
+    function canAccessPopiDoc(popiId) {
+      return exists(/databases/$(database)/documents/popis/$(popiId))
+        && canAccessSecretariaIn(
+             docOrgId(get(/databases/$(database)/documents/popis/$(popiId)).data),
+             get(/databases/$(database)/documents/popis/$(popiId)).data.secretaria_id
+           );
+    }
+
     // --- ROUTE MATCHERS ---
 
     // 0. Bootstrap (primeiro admin do sistema)
@@ -199,29 +224,30 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && !exists(/databases/$(database)/documents/settings/bootstrap)
         && request.resource.data.initialized_by == request.auth.uid;
-      allow update, delete: if isAdmin();
+      allow update, delete: if isGlobalAdmin();
     }
 
-    // Prompts globais de IA (admin edita; usuários ativos apenas leem)
+    // Prompts globais de IA (admin global edita; usuários ativos apenas leem)
     match /settings/prompts {
       allow read: if isActiveUser();
-      allow create, update, delete: if isAdmin();
+      allow create, update, delete: if isGlobalAdmin();
     }
 
     // 1. User profiles
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isGlobalAdmin();
 
       allow create: if isOwner(userId)
         && isValidUserProfile(request.resource.data)
         && (isPendingSelfRegistration() || isBootstrapAdminRegistration());
 
-      // Dono: display + ultima_organizacao_id; admin: role/secretaria/ativo
+      // Dono: display + ultima_organizacao_id; admin global: role/secretaria/ativo
+      // secretaria_ids do perfil global: legado (congelado para o dono)
       allow update: if isValidUserProfile(request.resource.data)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.created_at == resource.data.created_at
         && (
-          isAdmin()
+          isGlobalAdmin()
           || (
             isOwner(userId)
             && request.resource.data.role == resource.data.role
@@ -230,7 +256,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isAdmin();
+      allow delete: if isGlobalAdmin();
 
       // Prompts legados por usuário (somente leitura para migração)
       match /prompts/{promptId} {
@@ -239,11 +265,11 @@ service cloud.firestore {
       }
     }
 
-    // 1b. Organizações e membros (fase A)
-    // Decisão do usuário: qualquer admin (global) cria organização.
+    // 1b. Organizações e membros
+    // Decisão: qualquer admin global cria organização.
     match /organizacoes/{orgId} {
       allow read: if hasOrgAccess(orgId);
-      allow create: if isAdmin()
+      allow create: if isGlobalAdmin()
         && isValidId(orgId)
         && isValidOrganizacao(request.resource.data)
         && request.resource.data.created_by == request.auth.uid;
@@ -273,36 +299,44 @@ service cloud.firestore {
       allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
-    // Probe §2.3 (fase A): prova que list query com where(organizacao_id==)
-    // consegue avaliar get(membros) a partir de resource.data. Removido na fase B
-    // quando popis/secretarias usarem o mesmo padrão.
-    match /org_probe/{docId} {
-      allow read: if hasOrgAccess(resource.data.organizacao_id);
-      allow write: if false;
-    }
-
-    // 2. Municipal Secretariats (acesso legado intacto na fase A)
+    // 2. Secretarias — isoladas por organização (legado sem campo = Prefeitura SJC)
     match /secretarias/{secretariaId} {
-      allow read: if isSignedIn();
-      allow create: if isAdmin()
+      allow read: if hasOrgAccess(docOrgId(resource.data));
+      allow create: if isOrgAdmin(docOrgId(request.resource.data))
         && isValidId(secretariaId)
         && isValidSecretaria(request.resource.data);
-      allow update: if isAdmin()
+      allow update: if isOrgAdmin(docOrgId(resource.data))
         && isValidId(secretariaId)
         && isValidSecretaria(request.resource.data)
-        && orgImutavelQuandoPresente();
-      allow delete: if isAdmin();
+        && orgImutavel();
+      allow delete: if isOrgAdmin(docOrgId(resource.data));
     }
 
-    // 3. POPI Master Documents
+    // 3. POPI Master Documents — isolados por organização
+    // Legado sem organizacao_id conta como Prefeitura SJC.
+    // list: admin da org consulta por organizacao_id; usuário inclui secretaria_id.
     match /popis/{popiId} {
-      allow read: if canAccessSecretaria(resource.data.secretaria_id);
+      allow get: if canAccessSecretariaIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_id
+      );
+      allow list: if isOrgAdmin(docOrgId(resource.data))
+        || (isMember(docOrgId(resource.data))
+            && resource.data.secretaria_id
+                 in member(docOrgId(resource.data)).secretaria_ids);
 
       allow create: if isActiveUser()
         && isValidId(popiId)
         && isValidPOPI(request.resource.data)
         && request.resource.data.created_by == request.auth.uid
-        && canAccessSecretaria(request.resource.data.secretaria_id);
+        && canAccessSecretariaIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_id
+           )
+        && secretariaDaOrg(
+             request.resource.data.secretaria_id,
+             docOrgId(request.resource.data)
+           );
 
       allow update: if isActiveUser()
         && isValidPOPI(request.resource.data)
@@ -310,14 +344,27 @@ service cloud.firestore {
         && request.resource.data.sequential_number == resource.data.sequential_number
         && request.resource.data.year == resource.data.year
         && request.resource.data.id == resource.data.id
-        && orgImutavelQuandoPresente()
-        && canAccessSecretaria(resource.data.secretaria_id)
-        && canAccessSecretaria(request.resource.data.secretaria_id);
+        && orgImutavelOuAdminGlobal()
+        && canAccessSecretariaIn(
+             docOrgId(resource.data),
+             resource.data.secretaria_id
+           )
+        && canAccessSecretariaIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_id
+           )
+        && secretariaDaOrg(
+             request.resource.data.secretaria_id,
+             docOrgId(request.resource.data)
+           );
 
-      allow delete: if isAdmin()
+      allow delete: if isOrgAdmin(docOrgId(resource.data))
         || (isActiveUser()
             && resource.data.created_by == request.auth.uid
-            && canAccessSecretaria(resource.data.secretaria_id));
+            && canAccessSecretariaIn(
+                 docOrgId(resource.data),
+                 resource.data.secretaria_id
+               ));
 
       match /inputs/{inputId} {
         allow read: if canAccessPopiDoc(popiId);
@@ -348,107 +395,191 @@ service cloud.firestore {
       }
     }
 
-    // Collection group queries (purge de órfãos) — só admin
+    // Collection group queries (purge de órfãos) — só admin global
     match /{path=**}/inputs/{inputId} {
-      allow read, delete: if isAdmin();
+      allow read, delete: if isGlobalAdmin();
     }
     match /{path=**}/documents/{documentId} {
-      allow read, delete: if isAdmin();
+      allow read, delete: if isGlobalAdmin();
     }
     match /{path=**}/classifications/{classificationId} {
-      allow read, delete: if isAdmin();
+      allow read, delete: if isGlobalAdmin();
     }
     match /{path=**}/versions/{versionId} {
-      allow read, delete: if isAdmin();
+      allow read, delete: if isGlobalAdmin();
     }
 
-    // 4. POP Intelligence — Grafo de Conhecimento Organizacional
+    // 4. POP Intelligence — isolado por organização
     match /popi_intelligence/{popiId} {
-      allow read: if canAccessSecretaria(resource.data.secretaria_id);
+      allow get: if canAccessSecretariaIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_id
+      );
+      allow list: if isOrgAdmin(docOrgId(resource.data))
+        || (isMember(docOrgId(resource.data))
+            && resource.data.secretaria_id
+                 in member(docOrgId(resource.data)).secretaria_ids);
       allow create: if isActiveUser()
         && isValidId(popiId)
         && request.resource.data.popi_id == popiId
-        && canAccessSecretaria(request.resource.data.secretaria_id);
+        && canAccessSecretariaIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_id
+           )
+        && docOrgId(get(/databases/$(database)/documents/popis/$(popiId)).data)
+             == docOrgId(request.resource.data);
       allow update: if isActiveUser()
         && isValidId(popiId)
         && request.resource.data.popi_id == popiId
-        && canAccessSecretaria(request.resource.data.secretaria_id)
-        && orgImutavelQuandoPresente();
-      allow delete: if canAccessSecretaria(resource.data.secretaria_id);
+        && canAccessSecretariaIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_id
+           )
+        && docOrgId(get(/databases/$(database)/documents/popis/$(popiId)).data)
+             == docOrgId(request.resource.data)
+        && (orgImutavel() || isGlobalAdmin());
+      allow delete: if canAccessSecretariaIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_id
+      );
     }
 
+    // kg_*: list por organizacao_id (consultas usam scope_key, não secretaria_ids).
+    // Isolamento estrito é entre organizações; get reforça secretarias quando possível.
     match /kg_entity_resolutions/{resolutionId} {
-      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow get: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
+      allow list: if hasOrgAccess(docOrgId(resource.data));
       allow create: if isActiveUser()
         && isValidId(resolutionId)
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           );
       allow update: if isActiveUser()
         && isValidId(resolutionId)
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
-        && orgImutavelQuandoPresente();
-      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           )
+        && orgImutavel();
+      allow delete: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
     }
 
     match /kg_cross_relations/{relationId} {
-      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow get: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
+      allow list: if hasOrgAccess(docOrgId(resource.data));
       allow create: if isActiveUser()
         && isValidId(relationId)
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           );
       allow update: if isActiveUser()
         && isValidId(relationId)
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
-        && orgImutavelQuandoPresente();
-      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           )
+        && orgImutavel();
+      allow delete: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
     }
 
     match /kg_validations/{validationId} {
-      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow get: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
+      allow list: if hasOrgAccess(docOrgId(resource.data));
       allow create: if isActiveUser()
         && isValidId(validationId)
         && request.resource.data.validated_by == request.auth.uid
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           );
       allow update: if isActiveUser()
         && isValidId(validationId)
         && request.resource.data.validated_by == request.auth.uid
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
-        && orgImutavelQuandoPresente();
-      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           )
+        && orgImutavel();
+      allow delete: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
     }
 
     match /kg_diagnostics/{diagnosticId} {
-      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow get: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
+      allow list: if hasOrgAccess(docOrgId(resource.data));
       allow create: if isActiveUser()
         && isValidId(diagnosticId)
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           );
       allow update: if isActiveUser()
         && isValidId(diagnosticId)
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
-        && orgImutavelQuandoPresente();
-      allow delete: if canAccessAllSecretarias(resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           )
+        && orgImutavel();
+      allow delete: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
     }
 
     match /kg_runs/{runId} {
-      allow read: if canAccessAllSecretarias(resource.data.secretaria_ids);
+      allow get: if canAccessAllSecretariasIn(
+        docOrgId(resource.data),
+        resource.data.secretaria_ids
+      );
+      allow list: if hasOrgAccess(docOrgId(resource.data));
       allow create: if isActiveUser()
         && isValidId(runId)
         && request.resource.data.triggered_by == request.auth.uid
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids);
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           );
       allow update: if isActiveUser()
         && isValidId(runId)
         && request.resource.data.triggered_by == request.auth.uid
         && request.resource.data.scope_key is string
-        && canAccessAllSecretarias(request.resource.data.secretaria_ids)
-        && orgImutavelQuandoPresente();
-      allow delete: if isAdmin();
+        && canAccessAllSecretariasIn(
+             docOrgId(request.resource.data),
+             request.resource.data.secretaria_ids
+           )
+        && orgImutavel();
+      allow delete: if isOrgAdmin(docOrgId(resource.data));
     }
   }
 }

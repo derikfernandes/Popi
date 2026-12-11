@@ -10,8 +10,8 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import { isAdminProfile, isActiveUser } from "./permissions";
-import type { UserProfile } from "./types";
+import { isGlobalAdmin, isActiveUser, isOrgAdmin } from "./permissions";
+import type { MembroOrganizacao, UserProfile } from "./types";
 import type {
   KgCrossRelationDoc,
   KgDiagnosticDoc,
@@ -22,6 +22,10 @@ import type {
 } from "./types/intelligence";
 import { buildAllowedScopeKeys } from "./utils/entityNormalization";
 import { intelligenceLocalCacheKey } from "./utils/orgStorage";
+import {
+  belongsToOrganizacao,
+  effectiveOrganizacaoId,
+} from "./utils/orgIsolation";
 
 const FALLBACK_CLASSIFICATION_DOC_ID = "kg_extraction";
 /** Prefixo legado (pré-organizações). Novas gravações usam `intelligenceLocalCacheKey`. */
@@ -36,6 +40,11 @@ export interface LocalIntelligenceSnapshot {
   validations: Record<string, KgValidationDoc>;
   diagnostics: KgDiagnosticDoc[];
   runs: KgRunDoc[];
+}
+
+export interface IntelligenceLoadScope {
+  organizacaoId: string;
+  membro?: MembroOrganizacao | null;
 }
 
 function emptySnapshot(): LocalIntelligenceSnapshot {
@@ -71,6 +80,20 @@ function isPermissionDeniedError(err: unknown): boolean {
   return msg.includes("permission") || msg.includes("insufficient");
 }
 
+function canReadAllInOrg(
+  profile: UserProfile,
+  membro?: MembroOrganizacao | null
+): boolean {
+  return isGlobalAdmin(profile) || isOrgAdmin(membro);
+}
+
+function secretariaIdsForQuery(
+  _profile: UserProfile,
+  membro?: MembroOrganizacao | null
+): string[] {
+  return membro?.secretaria_ids || [];
+}
+
 export function readLocalIntelligenceCache(
   uid: string | undefined,
   organizacaoId?: string | null
@@ -80,8 +103,9 @@ export function readLocalIntelligenceCache(
     const scopedKey = intelligenceLocalCacheKey(uid, organizacaoId);
     const raw =
       localStorage.getItem(scopedKey) ||
-      // Fallback legado até o PR de contexto gravar só chaves por organização
-      localStorage.getItem(`${LOCAL_CACHE_PREFIX_LEGACY}${uid}`);
+      (!organizacaoId
+        ? localStorage.getItem(`${LOCAL_CACHE_PREFIX_LEGACY}${uid}`)
+        : null);
     if (!raw) return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<LocalIntelligenceSnapshot>;
     return {
@@ -104,7 +128,6 @@ export function writeLocalIntelligenceCache(
 ): void {
   if (!uid) return;
   try {
-    // Evita gravar vetores grandes de embedding no localStorage para poupar quota
     const compactExtractions: Record<string, PopiIntelligenceDoc> = {};
     for (const [k, ext] of Object.entries(snapshot.extractions)) {
       const { embedding: _emb, ...rest } = ext;
@@ -122,16 +145,23 @@ export function writeLocalIntelligenceCache(
   }
 }
 
-async function queryByScopeKeys<T extends { id?: string }>(
+async function queryByOrgAndScopeKeys<T extends { id?: string; organizacao_id?: string }>(
   collectionName: string,
-  profile: UserProfile
+  profile: UserProfile,
+  scope: IntelligenceLoadScope
 ): Promise<T[]> {
-  if (isAdminProfile(profile)) {
-    const snap = await getDocs(collection(db, collectionName));
+  const { organizacaoId, membro } = scope;
+
+  if (canReadAllInOrg(profile, membro)) {
+    const q = query(
+      collection(db, collectionName),
+      where("organizacao_id", "==", organizacaoId)
+    );
+    const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as T);
   }
 
-  const allowedKeys = buildAllowedScopeKeys(profile.secretaria_ids);
+  const allowedKeys = buildAllowedScopeKeys(secretariaIdsForQuery(profile, membro));
   if (allowedKeys.length === 0) return [];
 
   const results: T[] = [];
@@ -139,7 +169,11 @@ async function queryByScopeKeys<T extends { id?: string }>(
 
   for (let i = 0; i < allowedKeys.length; i += 10) {
     const chunk = allowedKeys.slice(i, i + 10);
-    const q = query(collection(db, collectionName), where("scope_key", "in", chunk));
+    const q = query(
+      collection(db, collectionName),
+      where("organizacao_id", "==", organizacaoId),
+      where("scope_key", "in", chunk)
+    );
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
       if (!seen.has(docSnap.id)) {
@@ -152,7 +186,8 @@ async function queryByScopeKeys<T extends { id?: string }>(
 }
 
 async function loadFallbackExtractionsForPopis(
-  popiIds: string[]
+  popiIds: string[],
+  organizacaoId?: string
 ): Promise<Record<string, PopiIntelligenceDoc>> {
   const map: Record<string, PopiIntelligenceDoc> = {};
   const CONCURRENCY = 8;
@@ -167,7 +202,13 @@ async function loadFallbackExtractionsForPopis(
           );
           if (snap.exists()) {
             const data = snap.data() as PopiIntelligenceDoc;
-            if (data && data.popi_id === popiId && Array.isArray(data.entities)) {
+            if (
+              data &&
+              data.popi_id === popiId &&
+              Array.isArray(data.entities) &&
+              (!organizacaoId ||
+                belongsToOrganizacao(data.organizacao_id, organizacaoId))
+            ) {
               map[popiId] = data;
             }
           }
@@ -181,44 +222,62 @@ async function loadFallbackExtractionsForPopis(
 }
 
 /**
- * Carrega toda a base de conhecimento visível ao usuário autenticado a partir do Firestore,
- * respeitando `secretaria_ids` / `scope_key` e operando fallback compatível se necessário.
+ * Carrega a base de conhecimento da organização ativa.
  */
 export async function loadIntelligenceStateFromFirestore(
   profile: UserProfile | null,
-  visiblePopiIds: string[]
+  visiblePopiIds: string[],
+  scope?: IntelligenceLoadScope | null
 ): Promise<LocalIntelligenceSnapshot> {
-  if (!profile || !isActiveUser(profile)) {
+  if (!profile || !isActiveUser(profile) || !scope?.organizacaoId) {
     return emptySnapshot();
   }
 
+  const { organizacaoId } = scope;
   const visibleSet = new Set(visiblePopiIds);
-  const localFallback = readLocalIntelligenceCache(profile.uid);
+  const localFallback = readLocalIntelligenceCache(profile.uid, organizacaoId);
 
   const filterLocalToVisible = (snap: LocalIntelligenceSnapshot): LocalIntelligenceSnapshot => {
+    const sameOrg = (docOrg: string | undefined) =>
+      belongsToOrganizacao(docOrg, organizacaoId);
     const filteredExtractions: Record<string, PopiIntelligenceDoc> = {};
     for (const [pid, ext] of Object.entries(snap.extractions)) {
-      if (visibleSet.has(pid)) filteredExtractions[pid] = ext;
+      if (visibleSet.has(pid) && sameOrg(ext.organizacao_id)) {
+        filteredExtractions[pid] = ext;
+      }
     }
     const filteredValidations: Record<string, KgValidationDoc> = {};
     for (const [vid, val] of Object.entries(snap.validations)) {
-      if (val.source_popi_ids?.every((id) => visibleSet.has(id))) {
+      if (
+        sameOrg(val.organizacao_id) &&
+        val.source_popi_ids?.every((id) => visibleSet.has(id))
+      ) {
         filteredValidations[vid] = val;
       }
     }
     return {
       extractions: filteredExtractions,
-      resolutions: snap.resolutions.filter((r) =>
-        r.source_popi_ids?.every((id) => visibleSet.has(id))
+      resolutions: snap.resolutions.filter(
+        (r) =>
+          sameOrg(r.organizacao_id) &&
+          r.source_popi_ids?.every((id) => visibleSet.has(id))
       ),
-      crossRelations: snap.crossRelations.filter((r) =>
-        r.source_popi_ids?.every((id) => visibleSet.has(id))
+      crossRelations: snap.crossRelations.filter(
+        (r) =>
+          sameOrg(r.organizacao_id) &&
+          r.source_popi_ids?.every((id) => visibleSet.has(id))
       ),
       validations: filteredValidations,
-      diagnostics: snap.diagnostics.filter((d) =>
-        d.source_popi_ids?.every((id) => visibleSet.has(id))
+      diagnostics: snap.diagnostics.filter(
+        (d) =>
+          sameOrg(d.organizacao_id) &&
+          d.source_popi_ids?.every((id) => visibleSet.has(id))
       ),
-      runs: snap.runs.filter((r) => r.popi_ids?.every((id) => visibleSet.has(id))),
+      runs: snap.runs.filter(
+        (r) =>
+          sameOrg(r.organizacao_id) &&
+          r.popi_ids?.every((id) => visibleSet.has(id))
+      ),
     };
   };
 
@@ -226,30 +285,43 @@ export async function loadIntelligenceStateFromFirestore(
     return emptySnapshot();
   }
 
-  // 1. Tenta carregar coleções dedicadas de topo
   if (!topLevelCollectionsBlocked) {
     try {
       const extractionsMap: Record<string, PopiIntelligenceDoc> = {};
 
-      if (isAdminProfile(profile)) {
-        const snap = await getDocs(collection(db, "popi_intelligence"));
+      if (canReadAllInOrg(profile, scope.membro)) {
+        const q = query(
+          collection(db, "popi_intelligence"),
+          where("organizacao_id", "==", organizacaoId)
+        );
+        const snap = await getDocs(q);
         snap.forEach((d) => {
           const data = d.data() as PopiIntelligenceDoc;
-          if (data?.popi_id && visibleSet.has(data.popi_id)) {
+          if (
+            data?.popi_id &&
+            visibleSet.has(data.popi_id) &&
+            belongsToOrganizacao(data.organizacao_id, organizacaoId)
+          ) {
             extractionsMap[data.popi_id] = data;
           }
         });
-      } else if (profile.secretaria_ids.length > 0) {
-        for (let i = 0; i < profile.secretaria_ids.length; i += 10) {
-          const chunk = profile.secretaria_ids.slice(i, i + 10);
+      } else {
+        const secs = secretariaIdsForQuery(profile, scope.membro);
+        for (let i = 0; i < secs.length; i += 10) {
+          const chunk = secs.slice(i, i + 10);
           const q = query(
             collection(db, "popi_intelligence"),
+            where("organizacao_id", "==", organizacaoId),
             where("secretaria_id", "in", chunk)
           );
           const snap = await getDocs(q);
           snap.forEach((d) => {
             const data = d.data() as PopiIntelligenceDoc;
-            if (data?.popi_id && visibleSet.has(data.popi_id)) {
+            if (
+              data?.popi_id &&
+              visibleSet.has(data.popi_id) &&
+              belongsToOrganizacao(data.organizacao_id, organizacaoId)
+            ) {
               extractionsMap[data.popi_id] = data;
             }
           });
@@ -258,51 +330,92 @@ export async function loadIntelligenceStateFromFirestore(
 
       const [resolutions, crossRelations, validationList, diagnostics, runs] =
         await Promise.all([
-          queryByScopeKeys<KgEntityResolutionDoc>("kg_entity_resolutions", profile),
-          queryByScopeKeys<KgCrossRelationDoc>("kg_cross_relations", profile),
-          queryByScopeKeys<KgValidationDoc>("kg_validations", profile),
-          queryByScopeKeys<KgDiagnosticDoc>("kg_diagnostics", profile),
-          queryByScopeKeys<KgRunDoc>("kg_runs", profile),
+          queryByOrgAndScopeKeys<KgEntityResolutionDoc>(
+            "kg_entity_resolutions",
+            profile,
+            scope
+          ),
+          queryByOrgAndScopeKeys<KgCrossRelationDoc>(
+            "kg_cross_relations",
+            profile,
+            scope
+          ),
+          queryByOrgAndScopeKeys<KgValidationDoc>("kg_validations", profile, scope),
+          queryByOrgAndScopeKeys<KgDiagnosticDoc>("kg_diagnostics", profile, scope),
+          queryByOrgAndScopeKeys<KgRunDoc>("kg_runs", profile, scope),
         ]);
+
+      // Mapa POPI -> organização, para descartar qualquer ligação entre organizações.
+      const popiOrg = new Map<string, string>();
+      for (const [pid, ext] of Object.entries(extractionsMap)) {
+        popiOrg.set(pid, effectiveOrganizacaoId(ext.organizacao_id));
+      }
+      const singleOrgSources = (ids: string[] | undefined) => {
+        if (!ids || ids.length === 0) return false;
+        const known = ids.map((id) => popiOrg.get(id)).filter(Boolean);
+        return known.every((o) => o === organizacaoId) && new Set(known).size <= 1;
+      };
 
       const validations: Record<string, KgValidationDoc> = {};
       for (const v of validationList) {
-        if (v?.target_id && v.source_popi_ids?.every((id) => visibleSet.has(id))) {
+        if (
+          v?.target_id &&
+          belongsToOrganizacao(v.organizacao_id, organizacaoId) &&
+          v.source_popi_ids?.every((id) => visibleSet.has(id))
+        ) {
           validations[v.target_id] = v;
         }
       }
 
       const snapshot: LocalIntelligenceSnapshot = {
         extractions: extractionsMap,
-        resolutions: resolutions.filter((r) =>
-          r.source_popi_ids?.every((id) => visibleSet.has(id))
+        resolutions: resolutions.filter(
+          (r) =>
+            belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
+            r.source_popi_ids?.every((id) => visibleSet.has(id)) &&
+            singleOrgSources(r.source_popi_ids)
         ),
-        crossRelations: crossRelations.filter((r) =>
-          r.source_popi_ids?.every((id) => visibleSet.has(id))
+        crossRelations: crossRelations.filter(
+          (r) =>
+            belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
+            r.source_popi_ids?.every((id) => visibleSet.has(id)) &&
+            singleOrgSources(r.source_popi_ids)
         ),
         validations,
-        diagnostics: diagnostics.filter((d) =>
-          d.source_popi_ids?.every((id) => visibleSet.has(id))
+        diagnostics: diagnostics.filter(
+          (d) =>
+            belongsToOrganizacao(d.organizacao_id, organizacaoId) &&
+            d.source_popi_ids?.every((id) => visibleSet.has(id)) &&
+            singleOrgSources(d.source_popi_ids)
         ),
         runs: runs
-          .filter((r) => r.popi_ids?.every((id) => visibleSet.has(id)))
+          .filter(
+            (r) =>
+              belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
+              r.popi_ids?.every((id) => visibleSet.has(id))
+          )
           .sort((a, b) => b.started_at.localeCompare(a.started_at)),
       };
 
-      writeLocalIntelligenceCache(profile.uid, snapshot);
+      writeLocalIntelligenceCache(profile.uid, snapshot, organizacaoId);
       return snapshot;
     } catch (err) {
       if (isPermissionDeniedError(err)) {
         topLevelCollectionsBlocked = true;
       } else {
-        console.warn("Falha ao ler coleções POP Intelligence do Firestore, usando cache local:", err);
+        console.warn(
+          "Falha ao ler coleções POP Intelligence do Firestore, usando cache local:",
+          err
+        );
         return filterLocalToVisible(localFallback);
       }
     }
   }
 
-  // 2. Fallback transparente (antes do deploy das novas rules no Firebase Console)
-  const cloudFallbackExtractions = await loadFallbackExtractionsForPopis(visiblePopiIds);
+  const cloudFallbackExtractions = await loadFallbackExtractionsForPopis(
+    visiblePopiIds,
+    organizacaoId
+  );
   const merged = filterLocalToVisible({
     ...localFallback,
     extractions: {
@@ -310,7 +423,7 @@ export async function loadIntelligenceStateFromFirestore(
       ...cloudFallbackExtractions,
     },
   });
-  writeLocalIntelligenceCache(profile.uid, merged);
+  writeLocalIntelligenceCache(profile.uid, merged, organizacaoId);
   return merged;
 }
 
@@ -332,7 +445,6 @@ export async function savePopiIntelligenceToFirestore(
     }
   }
 
-  // Fallback na subcoleção já autorizada pelas rules de produção (`canAccessPopiDoc`)
   try {
     const { embedding: _emb, ...compact } = clean;
     await setDoc(
@@ -348,8 +460,29 @@ export async function saveTransversalKnowledgeToFirestore(params: {
   resolutions: KgEntityResolutionDoc[];
   crossRelations: KgCrossRelationDoc[];
   diagnostics: KgDiagnosticDoc[];
+  /** Quando informado, documentos de outra organização são recusados. */
+  organizacaoId?: string | null;
 }): Promise<void> {
   if (topLevelCollectionsBlocked) return;
+  if (params.organizacaoId) {
+    const orgId = params.organizacaoId;
+    const foreign = [
+      ...params.resolutions,
+      ...params.crossRelations,
+      ...params.diagnostics,
+    ].filter((d) => !belongsToOrganizacao(d.organizacao_id, orgId));
+    if (foreign.length > 0) {
+      console.warn(
+        `POP Intelligence: ${foreign.length} documento(s) de outra organização recusado(s).`
+      );
+      params = {
+        ...params,
+        resolutions: params.resolutions.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
+        crossRelations: params.crossRelations.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
+        diagnostics: params.diagnostics.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
+      };
+    }
+  }
 
   try {
     let batch = writeBatch(db);

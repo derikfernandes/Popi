@@ -20,6 +20,8 @@ import {
   POPIClassification,
   POPIVersion,
   UserProfile,
+  Organizacao,
+  MembroOrganizacao,
 } from "../types";
 import { auth } from "../firebase";
 import {
@@ -42,13 +44,18 @@ import {
   loadLegacyUserPromptsFromFirestore,
   buildDefaultPromptsMap,
   ensureUserProfile,
+  loadAllOrganizacoesFromFirestore,
+  loadMembershipsForUser,
+  loadOrganizacaoFromFirestore,
+  updateUltimaOrganizacaoId,
 } from "../firebaseSync";
 import { setFirestoreErrorObserver } from "../firebaseErrors";
 import {
-  isAdminProfile,
+  isGlobalAdmin,
   canApprovePopi,
   canAccessSecretaria,
   filterPopisForUser,
+  isOrgAdmin,
 } from "../permissions";
 import { generateSequentialNumberAndReportNumber } from "../utils/sequentialNumber";
 import { withOrganizacaoId } from "../utils/organizacaoId";
@@ -68,6 +75,7 @@ import {
   secretariasMemoryCacheKey,
   clearOrgScopedLocalStorage,
 } from "../utils/orgStorage";
+import { belongsToOrganizacao } from "../utils/orgIsolation";
 
 const SECRETARIAS_CACHE_KEY = secretariasMemoryCacheKey();
 const PROMPTS_CACHE_KEY = "global-prompts";
@@ -128,6 +136,15 @@ interface PopiDataContextValue {
   isAdmin: boolean;
   setCloudError: Dispatch<SetStateAction<string | null>>;
 
+  // Organização
+  organizacoes: Organizacao[];
+  organizacaoAtiva: Organizacao | null;
+  membroAtivo: MembroOrganizacao | null;
+  orgReady: boolean;
+  orgNeedsChoice: boolean;
+  trocarOrganizacao: (orgId: string) => Promise<void>;
+  refreshOrganizacoes: () => Promise<void>;
+
   // Data
   secretarias: Secretaria[];
   popis: POPI[];
@@ -150,7 +167,7 @@ interface PopiDataContextValue {
 
   // Handlers
   handleAddSecretaria: (
-    newSec: Omit<Secretaria, "id" | "created_at" | "updated_at">
+    newSec: Omit<Secretaria, "id" | "created_at" | "updated_at" | "organizacao_id">
   ) => Promise<void>;
   handleUpdateSecretaria: (
     id: string,
@@ -193,39 +210,19 @@ interface PopiDataContextValue {
 
 const PopiDataContext = createContext<PopiDataContextValue | null>(null);
 
-function readLocalJson<T>(key: string, fallback: T): T {
-  const saved = localStorage.getItem(key);
-  if (!saved) return fallback;
-  try {
-    return JSON.parse(saved) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 export function PopiDataProvider({ children }: { children: ReactNode }) {
   // Estado inicial vazio: a fonte da verdade é o Firestore.
-  // Seed automático / DEFAULT_SECRETARIAS foram desativados para não vazar
-  // dados entre organizações via localStorage.
-  const [secretarias, setSecretarias] = useState<Secretaria[]>(() =>
-    readLocalJson("popi_secretarias", [] as Secretaria[])
-  );
+  // As chaves legadas globais do localStorage NÃO são lidas: elas não têm
+  // usuário nem organização e mostrariam dados de outra organização.
+  const [secretarias, setSecretarias] = useState<Secretaria[]>([]);
 
-  const [popis, setPopis] = useState<POPI[]>(() =>
-    readLocalJson("popi_list", [] as POPI[])
-  );
-  const [inputs, setInputs] = useState<Record<string, POPIInput>>(() =>
-    readLocalJson("popi_inputs", {} as Record<string, POPIInput>)
-  );
-  const [documents, setDocuments] = useState<Record<string, POPIDocument>>(() =>
-    readLocalJson("popi_documents", {} as Record<string, POPIDocument>)
-  );
+  const [popis, setPopis] = useState<POPI[]>([]);
+  const [inputs, setInputs] = useState<Record<string, POPIInput>>({});
+  const [documents, setDocuments] = useState<Record<string, POPIDocument>>({});
   const [classifications, setClassifications] = useState<
     Record<string, POPIClassification>
-  >(() => readLocalJson("popi_classifications", {}));
-  const [versions, setVersions] = useState<Record<string, POPIVersion[]>>(() =>
-    readLocalJson("popi_versions", {} as Record<string, POPIVersion[]>)
-  );
+  >({});
+  const [versions, setVersions] = useState<Record<string, POPIVersion[]>>({});
 
   const [customPrompts, setCustomPrompts] = useState<Record<string, string>>(
     () => {
@@ -250,18 +247,34 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [detailsLoadingId, setDetailsLoadingId] = useState<string | null>(null);
   const [promptsReady, setPromptsReady] = useState(false);
+  const [organizacoes, setOrganizacoes] = useState<Organizacao[]>([]);
+  const [organizacaoAtiva, setOrganizacaoAtiva] = useState<Organizacao | null>(
+    null
+  );
+  const [membroAtivo, setMembroAtivo] = useState<MembroOrganizacao | null>(
+    null
+  );
+  const [memberships, setMemberships] = useState<MembroOrganizacao[]>([]);
+  const [orgReady, setOrgReady] = useState(false);
+  const [orgNeedsChoice, setOrgNeedsChoice] = useState(false);
   const loadedDetailsRef = useRef(new Set<string>());
   const promptsLoadGenRef = useRef(0);
   const promptsReadyRef = useRef(false);
   const promptsHydrateInflightRef = useRef<Promise<void> | null>(null);
+  const orgLoadGenRef = useRef(0);
   const currentUserRef = useRef(currentUser);
   const userProfileRef = useRef(userProfile);
   const customPromptsRef = useRef(customPrompts);
+  const organizacaoAtivaRef = useRef(organizacaoAtiva);
+  const membroAtivoRef = useRef(membroAtivo);
   currentUserRef.current = currentUser;
   userProfileRef.current = userProfile;
   customPromptsRef.current = customPrompts;
+  organizacaoAtivaRef.current = organizacaoAtiva;
+  membroAtivoRef.current = membroAtivo;
 
-  const isAdmin = isAdminProfile(userProfile);
+  const isAdmin =
+    isGlobalAdmin(userProfile) || isOrgAdmin(membroAtivo);
 
   const persistPromptsLocally = useCallback((prompts: Record<string, string>) => {
     cacheSet(PROMPTS_CACHE_KEY, prompts, PROMPTS_TTL_MS);
@@ -380,6 +393,190 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
   const readLocalPromptsFallbackRef = useRef(readLocalPromptsFallback);
   readLocalPromptsFallbackRef.current = readLocalPromptsFallback;
 
+  const clearWorkspaceState = useCallback(() => {
+    loadedDetailsRef.current.clear();
+    setSecretarias([]);
+    setPopis([]);
+    setInputs({});
+    setDocuments({});
+    setClassifications({});
+    setVersions({});
+    cacheInvalidate("secretarias");
+  }, []);
+
+  const loadOrgScopedData = useCallback(
+    async (
+      profile: UserProfile,
+      org: Organizacao,
+      membro: MembroOrganizacao | null,
+      loadGen: number
+    ) => {
+      const cacheKey = secretariasMemoryCacheKey(org.id);
+      const cachedSecs = cacheGet<Secretaria[]>(cacheKey);
+      if (cachedSecs && cachedSecs.length > 0) {
+        setSecretarias(cachedSecs);
+      }
+
+      const cloudSecs = await dedupeAsync(`load-secretarias:${org.id}`, () =>
+        loadSecretariasFromFirestore(org.id)
+      );
+      if (loadGen !== orgLoadGenRef.current) return;
+      if (cloudSecs.length > 0) {
+        setSecretarias(
+          cloudSecs.filter((s) => belongsToOrganizacao(s.organizacao_id, org.id))
+        );
+        cacheSet(cacheKey, cloudSecs, SECRETARIAS_TTL_MS);
+      } else {
+        setSecretarias([]);
+        cacheInvalidate(cacheKey);
+      }
+
+      const asOrgAdmin = isGlobalAdmin(profile) || isOrgAdmin(membro);
+      const popiScope = asOrgAdmin
+        ? ("all" as const)
+        : membro?.secretaria_ids || [];
+      const cloudPopis = await dedupeAsync(
+        `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}`,
+        () => loadPOPIsFromFirestore(popiScope, org.id)
+      );
+      if (loadGen !== orgLoadGenRef.current) return;
+      if (cloudPopis.length > 0) {
+        setPopis(
+          cloudPopis.filter((p) => belongsToOrganizacao(p.organizacao_id, org.id))
+        );
+      } else {
+        setPopis([]);
+        setInputs({});
+        setDocuments({});
+        setClassifications({});
+        setVersions({});
+      }
+    },
+    []
+  );
+
+  const resolveOrganizacoes = useCallback(
+    async (profile: UserProfile, preferredOrgId?: string | null) => {
+      const globalAdmin = isGlobalAdmin(profile);
+      const [membershipList, allOrgs] = await Promise.all([
+        loadMembershipsForUser(profile.uid),
+        globalAdmin ? loadAllOrganizacoesFromFirestore() : Promise.resolve([]),
+      ]);
+
+      const activeMemberships = membershipList.filter((m) => m.active);
+      setMemberships(activeMemberships);
+
+      let orgs: Organizacao[] = [];
+      if (globalAdmin) {
+        orgs = allOrgs.filter((o) => o.active);
+      } else {
+        const loaded: Organizacao[] = [];
+        for (const m of activeMemberships) {
+          const o = await loadOrganizacaoFromFirestore(m.organizacao_id);
+          if (o && o.active) loaded.push(o);
+        }
+        orgs = loaded.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+      }
+      setOrganizacoes(orgs);
+
+      if (orgs.length === 0) {
+        setOrganizacaoAtiva(null);
+        setMembroAtivo(null);
+        setOrgNeedsChoice(false);
+        setOrgReady(true);
+        return { org: null as Organizacao | null, membro: null as MembroOrganizacao | null, needsChoice: false };
+      }
+
+      const preferred =
+        preferredOrgId ||
+        profile.ultima_organizacao_id ||
+        null;
+      const match = preferred
+        ? orgs.find((o) => o.id === preferred) || null
+        : orgs.length === 1
+          ? orgs[0]
+          : null;
+
+      if (!match) {
+        setOrganizacaoAtiva(null);
+        setMembroAtivo(null);
+        setOrgNeedsChoice(true);
+        setOrgReady(true);
+        return { org: null, membro: null, needsChoice: true };
+      }
+
+      const membro =
+        activeMemberships.find((m) => m.organizacao_id === match.id) || null;
+      setOrganizacaoAtiva(match);
+      setMembroAtivo(membro);
+      setOrgNeedsChoice(false);
+      setOrgReady(true);
+      return { org: match, membro, needsChoice: false };
+    },
+    []
+  );
+
+  const trocarOrganizacao = useCallback(
+    async (orgId: string) => {
+      const user = currentUserRef.current;
+      const profile = userProfileRef.current;
+      if (!user || !profile) return;
+
+      orgLoadGenRef.current += 1;
+      const loadGen = orgLoadGenRef.current;
+      setSyncingCloud(true);
+      clearWorkspaceState();
+
+      try {
+        // Só troca para uma organização que o usuário pode ver (vínculo ou admin global).
+        if (!organizacoes.some((o) => o.id === orgId)) return;
+        const org = organizacoes.find((o) => o.id === orgId) || null;
+        if (!org || loadGen !== orgLoadGenRef.current) return;
+        // Usuário comum só entra em organização da qual é membro ativo.
+        if (
+          !isGlobalAdmin(profile) &&
+          !memberships.some((m) => m.organizacao_id === orgId && m.active)
+        ) {
+          return;
+        }
+
+        const membro =
+          memberships.find((m) => m.organizacao_id === orgId) || null;
+        setOrganizacaoAtiva(org);
+        setMembroAtivo(membro);
+        setOrgNeedsChoice(false);
+        // Garante que a tela não fique presa em "Carregando organização..."
+        // se o efeito de auth invalidar o orgGen no meio da troca.
+        setOrgReady(true);
+        setUserProfile((prev) =>
+          prev ? { ...prev, ultima_organizacao_id: orgId } : prev
+        );
+        void updateUltimaOrganizacaoId(user.uid, orgId).catch(console.error);
+        await loadOrgScopedData(profile, org, membro, loadGen);
+        if (loadGen !== orgLoadGenRef.current) return;
+        setCloudSynced(true);
+        setOrgReady(true);
+        // Volta ao mapeamento após troca
+        if (typeof window !== "undefined") {
+          window.history.pushState(null, "", "/");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        }
+      } finally {
+        if (loadGen === orgLoadGenRef.current) setSyncingCloud(false);
+      }
+    },
+    [organizacoes, memberships, clearWorkspaceState, loadOrgScopedData]
+  );
+
+  const refreshOrganizacoes = useCallback(async () => {
+    const profile = userProfileRef.current;
+    if (!profile) return;
+    await resolveOrganizacoes(
+      profile,
+      organizacaoAtivaRef.current?.id || profile.ultima_organizacao_id
+    );
+  }, [resolveOrganizacoes]);
+
   useEffect(() => {
     setFirestoreErrorObserver((_info, friendlyMessage) => {
       setCloudError(friendlyMessage);
@@ -400,9 +597,13 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         setProfileError(null);
         loadedDetailsRef.current.clear();
         promptsLoadGenRef.current += 1;
+        orgLoadGenRef.current += 1;
         const loadGen = promptsLoadGenRef.current;
+        const orgGen = orgLoadGenRef.current;
         promptsReadyRef.current = false;
         setPromptsReady(false);
+        setOrgReady(false);
+        setOrgNeedsChoice(false);
         cacheInvalidate(PROMPTS_CACHE_KEY);
 
         try {
@@ -410,59 +611,39 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           if (cancelled || loadGen !== promptsLoadGenRef.current) return;
           setUserProfile(profile);
 
-          // Prompts em paralelo (as páginas aguardam via ensurePromptsLoaded): a lista de
-          // POPIs não pode esperar por eles, senão deep links ficam sem o POPI por até 15s.
           void hydratePromptsFromCloudRef.current(user, profile, loadGen);
 
           if (!profile.active) {
             setCloudSynced(false);
+            setOrgReady(true);
             return;
           }
 
-          if (profile.role !== "admin") {
-            setPopis([]);
+          const resolved = await resolveOrganizacoes(profile);
+          if (cancelled || orgGen !== orgLoadGenRef.current) {
+            // Outra carga (ex.: troca de organização) assumiu o controle.
+            if (organizacaoAtivaRef.current) setOrgReady(true);
+            return;
           }
 
-          // Secretarias: cache em memória (mudam pouco)
-          const cachedSecs = cacheGet<Secretaria[]>(SECRETARIAS_CACHE_KEY);
-          if (cachedSecs && cachedSecs.length > 0) {
-            setSecretarias(cachedSecs);
+          if (resolved.needsChoice || !resolved.org) {
+            clearWorkspaceState();
+            setCloudSynced(!!resolved.org);
+            return;
           }
 
-          const cloudSecs = await dedupeAsync("load-secretarias", () =>
-            loadSecretariasFromFirestore()
+          await loadOrgScopedData(
+            profile,
+            resolved.org,
+            resolved.membro,
+            orgGen
           );
-          if (cancelled || loadGen !== promptsLoadGenRef.current) return;
-          if (cloudSecs && cloudSecs.length > 0) {
-            setSecretarias(cloudSecs);
-            cacheSet(SECRETARIAS_CACHE_KEY, cloudSecs, SECRETARIAS_TTL_MS);
-          } else {
-            // Organização nova / Firestore vazio: não semear modelo municipal
-            // nem empurrar localStorage (evita vazamento entre organizações).
-            setSecretarias([]);
-            cacheInvalidate(SECRETARIAS_CACHE_KEY);
+          if (cancelled || orgGen !== orgLoadGenRef.current) {
+            if (organizacaoAtivaRef.current) setOrgReady(true);
+            return;
           }
-
-          // Lista de POPIs (metadados) — detalhes sob demanda em ensurePopiDetails
-          const popiScope =
-            profile.role === "admin" ? ("all" as const) : profile.secretaria_ids;
-          const cloudPopis = await dedupeAsync(
-            `load-popis:${profile.uid}:${profile.role}`,
-            () => loadPOPIsFromFirestore(popiScope)
-          );
-          if (cancelled || loadGen !== promptsLoadGenRef.current) return;
-
-          if (cloudPopis && cloudPopis.length > 0) {
-            setPopis(cloudPopis);
-          } else {
-            setPopis([]);
-            setInputs({});
-            setDocuments({});
-            setClassifications({});
-            setVersions({});
-          }
-
           setCloudSynced(true);
+          setOrgReady(true);
         } catch (err) {
           if (cancelled || loadGen !== promptsLoadGenRef.current) return;
           console.error("Erro ao sincronizar Firestore ao autenticar:", err);
@@ -475,7 +656,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
               ? "Sem permissão para criar/ler seu perfil. Publique as Firestore rules atualizadas (firebase deploy --only firestore:rules) ou verifique se settings/bootstrap.initialized_by é o seu UID."
               : msg
           );
-          // Garante que a tela de prompts não fique presa se o sync falhar após o perfil.
+          setOrgReady(true);
           if (!promptsReadyRef.current) {
             const fallback = readLocalPromptsFallbackRef.current();
             setCustomPrompts(fallback);
@@ -490,18 +671,20 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         setUserProfile(null);
         setProfileError(null);
         setCloudSynced(false);
+        setOrganizacoes([]);
+        setOrganizacaoAtiva(null);
+        setMembroAtivo(null);
+        setMemberships([]);
+        setOrgReady(false);
+        setOrgNeedsChoice(false);
         loadedDetailsRef.current.clear();
         promptsLoadGenRef.current += 1;
+        orgLoadGenRef.current += 1;
         promptsReadyRef.current = false;
         setPromptsReady(false);
         cacheInvalidate(PROMPTS_CACHE_KEY);
-        clearOrgScopedLocalStorage();
-        setSecretarias([]);
-        setPopis([]);
-        setInputs({});
-        setDocuments({});
-        setClassifications({});
-        setVersions({});
+        clearOrgScopedLocalStorage(undefined);
+        clearWorkspaceState();
       }
     });
 
@@ -509,65 +692,80 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [resolveOrganizacoes, loadOrgScopedData, clearWorkspaceState]);
 
-  // Persistência local com chave escopada quando houver uid + última organização.
-  // Sem organização ativa (pré PR-4), mantém as chaves legadas para offline.
+  // Persistência local com chave escopada por uid + organização ATIVA
+  // (não pela última salva no perfil, que pode estar defasada na troca).
   const persistScopeUid = currentUser?.uid;
-  const persistScopeOrg = userProfile?.ultima_organizacao_id;
+  const persistScopeOrg = organizacaoAtiva?.id;
+  const canPersist = Boolean(persistScopeUid && persistScopeOrg);
 
   useEffect(() => {
+    if (!canPersist) return;
     localStorage.setItem(
       orgScopedKey("popi_secretarias", persistScopeUid, persistScopeOrg),
       JSON.stringify(secretarias)
     );
-  }, [secretarias, persistScopeUid, persistScopeOrg]);
+  }, [secretarias, persistScopeUid, persistScopeOrg, canPersist]);
 
   useEffect(() => {
+    if (!canPersist) return;
     localStorage.setItem(
       orgScopedKey("popi_list", persistScopeUid, persistScopeOrg),
       JSON.stringify(popis)
     );
-  }, [popis, persistScopeUid, persistScopeOrg]);
+  }, [popis, persistScopeUid, persistScopeOrg, canPersist]);
 
   useEffect(() => {
+    if (!canPersist) return;
     localStorage.setItem(
       orgScopedKey("popi_inputs", persistScopeUid, persistScopeOrg),
       JSON.stringify(inputs)
     );
-  }, [inputs, persistScopeUid, persistScopeOrg]);
+  }, [inputs, persistScopeUid, persistScopeOrg, canPersist]);
 
   useEffect(() => {
+    if (!canPersist) return;
     localStorage.setItem(
       orgScopedKey("popi_documents", persistScopeUid, persistScopeOrg),
       JSON.stringify(documents)
     );
-  }, [documents, persistScopeUid, persistScopeOrg]);
+  }, [documents, persistScopeUid, persistScopeOrg, canPersist]);
 
   useEffect(() => {
+    if (!canPersist) return;
     localStorage.setItem(
       orgScopedKey("popi_classifications", persistScopeUid, persistScopeOrg),
       JSON.stringify(classifications)
     );
-  }, [classifications, persistScopeUid, persistScopeOrg]);
+  }, [classifications, persistScopeUid, persistScopeOrg, canPersist]);
 
   useEffect(() => {
+    if (!canPersist) return;
     localStorage.setItem(
       orgScopedKey("popi_versions", persistScopeUid, persistScopeOrg),
       JSON.stringify(versions)
     );
-  }, [versions, persistScopeUid, persistScopeOrg]);
+  }, [versions, persistScopeUid, persistScopeOrg, canPersist]);
 
   const handleAddSecretaria = useCallback(
-    async (newSec: Omit<Secretaria, "id" | "created_at" | "updated_at">) => {
+    async (
+      newSec: Omit<Secretaria, "id" | "created_at" | "updated_at" | "organizacao_id">
+    ) => {
+      const orgId = organizacaoAtivaRef.current?.id;
+      if (!orgId) {
+        setCloudError("Selecione uma organização antes de criar secretarias.");
+        return;
+      }
       const sec: Secretaria = {
         ...newSec,
         id: `sec-${newSec.acronym.toLowerCase()}-${Date.now()}`,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
+        ...(orgId ? { organizacao_id: orgId } : {}),
       };
       setSecretarias((prev) => [...prev, sec]);
-      cacheInvalidate(SECRETARIAS_CACHE_KEY);
+      cacheInvalidate(secretariasMemoryCacheKey(orgId));
       if (currentUser) {
         await saveSecretariaToFirestore(sec);
       }
@@ -590,7 +788,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       };
 
       setSecretarias((prev) => prev.map((s) => (s.id === id ? updated : s)));
-      cacheInvalidate(SECRETARIAS_CACHE_KEY);
+      cacheInvalidate(
+        secretariasMemoryCacheKey(organizacaoAtivaRef.current?.id)
+      );
 
       if (existing.name !== patch.name) {
         const touched = popis
@@ -621,7 +821,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
     [secretarias, popis, currentUser, userProfile]
   );
 
-  /** Grava POPI na nuvem sempre tentando anexar organizacao_id (rules A/B). */
+  /** Grava POPI na nuvem sempre anexando organizacao_id. */
   const persistPopiToCloud = useCallback(
     async (popi: POPI) => {
       const enriched = withOrganizacaoId(popi, secretarias, userProfile);
@@ -648,7 +848,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       meta: PopiFormMeta,
       selectedPopiId: string | null
     ): Promise<string> => {
-      if (!canAccessSecretaria(userProfile, meta.secretariaId)) {
+      if (!canAccessSecretaria(userProfile, meta.secretariaId, membroAtivoRef.current)) {
         setCloudError("Você não tem acesso a esta secretaria.");
         throw new Error("Sem acesso à secretaria");
       }
@@ -685,8 +885,24 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const creatorName =
         currentUser?.displayName || currentUser?.email || "Servidor Municipal";
 
-      // Rules fase A (pós-migração) e fase B exigem organizacao_id no write.
-      // Fonte: POPI existente → secretaria → ultima_organizacao_id do perfil.
+      const activeOrgId = organizacaoAtivaRef.current?.id;
+      if (!activeOrgId) {
+        setCloudError("Selecione uma organização antes de salvar o POPI.");
+        throw new Error("Sem organização ativa");
+      }
+      if (!matchedSec || !belongsToOrganizacao(matchedSec.organizacao_id, activeOrgId)) {
+        setCloudError("A secretaria escolhida não pertence à organização ativa.");
+        throw new Error("Secretaria de outra organização");
+      }
+      if (
+        existing?.organizacao_id &&
+        !belongsToOrganizacao(existing.organizacao_id, activeOrgId)
+      ) {
+        setCloudError("Este POPI pertence a outra organização.");
+        throw new Error("POPI de outra organização");
+      }
+
+      // Garante organizacao_id no write (legado resolve para a org ativa / perfil).
       const popiObj: POPI = withOrganizacaoId(
         {
           id: targetId,
@@ -715,9 +931,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           updated_at: new Date().toISOString(),
           approved_at: null,
           archived_at: null,
-          ...(existing?.organizacao_id
-            ? { organizacao_id: existing.organizacao_id }
-            : {}),
+          organizacao_id: existing?.organizacao_id || activeOrgId,
         },
         secretarias,
         userProfile
@@ -778,7 +992,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
 
   const handleUpdateStatus = useCallback(
     async (id: string, status: POPI["status"]) => {
-      if (status === "aprovado" && !canApprovePopi(userProfile)) {
+      if (status === "aprovado" && !canApprovePopi(userProfile, membroAtivoRef.current)) {
         setCloudError("Somente administradores podem aprovar POPIs.");
         return;
       }
@@ -1255,7 +1469,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
   }, [hydratePromptsFromCloud]);
 
   const runOrphanPurgeOnce = useCallback(async () => {
-    if (!isAdminProfile(userProfile)) return;
+    if (!isGlobalAdmin(userProfile)) return;
     if (sessionStorage.getItem(ORPHAN_PURGE_SESSION_KEY) === "1") return;
 
     await dedupeAsync("purge-orphan-popis", async () => {
@@ -1264,18 +1478,34 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
     });
   }, [userProfile]);
 
+  // Defesa extra: só POPIs e secretarias da organização ativa chegam às telas.
+  const orgPopis = useMemo(() => {
+    const orgId = organizacaoAtiva?.id;
+    if (!orgId) return [];
+    return popis.filter((p) => belongsToOrganizacao(p.organizacao_id, orgId));
+  }, [popis, organizacaoAtiva]);
+
+  const orgSecretarias = useMemo(() => {
+    const orgId = organizacaoAtiva?.id;
+    if (!orgId) return [];
+    return secretarias.filter((s) => belongsToOrganizacao(s.organizacao_id, orgId));
+  }, [secretarias, organizacaoAtiva]);
+
   const visiblePopis = useMemo(
-    () => filterPopisForUser(popis, userProfile),
-    [popis, userProfile]
+    () => filterPopisForUser(orgPopis, userProfile, membroAtivo),
+    [orgPopis, userProfile, membroAtivo]
   );
 
   const formSecretarias = useMemo(() => {
     if (!userProfile) return [];
-    if (userProfile.role === "admin") {
-      return secretarias.filter((s) => s.active !== false);
+    if (isGlobalAdmin(userProfile) || isOrgAdmin(membroAtivo)) {
+      return orgSecretarias.filter((s) => s.active !== false);
     }
-    return secretarias.filter((s) => userProfile.secretaria_ids.includes(s.id));
-  }, [secretarias, userProfile]);
+    const allowed = new Set(membroAtivo ? membroAtivo.secretaria_ids : []);
+    return orgSecretarias.filter(
+      (s) => s.active !== false && allowed.has(s.id)
+    );
+  }, [orgSecretarias, userProfile, membroAtivo]);
 
   const metrics = useMemo(
     () => ({
@@ -1296,7 +1526,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       persistPromptsLocally(next);
       const user = currentUserRef.current;
       const profile = userProfileRef.current;
-      if (user && isAdminProfile(profile)) {
+      if (user && isGlobalAdmin(profile)) {
         void saveGlobalPromptsToFirestore(next, user.uid).catch((err) =>
           console.error(err)
         );
@@ -1316,8 +1546,15 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       profileError,
       isAdmin,
       setCloudError,
-      secretarias,
-      popis,
+      organizacoes,
+      organizacaoAtiva,
+      membroAtivo,
+      orgReady,
+      orgNeedsChoice,
+      trocarOrganizacao,
+      refreshOrganizacoes,
+      secretarias: orgSecretarias,
+      popis: orgPopis,
       inputs,
       documents,
       classifications,
@@ -1353,8 +1590,15 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       cloudError,
       profileError,
       isAdmin,
-      secretarias,
-      popis,
+      organizacoes,
+      organizacaoAtiva,
+      membroAtivo,
+      orgReady,
+      orgNeedsChoice,
+      trocarOrganizacao,
+      refreshOrganizacoes,
+      orgSecretarias,
+      orgPopis,
       inputs,
       documents,
       classifications,
@@ -1380,6 +1624,8 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       ensurePromptsLoaded,
       promptsReady,
       runOrphanPurgeOnce,
+      formSecretarias,
+      metrics,
     ]
   );
 

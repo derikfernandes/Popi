@@ -67,6 +67,7 @@ import {
   createDefaultGraphFilterState,
   projectFilteredGraph,
 } from "../utils/knowledgeGraph";
+import { belongsToOrganizacao } from "../utils/orgIsolation";
 
 export interface AnalysisProgressState {
   running: boolean;
@@ -154,28 +155,31 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     customPrompts,
     ensurePopiDetails,
     ensurePromptsLoaded,
+    organizacaoAtiva,
+    membroAtivo,
   } = usePopiData();
 
   const uid = userProfile?.uid || currentUser?.uid;
+  const orgId = organizacaoAtiva?.id || null;
 
   const [loading, setLoading] = useState(true);
   const [extractions, setExtractions] = useState<Record<string, PopiIntelligenceDoc>>(
-    () => readLocalIntelligenceCache(uid).extractions
+    () => readLocalIntelligenceCache(uid, orgId).extractions
   );
   const [resolutions, setResolutions] = useState<KgEntityResolutionDoc[]>(
-    () => readLocalIntelligenceCache(uid).resolutions
+    () => readLocalIntelligenceCache(uid, orgId).resolutions
   );
   const [crossRelations, setCrossRelations] = useState<KgCrossRelationDoc[]>(
-    () => readLocalIntelligenceCache(uid).crossRelations
+    () => readLocalIntelligenceCache(uid, orgId).crossRelations
   );
   const [validations, setValidations] = useState<Record<string, KgValidationDoc>>(
-    () => readLocalIntelligenceCache(uid).validations
+    () => readLocalIntelligenceCache(uid, orgId).validations
   );
   const [diagnostics, setDiagnostics] = useState<KgDiagnosticDoc[]>(
-    () => readLocalIntelligenceCache(uid).diagnostics
+    () => readLocalIntelligenceCache(uid, orgId).diagnostics
   );
   const [runs, setRuns] = useState<KgRunDoc[]>(
-    () => readLocalIntelligenceCache(uid).runs
+    () => readLocalIntelligenceCache(uid, orgId).runs
   );
 
   const [filters, setFilters] = useState<GraphFilterState>(() =>
@@ -228,12 +232,42 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     [visiblePopis]
   );
 
-  // Hidrata base de conhecimento visível ao usuário
+  // Troca de organização: aborta análise e limpa estado em memória
+  const prevOrgRef = useRef<string | null>(orgId);
+  useEffect(() => {
+    if (prevOrgRef.current === orgId) return;
+    prevOrgRef.current = orgId;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setHighlightNodeIds([]);
+    setFilters(createDefaultGraphFilterState());
+    setScopeSelection(EMPTY_DIAGNOSTIC_SCOPE);
+    setLastDiagnosticsNote(null);
+    setProgress({
+      running: false,
+      phase: "idle",
+      completedCount: 0,
+      totalCount: 0,
+      currentLabel: "",
+      error: null,
+    });
+    const local = readLocalIntelligenceCache(uid, orgId);
+    setExtractions(local.extractions);
+    setResolutions(local.resolutions);
+    setCrossRelations(local.crossRelations);
+    setValidations(local.validations);
+    setDiagnostics(local.diagnostics);
+    setRuns(local.runs);
+  }, [orgId, uid]);
+
+  // Hidrata base de conhecimento da organização ativa
   useEffect(() => {
     let cancelled = false;
     void ensurePromptsLoaded();
 
-    if (!userProfile) {
+    if (!userProfile || !orgId) {
       setExtractions({});
       setResolutions([]);
       setCrossRelations([]);
@@ -247,7 +281,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     const ids = visiblePopiIdsKey ? visiblePopiIdsKey.split(",").filter(Boolean) : [];
     setLoading(true);
 
-    loadIntelligenceStateFromFirestore(userProfile, ids)
+    loadIntelligenceStateFromFirestore(userProfile, ids, {
+      organizacaoId: orgId,
+      membro: membroAtivo,
+    })
       .then((snap) => {
         if (cancelled) return;
         setExtractions(snap.extractions);
@@ -264,20 +301,24 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userProfile, visiblePopiIdsKey, ensurePromptsLoaded]);
+  }, [userProfile, visiblePopiIdsKey, ensurePromptsLoaded, orgId, membroAtivo]);
 
-  // Mantém cache local sincronizado por UID
+  // Mantém cache local sincronizado por UID + organização
   useEffect(() => {
-    if (!uid) return;
-    writeLocalIntelligenceCache(uid, {
-      extractions,
-      resolutions,
-      crossRelations,
-      validations,
-      diagnostics,
-      runs,
-    });
-  }, [uid, extractions, resolutions, crossRelations, validations, diagnostics, runs]);
+    if (!uid || !orgId) return;
+    writeLocalIntelligenceCache(
+      uid,
+      {
+        extractions,
+        resolutions,
+        crossRelations,
+        validations,
+        diagnostics,
+        runs,
+      },
+      orgId
+    );
+  }, [uid, orgId, extractions, resolutions, crossRelations, validations, diagnostics, runs]);
 
   const popiStatuses = useMemo<PopiIndexStatus[]>(
     () =>
@@ -303,8 +344,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         diagnostics,
         loadedInputs: inputs,
         loadedDocuments: documents,
+        organizacaoId: orgId,
       }),
     [
+      orgId,
       visiblePopis,
       extractions,
       resolutions,
@@ -357,16 +400,20 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const diagnosticViews = useMemo<DiagnosticView[]>(
-    () =>
-      buildDiagnosticViews({
-        diagnostics,
-        validations,
-        visiblePopis,
-        nodesById: graph.nodesById,
-      }),
-    [diagnostics, validations, visiblePopis, graph.nodesById]
-  );
+  const diagnosticViews = useMemo<DiagnosticView[]>(() => {
+    const visibleIds = new Set(visiblePopis.map((p) => p.id));
+    const orgDiagnostics = diagnostics.filter(
+      (d) =>
+        belongsToOrganizacao(d.organizacao_id, orgId) &&
+        d.source_popi_ids?.every((id) => visibleIds.has(id))
+    );
+    return buildDiagnosticViews({
+      diagnostics: orgDiagnostics,
+      validations,
+      visiblePopis,
+      nodesById: graph.nodesById,
+    });
+  }, [diagnostics, validations, visiblePopis, graph.nodesById, orgId]);
 
   const subgraph = useMemo<ProjectedSubgraph>(
     () => projectFilteredGraph(graph, filters, selection),
@@ -463,10 +510,26 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       signal: AbortSignal
     ) => {
       const visibleSet = new Set(visiblePopis.map((p) => p.id));
-      const allVisibleExtractions = Object.values(latestExtractionsMap).filter((e) =>
-        visibleSet.has(e.popi_id)
-      );
+      if (!orgId) return;
+      // Só extrações da organização ativa entram no cruzamento. Legado sem
+      // organizacao_id pertence à organização inicial (migração).
+      const allVisibleExtractions = Object.values(latestExtractionsMap)
+        .filter(
+          (e) =>
+            visibleSet.has(e.popi_id) && belongsToOrganizacao(e.organizacao_id, orgId)
+        )
+        .map((e) => ({ ...e, organizacao_id: orgId }));
       if (allVisibleExtractions.length < 2) return;
+      // O servidor também recusa lote com organizações misturadas.
+      const batchIds = new Set(allVisibleExtractions.map((e) => e.popi_id));
+      const foreign = visiblePopis.some(
+        (p) => batchIds.has(p.id) && !belongsToOrganizacao(p.organizacao_id, orgId)
+      );
+      if (foreign) {
+        throw new Error(
+          "Análise bloqueada: procedimentos de organizações diferentes não podem ser cruzados."
+        );
+      }
 
       setProgress((prev) => ({
         ...prev,
@@ -512,9 +575,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         resolutions: linked.entity_resolutions,
         crossRelations: linked.cross_relations,
         diagnostics: linked.diagnostics,
+        organizacaoId: orgId,
       });
     },
-    [visiblePopis]
+    [visiblePopis, orgId]
   );
 
   const analyzePopisByIds = useCallback(
@@ -600,10 +664,18 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             });
 
             const nowIso = new Date().toISOString();
+            // POPI de outra organização nunca é analisado dentro da organização ativa.
+            if (!orgId || !belongsToOrganizacao(popi.organizacao_id, orgId)) {
+              completed++;
+              setProgress((prev) => ({ ...prev, completedCount: completed }));
+              continue;
+            }
+            const intelOrgId = orgId;
             const intelDoc: PopiIntelligenceDoc = {
               popi_id: popi.id,
               secretaria_id: popi.secretaria_id,
               secretaria_name: popi.secretaria_name,
+              ...(intelOrgId ? { organizacao_id: intelOrgId } : {}),
               department: popi.department || "",
               division: popi.division || "",
               report_number: popi.report_number,
@@ -662,12 +734,13 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             const runDoc: KgRunDoc = {
               id: buildDeterministicFirestoreId(
                 "run",
-                `${userProfile.uid}_${startedAt}`
+                `${orgId || "noorg"}__${userProfile.uid}_${startedAt}`
               ),
               run_type: popiList.length === 1 ? "single" : "batch",
               triggered_by: userProfile.uid,
               triggered_by_name: userProfile.display_name || userProfile.email,
               secretaria_ids: secretariaIds,
+              ...(orgId ? { organizacao_id: orgId } : {}),
               scope_key: scopeKey,
               popi_ids: processedIds,
               entities_count: totalEntitiesExtracted,
@@ -845,11 +918,15 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         const freshIds = new Set(fresh.map((d) => d.id));
         const validationsNow = validationsRef.current;
 
-        // Substitui apenas diagnósticos gerados antes, ainda sem validação humana e do mesmo escopo
+        // Substitui apenas diagnósticos gerados antes, ainda sem validação humana,
+        // do mesmo escopo e da mesma organização
         const staleIds: string[] = [];
         const kept = diagnosticsRef.current.filter((d) => {
           if (freshIds.has(d.id)) return false;
+          const sameOrg =
+            !orgId || !d.organizacao_id || d.organizacao_id === orgId;
           const sameScope =
+            sameOrg &&
             d.generated_by === "diagnostics" &&
             (d.focus_popi_id || null) === focusPopiId &&
             (focusPopiId || !resolvedScope.active ||
@@ -867,6 +944,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
           resolutions: [],
           crossRelations: [],
           diagnostics: fresh,
+          organizacaoId: orgId,
         });
         await deleteDiagnosticsFromFirestore(staleIds);
 
@@ -900,11 +978,15 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         );
         if (!errorMessage && secretariaIds.length > 0) {
           const runDoc: KgRunDoc = {
-            id: buildDeterministicFirestoreId("run", `${userProfile.uid}_diag_${startedAt}`),
+            id: buildDeterministicFirestoreId(
+              "run",
+              `${orgId || "noorg"}__${userProfile.uid}_diag_${startedAt}`
+            ),
             run_type: "diagnostics",
             triggered_by: userProfile.uid,
             triggered_by_name: userProfile.display_name || userProfile.email,
             secretaria_ids: secretariaIds,
+            ...(orgId ? { organizacao_id: orgId } : {}),
             scope_key: scopeKey,
             popi_ids: context.popis.map((p) => p.popi_id),
             entities_count: context.nodes.length,
@@ -927,7 +1009,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded]
+    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded, orgId]
   );
 
   const validateDiagnostic = useCallback(
@@ -945,6 +1027,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         note: note?.trim() || null,
         source_popi_ids: doc.source_popi_ids,
         secretaria_ids: secretariaIds,
+        ...(doc.organizacao_id || orgId
+          ? { organizacao_id: doc.organizacao_id || orgId! }
+          : {}),
         scope_key: scopeKey,
         validated_by: userProfile.uid,
         validated_by_name: userProfile.display_name || userProfile.email,
@@ -954,7 +1039,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       setValidations((prev) => ({ ...prev, [valDoc.target_id]: valDoc }));
       await saveValidationToFirestore(valDoc);
     },
-    [userProfile]
+    [userProfile, orgId]
   );
 
   const validateRelation = useCallback(
@@ -971,6 +1056,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         note: note?.trim() || null,
         source_popi_ids: edge.source_popi_ids,
         secretaria_ids: secretariaIds,
+        ...(orgId ? { organizacao_id: orgId } : {}),
         scope_key: scopeKey,
         validated_by: userProfile.uid,
         validated_by_name: userProfile.display_name || userProfile.email,
@@ -983,7 +1069,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       }));
       await saveValidationToFirestore(valDoc);
     },
-    [userProfile]
+    [userProfile, orgId]
   );
 
   const validateEntityResolution = useCallback(
@@ -1000,6 +1086,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         note: note?.trim() || null,
         source_popi_ids: node.source_popi_ids,
         secretaria_ids: secretariaIds,
+        ...(orgId ? { organizacao_id: orgId } : {}),
         scope_key: scopeKey,
         validated_by: userProfile.uid,
         validated_by_name: userProfile.display_name || userProfile.email,
@@ -1012,7 +1099,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       }));
       await saveValidationToFirestore(valDoc);
     },
-    [userProfile]
+    [userProfile, orgId]
   );
 
   const clearValidation = useCallback(async (targetId: string) => {
