@@ -37,7 +37,6 @@ export default function PopiWorkspacePage() {
   const { popiId } = useParams<{ popiId: string }>();
   const {
     userProfile,
-    membroAtivo,
     syncingCloud,
     visiblePopis,
     inputs,
@@ -100,7 +99,7 @@ export default function PopiWorkspacePage() {
         document={documents[popiId] || null}
         classification={classifications[popiId] || null}
         versions={versions[popiId] || []}
-        isAdmin={canApprovePopi(userProfile, membroAtivo)}
+        isAdmin={canApprovePopi(userProfile)}
         onBack={() => navigate(ROUTES.mapeamento)}
         onUpdateStatus={handleUpdateStatus}
         onGeneratePOPI={handleGeneratePOPIWithIA}

@@ -38,8 +38,8 @@ export default function PendingAccess({ profile }: PendingAccessProps) {
           </div>
           <h2 className="text-xl font-semibold text-slate-800 mb-2">Aguardando liberação</h2>
           <p className="text-sm text-slate-500 mb-6 leading-relaxed">
-            Sua conta foi registrada. Aguarde um administrador vincular você a uma
-            organização e liberar o acesso (secretaria e perfil).
+            Sua conta foi registrada, mas ainda precisa ser ativada por um administrador,
+            com a secretaria e o perfil de acesso corretos.
           </p>
           <div className="bg-slate-50 rounded-xl border border-slate-100 px-4 py-3 text-left text-sm space-y-1">
             <p className="text-slate-800 font-medium">{profile.display_name}</p>

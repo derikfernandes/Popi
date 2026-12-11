@@ -7,7 +7,6 @@ export const ROUTES = {
   mapeamentoEditar: (id: string) => `/mapeamento/${id}/editar`,
   inteligencia: "/inteligencia",
   admin: "/admin",
-  adminOrganizacoes: "/admin/organizacoes",
   adminSecretarias: "/admin/secretarias",
   adminUsuarios: "/admin/usuarios",
   adminPrompts: "/admin/prompts",

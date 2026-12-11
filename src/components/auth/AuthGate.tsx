@@ -2,12 +2,10 @@ import React from "react";
 import { RefreshCw, LogOut } from "lucide-react";
 import LoginPage from "../LoginPage";
 import PendingAccess from "../PendingAccess";
-import OrgChooser from "../OrgChooser";
 import { logoutUser } from "../../firebase";
 import { usePopiData } from "../../contexts/PopiDataContext";
-import { isGlobalAdmin } from "../../permissions";
 
-/** Porta de autenticação: loading, login, pendente, escolha de org ou erro de perfil. */
+/** Porta de autenticação: loading, login, pendente ou erro de perfil. */
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const {
     authLoading,
@@ -15,11 +13,6 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     userProfile,
     syncingCloud,
     profileError,
-    orgReady,
-    orgNeedsChoice,
-    organizacoes,
-    organizacaoAtiva,
-    trocarOrganizacao,
   } = usePopiData();
 
   if (authLoading || (currentUser && !userProfile && syncingCloud)) {
@@ -70,53 +63,6 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
             </span>
           </>
         )}
-      </div>
-    );
-  }
-
-  if (!orgReady || (syncingCloud && !organizacaoAtiva && !orgNeedsChoice)) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-50 text-slate-600 font-sans">
-        <RefreshCw className="w-8 h-8 text-blue-600 animate-spin" />
-        <span className="text-sm font-bold uppercase tracking-wider">
-          Carregando organização...
-        </span>
-      </div>
-    );
-  }
-
-  // Ativo sem vínculo: aguarda admin vincular a uma organização
-  if (!organizacaoAtiva && !orgNeedsChoice && !isGlobalAdmin(userProfile)) {
-    return <PendingAccess profile={userProfile} />;
-  }
-
-  // Admin global sem org ainda pode criar via /admin/organizacoes — mas precisa escolher se há várias
-  if (orgNeedsChoice || (!organizacaoAtiva && isGlobalAdmin(userProfile) && organizacoes.length > 1)) {
-    return (
-      <OrgChooser
-        organizacoes={organizacoes}
-        onSelect={(id) => {
-          void trocarOrganizacao(id);
-        }}
-        selecting={syncingCloud}
-      />
-    );
-  }
-
-  if (!organizacaoAtiva && isGlobalAdmin(userProfile) && organizacoes.length === 0) {
-    // Admin global sem nenhuma org: deixa entrar para criar a primeira
-    return <>{children}</>;
-  }
-
-  if (!organizacaoAtiva && isGlobalAdmin(userProfile) && organizacoes.length === 1) {
-    // Não deveria chegar aqui (resolve auto-seleciona); fallback
-    void trocarOrganizacao(organizacoes[0].id);
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-50 text-slate-600 font-sans">
-        <RefreshCw className="w-8 h-8 text-blue-600 animate-spin" />
-        <span className="text-sm font-bold uppercase tracking-wider">
-          Entrando na organização...
-        </span>
       </div>
     );
   }
