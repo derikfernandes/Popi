@@ -1,0 +1,22 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "popis",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "organizacao_id", "order": "ASCENDING" },
+        { "fieldPath": "secretaria_id", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "membros",
+      "fieldPath": "uid",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    }
+  ]
+}
