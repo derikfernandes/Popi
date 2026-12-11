@@ -76,6 +76,11 @@ import {
   clearOrgScopedLocalStorage,
 } from "../utils/orgStorage";
 import { belongsToOrganizacao } from "../utils/orgIsolation";
+import {
+  selectActiveOrganizacao,
+  shouldIncludeLegacyDocs,
+  withOrganizacaoInicialParaAdminGlobal,
+} from "../utils/orgScope";
 
 const SECRETARIAS_CACHE_KEY = secretariasMemoryCacheKey();
 const PROMPTS_CACHE_KEY = "global-prompts";
@@ -417,8 +422,10 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         setSecretarias(cachedSecs);
       }
 
-      const cloudSecs = await dedupeAsync(`load-secretarias:${org.id}`, () =>
-        loadSecretariasFromFirestore(org.id)
+      const includeLegacy = shouldIncludeLegacyDocs(profile, org.id);
+      const cloudSecs = await dedupeAsync(
+        `load-secretarias:${org.id}:${includeLegacy ? "legacy" : "org"}`,
+        () => loadSecretariasFromFirestore(org.id, { includeLegacy })
       );
       if (loadGen !== orgLoadGenRef.current) return;
       if (cloudSecs.length > 0) {
@@ -436,8 +443,8 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         ? ("all" as const)
         : membro?.secretaria_ids || [];
       const cloudPopis = await dedupeAsync(
-        `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}`,
-        () => loadPOPIsFromFirestore(popiScope, org.id)
+        `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}:${includeLegacy ? "legacy" : "org"}`,
+        () => loadPOPIsFromFirestore(popiScope, org.id, { includeLegacy })
       );
       if (loadGen !== orgLoadGenRef.current) return;
       if (cloudPopis.length > 0) {
@@ -477,9 +484,17 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         }
         orgs = loaded.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
       }
+      // Admin global não depende de vínculo nem de o documento da org inicial existir.
+      orgs = withOrganizacaoInicialParaAdminGlobal(orgs, profile);
       setOrganizacoes(orgs);
 
-      if (orgs.length === 0) {
+      const selection = selectActiveOrganizacao({
+        orgs,
+        preferredId: preferredOrgId || profile.ultima_organizacao_id,
+        profile,
+      });
+
+      if (selection.kind === "none") {
         setOrganizacaoAtiva(null);
         setMembroAtivo(null);
         setOrgNeedsChoice(false);
@@ -487,17 +502,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         return { org: null as Organizacao | null, membro: null as MembroOrganizacao | null, needsChoice: false };
       }
 
-      const preferred =
-        preferredOrgId ||
-        profile.ultima_organizacao_id ||
-        null;
-      const match = preferred
-        ? orgs.find((o) => o.id === preferred) || null
-        : orgs.length === 1
-          ? orgs[0]
-          : null;
-
-      if (!match) {
+      if (selection.kind === "choose") {
         setOrganizacaoAtiva(null);
         setMembroAtivo(null);
         setOrgNeedsChoice(true);
@@ -505,6 +510,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         return { org: null, membro: null, needsChoice: true };
       }
 
+      const match = selection.org;
       const membro =
         activeMemberships.find((m) => m.organizacao_id === match.id) || null;
       setOrganizacaoAtiva(match);

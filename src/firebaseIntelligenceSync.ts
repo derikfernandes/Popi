@@ -10,6 +10,8 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import { listOrgDocs } from "./orgQueries";
+import { shouldIncludeLegacyDocs } from "./utils/orgScope";
 import { isGlobalAdmin, isActiveUser, isOrgAdmin } from "./permissions";
 import type { MembroOrganizacao, UserProfile } from "./types";
 import type {
@@ -153,12 +155,9 @@ async function queryByOrgAndScopeKeys<T extends { id?: string; organizacao_id?: 
   const { organizacaoId, membro } = scope;
 
   if (canReadAllInOrg(profile, membro)) {
-    const q = query(
-      collection(db, collectionName),
-      where("organizacao_id", "==", organizacaoId)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as T);
+    return listOrgDocs<T>(db, collectionName, organizacaoId, {
+      includeLegacy: shouldIncludeLegacyDocs(profile, organizacaoId),
+    });
   }
 
   const allowedKeys = buildAllowedScopeKeys(secretariaIdsForQuery(profile, membro));
@@ -290,21 +289,17 @@ export async function loadIntelligenceStateFromFirestore(
       const extractionsMap: Record<string, PopiIntelligenceDoc> = {};
 
       if (canReadAllInOrg(profile, scope.membro)) {
-        const q = query(
-          collection(db, "popi_intelligence"),
-          where("organizacao_id", "==", organizacaoId)
+        const docs = await listOrgDocs<PopiIntelligenceDoc>(
+          db,
+          "popi_intelligence",
+          organizacaoId,
+          { includeLegacy: shouldIncludeLegacyDocs(profile, organizacaoId) }
         );
-        const snap = await getDocs(q);
-        snap.forEach((d) => {
-          const data = d.data() as PopiIntelligenceDoc;
-          if (
-            data?.popi_id &&
-            visibleSet.has(data.popi_id) &&
-            belongsToOrganizacao(data.organizacao_id, organizacaoId)
-          ) {
+        for (const data of docs) {
+          if (data?.popi_id && visibleSet.has(data.popi_id)) {
             extractionsMap[data.popi_id] = data;
           }
-        });
+        }
       } else {
         const secs = secretariaIdsForQuery(profile, scope.membro);
         for (let i = 0; i < secs.length; i += 10) {
