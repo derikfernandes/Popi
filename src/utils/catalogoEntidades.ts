@@ -586,12 +586,20 @@ export function pendentesPorTipo(catalogo: CatalogoPorTipo): Partial<Record<Know
   return out;
 }
 
-/** Se a entidade foi movida de tipo, a IA passa a registrar o uso no novo lugar e não recria a antiga. */
+/**
+ * Se a entidade foi movida de tipo ou fundida em outra, a IA passa a registrar o uso no novo
+ * lugar e não recria a antiga (o nome dela já virou sinônimo de quem ficou).
+ */
 export function redirecionarEntradaReclassificada(
   existente: EntidadeCatalogo,
   entrada: EntradaCatalogo
 ): EntradaCatalogo | null {
-  const destino = existente.reclassificado_para;
+  const destino =
+    existente.reclassificado_para ||
+    (existente.status_registro === "mesclado" ? existente.mesclado_em : null);
   if (!destino) return null;
   return { ...entrada, tipo: destino.tipo, id: destino.id };
 }
+
+/** Quantos redirecionamentos seguidos (fusão de quem já tinha sido fundido) a gravação acompanha. */
+export const MAX_SALTOS_DE_REDIRECIONAMENTO = 5;

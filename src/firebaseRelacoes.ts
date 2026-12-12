@@ -2,6 +2,7 @@ import {
   arrayUnion,
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   runTransaction,
@@ -10,22 +11,25 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import type { KgCrossRelationDoc, PopiIntelligenceDoc } from "./types/intelligence";
-import type { AcaoValidacao, CatalogoPorTipo } from "./types/catalogo";
+import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo } from "./types/catalogo";
 import type { MembroOrganizacao, UserProfile } from "./types";
-import type { RelacaoCatalogo } from "./types/relacao";
+import type { RefEntidade, RelacaoCatalogo } from "./types/relacao";
 import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
 import {
+  aproveitarIdsExistentes,
   camposDeValidacaoDaRelacao,
   criarRelacao,
   fundirRelacao,
   indexarCatalogo,
   montarBuscaPorChave,
+  redirecionarPontasDasRelacoes,
   relacaoDeCruzada,
   relacoesDoPopi,
   removerPopiDaRelacao,
   restringirEscopo,
 } from "./utils/relacoesCatalogo";
+import { MAX_SALTOS_DE_REDIRECIONAMENTO } from "./utils/catalogoEntidades";
 import type { GraphEdge, GraphNode } from "./types/intelligence";
 
 const SECRETARIAS_POR_CONSULTA = 10;
@@ -77,6 +81,68 @@ export async function carregarRelacoesDaOrganizacao(
     console.warn("Relações: não foi possível ler.", err);
     return [];
   }
+}
+
+/**
+ * Se uma ponta foi fundida em outra (ou movida de tipo), devolve a ponta que vale hoje.
+ * Lê só o documento da ponta; se não der para ler, mantém como está.
+ */
+async function pontaQueValeHoje(
+  organizacaoId: string,
+  ref: RefEntidade,
+  cache: Map<string, Promise<RefEntidade | null>>
+): Promise<RefEntidade | null> {
+  if (ref.tipo === "procedimento") return null;
+  const chave = `${ref.tipo}/${ref.id}`;
+  const guardada = cache.get(chave);
+  if (guardada) return guardada;
+  const tarefa = (async () => {
+    let atual: { tipo: string; id: string } = ref;
+    let nome = ref.nome;
+    let mudou = false;
+    for (let salto = 0; salto < MAX_SALTOS_DE_REDIRECIONAMENTO; salto++) {
+      let ent: EntidadeCatalogo | null = null;
+      try {
+        const snap = await getDoc(doc(db, `organizacoes/${organizacaoId}/${atual.tipo}`, atual.id));
+        ent = snap.exists() ? (snap.data() as EntidadeCatalogo) : null;
+      } catch {
+        break;
+      }
+      if (!ent) break;
+      const destino = ent.reclassificado_para || (ent.status_registro === "mesclado" ? ent.mesclado_em : null);
+      if (!destino) {
+        if (mudou) nome = ent.nome;
+        break;
+      }
+      atual = destino;
+      mudou = true;
+    }
+    return mudou ? ({ tipo: atual.tipo, id: atual.id, nome } as RefEntidade) : null;
+  })();
+  cache.set(chave, tarefa);
+  return tarefa;
+}
+
+async function redirecionarPontas(
+  organizacaoId: string,
+  relacoes: RelacaoCatalogo[],
+  agoraIso: string,
+  uid: string
+): Promise<RelacaoCatalogo[]> {
+  const cache = new Map<string, Promise<RefEntidade | null>>();
+  const resolvidas = new Map<string, RefEntidade | null>();
+  const refs = new Map<string, RefEntidade>();
+  for (const rel of relacoes) {
+    refs.set(`${rel.de.tipo}/${rel.de.id}`, rel.de);
+    refs.set(`${rel.para.tipo}/${rel.para.id}`, rel.para);
+  }
+  await Promise.all(
+    [...refs.entries()].map(async ([chave, ref]) => {
+      resolvidas.set(chave, await pontaQueValeHoje(organizacaoId, ref, cache));
+    })
+  );
+  if ([...resolvidas.values()].every((v) => v === null)) return relacoes;
+  return redirecionarPontasDasRelacoes(relacoes, (ref) => resolvidas.get(`${ref.tipo}/${ref.id}`) ?? null, agoraIso, uid);
 }
 
 type Resultado = "criada" | "atualizada" | "semMudanca";
@@ -166,7 +232,13 @@ export async function sincronizarRelacoesDoPopi(
   const agoraIso = new Date().toISOString();
   const resultado: ResultadoGravacaoRelacoes = { criadas: 0, atualizadas: 0, semMudanca: 0, falhas: 0 };
   try {
-    const novas = relacoesDoPopi({ ...intel, organizacao_id: organizacaoId }, { organizacaoId, uid, agoraIso });
+    const geradas = relacoesDoPopi({ ...intel, organizacao_id: organizacaoId }, { organizacaoId, uid, agoraIso });
+    const redirecionadas = await redirecionarPontas(organizacaoId, geradas, agoraIso, uid);
+    const resposta = await getDocs(
+      query(collection(db, caminhoRelacoes(organizacaoId)), where("secretaria_ids", "array-contains", intel.secretaria_id))
+    );
+    const existentes = resposta.docs.map((d) => d.data() as RelacaoCatalogo);
+    const novas = aproveitarIdsExistentes(redirecionadas, existentes);
     const gravado = await gravarVarias(organizacaoId, novas, uid, agoraIso);
     resultado.criadas = gravado.criadas;
     resultado.atualizadas = gravado.atualizadas;
@@ -174,12 +246,9 @@ export async function sincronizarRelacoesDoPopi(
     resultado.falhas = gravado.falhas;
 
     const idsNovos = new Set(novas.map((r) => r.id));
-    const resposta = await getDocs(
-      query(collection(db, caminhoRelacoes(organizacaoId)), where("secretaria_ids", "array-contains", intel.secretaria_id))
-    );
     for (const d of resposta.docs) {
       const existente = d.data() as RelacaoCatalogo;
-      if (idsNovos.has(existente.id) || existente.origem?.gerada_por !== "analise_popi") continue;
+      if (existente.status_registro !== "ativo" || idsNovos.has(existente.id) || existente.origem?.gerada_por !== "analise_popi") continue;
       const campos = removerPopiDaRelacao(existente, intel.popi_id, agoraIso, uid);
       if (!campos) continue;
       try {
@@ -203,6 +272,8 @@ export interface ContextoCruzadas {
   catalogo: CatalogoPorTipo;
   procedimentos: Map<string, { titulo: string }>;
   secretariaDoPopi: (popiId: string) => string | undefined;
+  /** Relações já carregadas, para reaproveitar o documento de quem foi repontada por uma fusão. */
+  relacoesExistentes?: RelacaoCatalogo[];
 }
 
 /** Registra as relações que a análise transversal encontrou entre procedimentos. */
@@ -227,7 +298,8 @@ export async function sincronizarRelacoesCruzadas(
     });
     if (rel) relacoes.push(rel);
   }
-  return gravarVarias(contexto.organizacaoId, relacoes, contexto.uid, agoraIso);
+  const aproveitadas = aproveitarIdsExistentes(relacoes, contexto.relacoesExistentes || []);
+  return gravarVarias(contexto.organizacaoId, aproveitadas, contexto.uid, agoraIso);
 }
 
 export interface PedidoValidacaoRelacao {

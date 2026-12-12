@@ -5,6 +5,8 @@ import { assembleKnowledgeGraph } from "./knowledgeGraph.ts";
 import type { POPI } from "../types";
 import { agruparCatalogoPorTipo, planejarMigracaoCatalogo } from "./catalogoEntidades.ts";
 import {
+  aproveitarIdsExistentes,
+  redirecionarPontasDasRelacoes,
   camposDeValidacaoDaRelacao,
   chaveDoGrafoDaRef,
   chaveNoDoGrafo,
@@ -447,6 +449,56 @@ check("grafo: relação entre procedimentos só aparece se todos os POPIs forem 
   assert.equal(comAmbos.edges.some((e) => e.relacao_id === rel.id), true);
   const soUm = assembleKnowledgeGraph({ visiblePopis: [popiBasico("popi-a", "x")], extractions, catalogo, relacoes: [rel], organizacaoId: "org-a" });
   assert.equal(soUm.edges.some((e) => e.relacao_id === rel.id), false);
+});
+
+check("reanálise: pontas de entidade fundida vão para quem ficou e relações iguais se juntam", () => {
+  const mk = (de: { tipo: string; id: string }, para: { tipo: string; id: string }, popi: string) =>
+    criarRelacao(
+      {
+        de: { ...de, nome: de.id } as never,
+        para: { ...para, nome: para.id } as never,
+        tipoRelacao: "UTILIZA",
+        natureza: "inferida",
+        descricao: "d",
+        justificativa: "j",
+        confianca: 0.8,
+        evidencias: [],
+        entrePopis: false,
+        popiIds: [popi],
+        secretariaIds: ["sec-1"],
+      },
+      { ...ctx, geradaPor: "analise_popi" }
+    )!;
+  const setor = { tipo: "setor", id: "financeiro--sec-1" };
+  const dup = { tipo: "sistema", id: "sei" };
+  const fica = { tipo: "sistema", id: "sistema-sei" };
+  const aDup = mk(setor, dup, "popi-1");
+  const aFica = mk(setor, fica, "popi-2");
+  const resolver = (ref: { tipo: string; id: string }) => (ref.id === "sei" ? ({ ...fica, nome: "Sistema SEI" } as never) : null);
+  const saida = redirecionarPontasDasRelacoes([aDup, aFica], resolver, agora, "u1");
+  assert.equal(saida.length, 1);
+  assert.equal(saida[0].id, aFica.id);
+  assert.deepEqual([...saida[0].popi_ids].sort(), ["popi-1", "popi-2"]);
+  const sozinha = redirecionarPontasDasRelacoes([aDup], resolver, agora, "u1");
+  assert.equal(sozinha[0].para.id, "sistema-sei");
+  assert.equal(sozinha[0].id, idRelacao(setor, "UTILIZA", fica));
+  assert.deepEqual(sozinha[0].entidades, ["setor/financeiro--sec-1", "sistema/sistema-sei"]);
+  const consigo = redirecionarPontasDasRelacoes([mk(dup, fica, "popi-1")], resolver, agora, "u1");
+  assert.equal(consigo.length, 0, "uma coisa ligada a ela mesma não é relação");
+});
+
+check("reanálise: relação repontada por fusão mantém o documento antigo, sem duplicar", () => {
+  const setor = { tipo: "setor" as const, id: "financeiro--sec-1", nome: "Financeiro" };
+  const fica = { tipo: "sistema" as const, id: "sistema-sei", nome: "Sistema SEI" };
+  const nova = criarRelacao(
+    { de: setor, para: fica, tipoRelacao: "UTILIZA", natureza: "inferida", descricao: "d", justificativa: "j", confianca: 0.8, evidencias: [], entrePopis: false, popiIds: ["popi-1"], secretariaIds: ["sec-1"] },
+    { ...ctx, geradaPor: "analise_popi" }
+  )!;
+  const antiga = { ...nova, id: "rel-id-antigo" };
+  const [aproveitada] = aproveitarIdsExistentes([nova], [antiga]);
+  assert.equal(aproveitada.id, "rel-id-antigo");
+  const [arquivada] = aproveitarIdsExistentes([nova], [{ ...antiga, status_registro: "arquivado" as const }]);
+  assert.equal(arquivada.id, nova.id);
 });
 
 console.log(`\n${ok} verificações de relações do catálogo passaram.`);

@@ -22,6 +22,7 @@ import {
   planejarEdicaoDefinicao,
   planejarGravacaoCatalogo,
   planejarReclassificacao,
+  MAX_SALTOS_DE_REDIRECIONAMENTO,
   redirecionarEntradaReclassificada,
   tipoCatalogoRestrito,
   type EntradaCatalogo,
@@ -66,8 +67,9 @@ async function gravarEntrada(
     let alvoRef = ref;
     let alvoEntrada = entrada;
     let existente = snap.exists() ? (snap.data() as EntidadeCatalogo) : null;
-    const novoLugar = existente ? redirecionarEntradaReclassificada(existente, entrada) : null;
-    if (novoLugar) {
+    for (let salto = 0; existente && salto < MAX_SALTOS_DE_REDIRECIONAMENTO; salto++) {
+      const novoLugar = redirecionarEntradaReclassificada(existente, alvoEntrada);
+      if (!novoLugar) break;
       alvoEntrada = novoLugar;
       alvoRef = doc(db, caminhoCatalogo(organizacaoId, novoLugar.tipo), novoLugar.id);
       const snapNovo = await tx.get(alvoRef);

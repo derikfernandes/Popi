@@ -601,6 +601,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             catalogo: catalogoAtual,
             procedimentos: new Map(visiblePopis.map((p) => [p.id, { titulo: p.title }])),
             secretariaDoPopi: (popiId) => popiPorId.get(popiId)?.secretaria_id,
+            relacoesExistentes: await carregarRelacoesDaOrganizacao(orgId, userProfile, membroAtivo),
           });
         } catch (err) {
           console.warn("Relações: a análise foi concluída, mas as relações entre procedimentos não foram gravadas.", err);
