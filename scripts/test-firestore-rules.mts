@@ -938,6 +938,299 @@ async function main() {
     await assertSucceeds(updateDoc(doc(db, "users/comum-e"), { active: false, secretaria_ids: [], updated_at: now }));
   });
 
+  console.log("\n== Catálogo de entidades (uma coleção por tipo dentro da organização) ==");
+
+  const entidadeBase = (
+    tipo: string,
+    id: string,
+    orgId: string,
+    secretarias: string[],
+    extra: Record<string, unknown> = {}
+  ) => ({
+    id,
+    organizacao_id: orgId,
+    tipo,
+    nome: id.toUpperCase(),
+    nome_normalizado: id,
+    sigla: null,
+    sinonimos: [],
+    sinonimos_normalizados: [],
+    definicao: "",
+    definicao_origem: null,
+    validacao: {
+      status: "pendente",
+      validado_por_uid: null,
+      validado_por_nome: null,
+      validado_em: null,
+      observacao: null,
+      origem: null,
+    },
+    status_registro: "ativo",
+    mesclado_em: null,
+    possivel_duplicata_de: null,
+    popi_ids: ["popi-1"],
+    total_popis: 1,
+    secretaria_ids: secretarias,
+    origem: { popi_id: "popi-1", criado_por: "ia" },
+    criado_em: now,
+    atualizado_em: now,
+    ultimo_uso_em: now,
+    versao_schema: 1,
+    ...extra,
+  });
+  const validadaPor = (uid: string) => ({
+    status: "validada",
+    validado_por_uid: uid,
+    validado_por_nome: uid,
+    validado_em: now,
+    observacao: null,
+    origem: "humano",
+  });
+  const caminho = (orgId: string, tipo: string, id: string) => `organizacoes/${orgId}/${tipo}/${id}`;
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adm = ctx.firestore();
+    await setDoc(doc(adm, "users/cat-ga"), profile("cat-ga", "admin"));
+    await setDoc(doc(adm, "users/cat-admin"), profile("cat-admin", "usuario"));
+    await setDoc(doc(adm, "users/cat-u1"), profile("cat-u1", "usuario", { secretarias: ["cs-1"] }));
+    await setDoc(doc(adm, "users/cat-u2"), profile("cat-u2", "usuario", { secretarias: ["cs-2"] }));
+    await setDoc(doc(adm, "users/cat-ext"), profile("cat-ext", "usuario", { secretarias: ["cs-9"] }));
+    await setDoc(doc(adm, "organizacoes/org-cat"), org("org-cat", "cat-ga"));
+    await setDoc(doc(adm, "organizacoes/org-cat2"), org("org-cat2", "cat-ga"));
+    await setDoc(doc(adm, "organizacoes/org-cat/membros/cat-admin"), membro("cat-admin", "org-cat", "admin"));
+    await setDoc(doc(adm, "organizacoes/org-cat/membros/cat-u1"), membro("cat-u1", "org-cat", "usuario", ["cs-1"]));
+    await setDoc(doc(adm, "organizacoes/org-cat/membros/cat-u2"), membro("cat-u2", "org-cat", "usuario", ["cs-2"]));
+    await setDoc(doc(adm, "organizacoes/org-cat2/membros/cat-ext"), membro("cat-ext", "org-cat2", "usuario", ["cs-9"]));
+    await setDoc(doc(adm, caminho("org-cat", "sistema", "admc")), entidadeBase("sistema", "admc", "org-cat", ["cs-1"]));
+    await setDoc(doc(adm, caminho("org-cat", "setor", "financeiro--cs-1")), entidadeBase("setor", "financeiro--cs-1", "org-cat", ["cs-1"]));
+    await setDoc(doc(adm, caminho("org-cat", "risco", "atraso--cs-1")), entidadeBase("risco", "atraso--cs-1", "org-cat", ["cs-1"]));
+    await setDoc(doc(adm, caminho("org-cat", "risco", "atraso--cs-2")), entidadeBase("risco", "atraso--cs-2", "org-cat", ["cs-2"]));
+    await setDoc(doc(adm, caminho("org-cat", "dado", "cpf--cs-1")), entidadeBase("dado", "cpf--cs-1", "org-cat", ["cs-1"]));
+    await setDoc(doc(adm, caminho("org-cat2", "sistema", "admc")), entidadeBase("sistema", "admc", "org-cat2", ["cs-9"]));
+  });
+
+  const catDb = (uid: string) => env.authenticatedContext(uid).firestore();
+
+  await check("CAT01 tipos visíveis à organização: membro de outra secretaria lê sistema e setor", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "sistema", "admc"))));
+    await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "setor", "financeiro--cs-1"))));
+  });
+  await check("CAT02 lista de sistemas da organização é aberta aos membros", async () => {
+    await assertSucceeds(getDocs(collection(catDb("cat-u2"), "organizacoes/org-cat/sistema")));
+    await assertSucceeds(getDocs(collection(catDb("cat-admin"), "organizacoes/org-cat/sistema")));
+  });
+  await check("CAT03 outra organização NÃO lê, lista, cria nem apaga no catálogo", async () => {
+    const ext = catDb("cat-ext");
+    await assertFails(getDoc(doc(ext, caminho("org-cat", "sistema", "admc"))));
+    await assertFails(getDocs(collection(ext, "organizacoes/org-cat/sistema")));
+    await assertFails(
+      setDoc(doc(ext, caminho("org-cat", "sistema", "novo")), entidadeBase("sistema", "novo", "org-cat", ["cs-9"]))
+    );
+    await assertFails(deleteDoc(doc(ext, caminho("org-cat", "sistema", "admc"))));
+    await assertSucceeds(getDoc(doc(ext, caminho("org-cat2", "sistema", "admc"))));
+  });
+  await check("CAT04 risco, controle e dado: só quem acessa a secretaria (ou admin) lê", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "risco", "atraso--cs-1"))));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "risco", "atraso--cs-1"))));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "dado", "cpf--cs-1"))));
+    await assertSucceeds(getDoc(doc(catDb("cat-admin"), caminho("org-cat", "risco", "atraso--cs-1"))));
+    await assertSucceeds(getDoc(doc(catDb("cat-ga"), caminho("org-cat", "dado", "cpf--cs-1"))));
+  });
+  await check("CAT05 listagem de risco: sem filtro por secretaria só o admin", async () => {
+    await assertFails(getDocs(collection(catDb("cat-u1"), "organizacoes/org-cat/risco")));
+    await assertSucceeds(getDocs(collection(catDb("cat-admin"), "organizacoes/org-cat/risco")));
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(catDb("cat-u1"), "organizacoes/org-cat/risco"),
+          where("secretaria_ids", "array-contains", "cs-1")
+        )
+      )
+    );
+  });
+  await check("CAT06 listagem de risco filtrada por secretaria que a pessoa NÃO acessa é negada", async () => {
+    await assertFails(
+      getDocs(
+        query(
+          collection(catDb("cat-u1"), "organizacoes/org-cat/risco"),
+          where("secretaria_ids", "array-contains", "cs-2")
+        )
+      )
+    );
+  });
+  await check("CAT07 membro cria entidade pendente da própria secretaria", async () => {
+    await assertSucceeds(
+      setDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "sei")), entidadeBase("sistema", "sei", "org-cat", ["cs-1"]))
+    );
+  });
+  await check("CAT08 criação recusada: já validada, secretaria alheia, org ou tipo trocados, id inválido", async () => {
+    const u1 = catDb("cat-u1");
+    await assertFails(
+      setDoc(
+        doc(u1, caminho("org-cat", "sistema", "v1")),
+        entidadeBase("sistema", "v1", "org-cat", ["cs-1"], { validacao: validadaPor("cat-u1") })
+      )
+    );
+    await assertFails(
+      setDoc(doc(u1, caminho("org-cat", "sistema", "v2")), entidadeBase("sistema", "v2", "org-cat", ["cs-2"]))
+    );
+    await assertFails(
+      setDoc(doc(u1, caminho("org-cat", "sistema", "v3")), entidadeBase("sistema", "v3", "org-cat2", ["cs-1"]))
+    );
+    await assertFails(
+      setDoc(doc(u1, caminho("org-cat", "sistema", "v4")), entidadeBase("setor", "v4", "org-cat", ["cs-1"]))
+    );
+    await assertFails(
+      setDoc(doc(u1, caminho("org-cat", "sistema", "id com espaco")), entidadeBase("sistema", "id com espaco", "org-cat", ["cs-1"]))
+    );
+    await assertFails(
+      setDoc(doc(u1, caminho("org-cat", "inventado", "x1")), entidadeBase("inventado", "x1", "org-cat", ["cs-1"]))
+    );
+  });
+  await check("CAT09 quem acessa a secretaria valida com o próprio nome; em nome de outro, não", async () => {
+    const u1 = catDb("cat-u1");
+    await assertFails(
+      updateDoc(doc(u1, caminho("org-cat", "sistema", "admc")), { validacao: validadaPor("cat-admin"), atualizado_em: now })
+    );
+    await assertSucceeds(
+      updateDoc(doc(u1, caminho("org-cat", "sistema", "admc")), { validacao: validadaPor("cat-u1"), atualizado_em: now })
+    );
+  });
+  await check("CAT10 membro de outra secretaria NÃO valida nem edita a definição", async () => {
+    const u2 = catDb("cat-u2");
+    await assertFails(
+      updateDoc(doc(u2, caminho("org-cat", "setor", "financeiro--cs-1")), { validacao: validadaPor("cat-u2"), atualizado_em: now })
+    );
+    await assertFails(
+      updateDoc(doc(u2, caminho("org-cat", "setor", "financeiro--cs-1")), { definicao: "texto", atualizado_em: now })
+    );
+  });
+  await check("CAT11 quem valida edita a definição, mas não o nome nem o id", async () => {
+    const u1 = catDb("cat-u1");
+    await assertSucceeds(
+      updateDoc(doc(u1, caminho("org-cat", "setor", "financeiro--cs-1")), {
+        definicao: "Cuida das contas da secretaria.",
+        definicao_origem: "humano",
+        atualizado_em: now,
+      })
+    );
+    await assertFails(
+      updateDoc(doc(u1, caminho("org-cat", "setor", "financeiro--cs-1")), { nome: "Outro nome", atualizado_em: now })
+    );
+  });
+  await check("CAT12 admin da organização valida qualquer entidade e edita o nome", async () => {
+    const adminDb = catDb("cat-admin");
+    await assertSucceeds(
+      updateDoc(doc(adminDb, caminho("org-cat", "risco", "atraso--cs-2")), { validacao: validadaPor("cat-admin"), atualizado_em: now })
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, caminho("org-cat", "sistema", "sei")), { nome: "SEI", atualizado_em: now })
+    );
+  });
+  await check("CAT13 ninguém troca id, organização ou tipo (nem o admin)", async () => {
+    const adminDb = catDb("cat-admin");
+    await assertFails(
+      updateDoc(doc(adminDb, caminho("org-cat", "sistema", "sei")), { organizacao_id: "org-cat2" })
+    );
+    await assertFails(updateDoc(doc(adminDb, caminho("org-cat", "sistema", "sei")), { tipo: "setor" }));
+    await assertFails(updateDoc(doc(adminDb, caminho("org-cat", "sistema", "sei")), { id: "outro" }));
+  });
+  await check("CAT14 registro de uso: membro acrescenta POPI, sinônimo e a própria secretaria", async () => {
+    const u2 = catDb("cat-u2");
+    await assertSucceeds(
+      updateDoc(doc(u2, caminho("org-cat", "sistema", "sei")), {
+        popi_ids: ["popi-1", "popi-2"],
+        total_popis: 2,
+        secretaria_ids: ["cs-1", "cs-2"],
+        sinonimos: ["Sistema SEI"],
+        sinonimos_normalizados: ["sei"],
+        ultimo_uso_em: now,
+        atualizado_em: now,
+      })
+    );
+  });
+  await check("CAT15 registro de uso NÃO adiciona secretaria alheia nem remove secretarias", async () => {
+    const u2 = catDb("cat-u2");
+    await assertFails(
+      updateDoc(doc(u2, caminho("org-cat", "sistema", "sei")), { secretaria_ids: ["cs-1", "cs-2", "cs-7"] })
+    );
+    await assertFails(updateDoc(doc(u2, caminho("org-cat", "sistema", "sei")), { secretaria_ids: ["cs-2"] }));
+  });
+  await check("CAT16 registro de uso NÃO muda validação nem definição", async () => {
+    const u2 = catDb("cat-u2");
+    await assertFails(
+      updateDoc(doc(u2, caminho("org-cat", "sistema", "admc")), { validacao: validadaPor("cat-u2") })
+    );
+    await assertFails(updateDoc(doc(u2, caminho("org-cat", "sistema", "admc")), { definicao: "x" }));
+  });
+  await check("CAT17 usuário de outra secretaria NÃO registra uso em risco restrito", async () => {
+    await assertFails(
+      updateDoc(doc(catDb("cat-u2"), caminho("org-cat", "risco", "atraso--cs-1")), {
+        popi_ids: ["popi-1", "popi-9"],
+        total_popis: 2,
+      })
+    );
+  });
+  await check("CAT18 procedimento: POPI aprovado nasce validado; rascunho nasce pendente", async () => {
+    const u1 = catDb("cat-u1");
+    await assertSucceeds(
+      setDoc(
+        doc(u1, caminho("org-cat", "procedimento", "popi-aprovado")),
+        entidadeBase("procedimento", "popi-aprovado", "org-cat", ["cs-1"], {
+          status_popi: "aprovado",
+          validacao: { ...validadaPor("cat-u1"), validado_por_uid: null, origem: "aprovacao_popi" },
+        })
+      )
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(u1, caminho("org-cat", "procedimento", "popi-rascunho")),
+        entidadeBase("procedimento", "popi-rascunho", "org-cat", ["cs-1"], { status_popi: "rascunho" })
+      )
+    );
+  });
+  await check("CAT19 procedimento NÃO é validado à mão: rascunho com validação é recusado", async () => {
+    const u1 = catDb("cat-u1");
+    await assertFails(
+      updateDoc(doc(u1, caminho("org-cat", "procedimento", "popi-rascunho")), { validacao: validadaPor("cat-u1") })
+    );
+    await assertFails(
+      setDoc(
+        doc(u1, caminho("org-cat", "procedimento", "popi-falso")),
+        entidadeBase("procedimento", "popi-falso", "org-cat", ["cs-1"], {
+          status_popi: "rascunho",
+          validacao: validadaPor("cat-u1"),
+        })
+      )
+    );
+  });
+  await check("CAT20 procedimento acompanha o status do POPI ao ser reanalisado", async () => {
+    await assertSucceeds(
+      updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "procedimento", "popi-rascunho")), {
+        status_popi: "aprovado",
+        validacao: { ...validadaPor("cat-u1"), validado_por_uid: null, origem: "aprovacao_popi" },
+        atualizado_em: now,
+      })
+    );
+  });
+  await check("CAT21 só admin da organização apaga", async () => {
+    await assertFails(deleteDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "sei"))));
+    await assertSucceeds(deleteDoc(doc(catDb("cat-admin"), caminho("org-cat", "sistema", "sei"))));
+  });
+  await check("CAT22 admin global acessa o catálogo de qualquer organização", async () => {
+    const ga = catDb("cat-ga");
+    await assertSucceeds(getDocs(collection(ga, "organizacoes/org-cat2/sistema")));
+    await assertSucceeds(getDocs(collection(ga, "organizacoes/org-cat/risco")));
+  });
+  await check("CAT23 sem login não lê nada do catálogo", async () => {
+    const anon = env.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anon, caminho("org-cat", "sistema", "admc"))));
+  });
+  await check("CAT24 membros da organização continuam funcionando (regra de membros intacta)", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), "organizacoes/org-cat/membros/cat-u1")));
+    await assertFails(getDoc(doc(catDb("cat-u1"), "organizacoes/org-cat/membros/cat-u2")));
+  });
+
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

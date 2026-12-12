@@ -53,6 +53,123 @@ service cloud.firestore {
         : legacyOrgId();
     }
 
+    // --- CATÁLOGO DE ENTIDADES DO INTELLIGENCE (organizacoes/{orgId}/{tipo}/{id}) ---
+    // Uma coleção por tipo, dentro da organização: o caminho já garante a separação
+    // entre organizações. Risco, controle e dado são restritos às secretarias onde aparecem.
+    function tipoCatalogoValido(tipo) {
+      return tipo in [
+        'procedimento', 'processo', 'atividade', 'setor', 'cargo', 'responsabilidade',
+        'sistema', 'documento', 'legislacao', 'dado', 'risco', 'controle', 'indicador',
+        'entrada_saida'
+      ];
+    }
+
+    function tipoCatalogoRestrito(tipo) {
+      return tipo in ['risco', 'controle', 'dado'];
+    }
+
+    // Admin da organização, ou membro com alguma das secretarias em que a entidade aparece.
+    function podeValidarEntidade(orgId, data) {
+      return isOrgAdmin(orgId)
+        || (isMember(orgId)
+            && data.secretaria_ids is list
+            && data.secretaria_ids.hasAny(member(orgId).secretaria_ids));
+    }
+
+    // Em consultas (list) o Firestore só aceita condições que ele consegue provar a partir
+    // do filtro `array-contains`; por isso testamos uma secretaria da pessoa por vez.
+    function secretariaDaPessoaNaEntidade(secs, data) {
+      return (secs.size() > 0 && secs[0] in data.secretaria_ids)
+        || (secs.size() > 1 && secs[1] in data.secretaria_ids)
+        || (secs.size() > 2 && secs[2] in data.secretaria_ids)
+        || (secs.size() > 3 && secs[3] in data.secretaria_ids)
+        || (secs.size() > 4 && secs[4] in data.secretaria_ids)
+        || (secs.size() > 5 && secs[5] in data.secretaria_ids)
+        || (secs.size() > 6 && secs[6] in data.secretaria_ids)
+        || (secs.size() > 7 && secs[7] in data.secretaria_ids)
+        || (secs.size() > 8 && secs[8] in data.secretaria_ids)
+        || (secs.size() > 9 && secs[9] in data.secretaria_ids);
+    }
+
+    function podeListarEntidade(orgId, tipo, data) {
+      return tipoCatalogoRestrito(tipo)
+        ? (isOrgAdmin(orgId)
+            || (isMember(orgId) && secretariaDaPessoaNaEntidade(member(orgId).secretaria_ids, data)))
+        : hasOrgAccess(orgId);
+    }
+
+    function podeLerEntidade(orgId, tipo, data) {
+      return hasOrgAccess(orgId)
+        && (!tipoCatalogoRestrito(tipo) || podeValidarEntidade(orgId, data));
+    }
+
+    function isValidEntidadeCatalogo(data, orgId, tipo, entId) {
+      return data.id == entId
+          && data.organizacao_id == orgId
+          && data.tipo == tipo
+          && data.nome is string && data.nome.size() > 0 && data.nome.size() <= 256
+          && data.nome_normalizado is string && data.nome_normalizado.size() <= 256
+          && data.sinonimos is list && data.sinonimos.size() <= 100
+          && data.sinonimos_normalizados is list && data.sinonimos_normalizados.size() <= 100
+          && data.definicao is string && data.definicao.size() <= 1000
+          && data.validacao is map
+          && data.validacao.status in ['pendente', 'validada', 'rejeitada']
+          && data.status_registro in ['ativo', 'arquivado', 'mesclado']
+          && data.popi_ids is list && data.popi_ids.size() <= 2000
+          && data.secretaria_ids is list
+          && data.secretaria_ids.size() > 0 && data.secretaria_ids.size() <= 50;
+    }
+
+    // Procedimento: POPI aprovado já conta como validado (derivado, não editado à mão).
+    // Demais tipos: só nasce pendente; validar ou rejeitar exige ser a própria pessoa logada.
+    function validacaoEntidadeCoerente(data, tipo) {
+      return tipo == 'procedimento'
+        ? data.validacao.status == (data.status_popi == 'aprovado' ? 'validada' : 'pendente')
+        : (data.validacao.status == 'pendente'
+           || (data.validacao.validado_por_uid is string
+               && data.validacao.validado_por_uid == request.auth.uid));
+    }
+
+    // Atualização feita por membro (não admin): só enxerga o que é da sua secretaria.
+    // Só se acrescentam secretarias que a própria pessoa acessa; nunca se removem.
+    function podeAtualizarComoMembro(orgId, tipo, alteradas, validacaoMudou) {
+      let secs = member(orgId).secretaria_ids;
+      let naEntidade = resource.data.secretaria_ids.hasAny(secs);
+      let podeLer = naEntidade || !tipoCatalogoRestrito(tipo);
+      return (tipo != 'procedimento'
+              && naEntidade
+              && !alteradas.hasAny([
+                'id', 'organizacao_id', 'tipo', 'nome', 'nome_normalizado', 'status_registro',
+                'mesclado_em', 'reclassificado_para', 'origem', 'criado_em', 'versao_schema',
+                'secretaria_ids', 'popi_ids', 'total_popis', 'sinonimos', 'sinonimos_normalizados'
+              ]))
+          || (!validacaoMudou
+              && podeLer
+              && alteradas.hasOnly([
+                'popi_ids', 'total_popis', 'secretaria_ids', 'ultimo_uso_em',
+                'sinonimos', 'sinonimos_normalizados', 'possivel_duplicata_de',
+                'atualizado_em', 'atualizado_por'
+              ])
+              && request.resource.data.secretaria_ids.hasAll(resource.data.secretaria_ids)
+              && secs.hasAll(request.resource.data.secretaria_ids.removeAll(resource.data.secretaria_ids)))
+          || (tipo == 'procedimento'
+              && podeLer
+              && alteradas.hasOnly([
+                'nome', 'nome_normalizado', 'definicao', 'validacao', 'status_popi', 'titulo',
+                'numero_relatorio', 'departamento', 'resumo', 'analisado_em', 'hash_conteudo',
+                'popi_ids', 'total_popis', 'ultimo_uso_em', 'atualizado_em', 'atualizado_por'
+              ]));
+    }
+
+    // Quem atualiza: admin (tudo), ou membro com acesso (validar/definir e registrar uso).
+    function podeAtualizarEntidade(orgId, tipo) {
+      let alteradas = request.resource.data.diff(resource.data).affectedKeys();
+      let validacaoMudou = request.resource.data.validacao != resource.data.validacao;
+      return (!validacaoMudou || validacaoEntidadeCoerente(request.resource.data, tipo))
+        && (isOrgAdmin(orgId)
+            || (isMember(orgId) && podeAtualizarComoMembro(orgId, tipo, alteradas, validacaoMudou)));
+    }
+
     // --- ORGANIZAÇÕES ---
     function orgPath(orgId) {
       return /databases/$(database)/documents/organizacoes/$(orgId);
@@ -301,6 +418,31 @@ service cloud.firestore {
           && isValidId(memberUid)
           && isValidMembro(request.resource.data, orgId, memberUid);
         allow delete: if isOrgAdmin(orgId);
+      }
+
+      // Catálogo de entidades: uma coleção por tipo (procedimento, sistema, setor...).
+      match /{tipo}/{entId} {
+        allow get: if tipoCatalogoValido(tipo)
+          && isValidId(entId)
+          && podeLerEntidade(orgId, tipo, resource.data);
+        allow list: if tipoCatalogoValido(tipo)
+          && podeListarEntidade(orgId, tipo, resource.data);
+
+        allow create: if tipoCatalogoValido(tipo)
+          && isValidId(entId)
+          && hasOrgAccess(orgId)
+          && isValidEntidadeCatalogo(request.resource.data, orgId, tipo, entId)
+          && request.resource.data.status_registro == 'ativo'
+          && validacaoEntidadeCoerente(request.resource.data, tipo)
+          && (tipo == 'procedimento' || request.resource.data.validacao.status == 'pendente')
+          && canAccessAllSecretariasIn(orgId, request.resource.data.secretaria_ids);
+
+        allow update: if tipoCatalogoValido(tipo)
+          && isValidId(entId)
+          && isValidEntidadeCatalogo(request.resource.data, orgId, tipo, entId)
+          && podeAtualizarEntidade(orgId, tipo);
+
+        allow delete: if tipoCatalogoValido(tipo) && isOrgAdmin(orgId);
       }
     }
 
