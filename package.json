@@ -15,6 +15,7 @@
     "test:org-scope": "tsx src/utils/orgScope.test.ts",
     "test:catalogo": "tsx src/utils/catalogoEntidades.test.ts",
     "catalogo:ensaio": "tsx scripts/migrate-catalogo-entidades.mts",
+    "test:entity-definitions": "tsx src/constants/entityTypeDefinitions.test.ts",
     "test:admin-global": "tsx src/utils/adminGlobal.test.ts",
     "migrate:organizacoes": "tsx scripts/migrate-organizacoes.mts"
   },
