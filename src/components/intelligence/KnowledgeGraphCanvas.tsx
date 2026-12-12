@@ -33,6 +33,8 @@ import {
   type KnowledgeEntityType,
   type ProjectedSubgraph,
 } from "../../types/intelligence";
+import { ENTITY_TYPE_SHORT_LABEL } from "../../constants/entityTypeDefinitions";
+import EntityTypeHelp from "./EntityTypeHelp";
 
 interface CanvasNode extends GraphNode {
   x?: number;
@@ -792,24 +794,37 @@ function KnowledgeGraphCanvas({
                   const meta = ENTITY_TYPE_META[cat];
                   const active = activeEntityTypes.has(cat);
                   return (
-                    <button
-                      key={cat}
-                      type="button"
-                      data-testid={`legend-chip-${cat}`}
-                      onClick={(e) => onToggleLegendCategory(cat, e.altKey || e.metaKey)}
-                      title="Clique para alternar visibilidade desta categoria"
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-                        active
-                          ? "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
-                          : "bg-white border-slate-100 text-slate-400 opacity-55 hover:opacity-90"
-                      }`}
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                      <span>{meta.label.split(" ")[0]}</span>
-                    </button>
+                    <div key={cat} className="relative group">
+                      <button
+                        type="button"
+                        data-testid={`legend-chip-${cat}`}
+                        onClick={(e) => onToggleLegendCategory(cat, e.altKey || e.metaKey)}
+                        aria-describedby={`legend-help-${cat}`}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                          active
+                            ? "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                            : "bg-white border-slate-100 text-slate-400 opacity-55 hover:opacity-90"
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <span>{ENTITY_TYPE_SHORT_LABEL[cat]}</span>
+                      </button>
+                      <div
+                        id={`legend-help-${cat}`}
+                        role="tooltip"
+                        data-testid={`legend-help-${cat}`}
+                        className="hidden group-hover:block group-focus-within:block absolute bottom-full left-0 mb-2 w-72 max-w-[80vw] z-30 bg-white border border-slate-200 shadow-lg rounded-xl p-3 space-y-1.5"
+                      >
+                        <p className="text-[11px] font-black text-slate-900">{meta.label}</p>
+                        <EntityTypeHelp type={cat} detailed />
+                        <p className="text-[10px] text-slate-400">
+                          Clique para mostrar ou esconder este tipo no grafo.
+                        </p>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
