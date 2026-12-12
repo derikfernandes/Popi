@@ -315,6 +315,69 @@ export function relacoesDoPopi(intel: PopiIntelligenceDoc, ctx: Omit<ContextoRel
   return [...saida.values()];
 }
 
+// --- Entidades fundidas ou movidas: a reanálise não recria o duplicado ------------------------
+
+/**
+ * Troca as pontas que apontam para uma entidade fundida (ou movida de tipo) pela entidade que vale
+ * hoje. `resolver` devolve a ponta nova ou null quando nada mudou. Relações que viram "uma coisa
+ * ligada a ela mesma" somem; as que passam a ser iguais se juntam.
+ */
+export function redirecionarPontasDasRelacoes(
+  relacoes: RelacaoCatalogo[],
+  resolver: (ref: RefEntidade) => RefEntidade | null,
+  agoraIso: string,
+  uid: string
+): RelacaoCatalogo[] {
+  const saida = new Map<string, RelacaoCatalogo>();
+  for (const rel of relacoes) {
+    const de = resolver(rel.de) || rel.de;
+    const para = resolver(rel.para) || rel.para;
+    if (chaveRef(de) === chaveRef(para)) continue;
+    const mudou = chaveRef(de) !== chaveRef(rel.de) || chaveRef(para) !== chaveRef(rel.para);
+    const atual: RelacaoCatalogo = mudou
+      ? {
+          ...rel,
+          id: idRelacao(de, rel.tipo_relacao, para),
+          de,
+          para,
+          entidades: [chaveRef(de), chaveRef(para)],
+          restrita: relacaoTemPontaRestrita(de, para),
+        }
+      : rel;
+    const ja = saida.get(atual.id);
+    if (!ja) {
+      saida.set(atual.id, atual);
+      continue;
+    }
+    const plano = fundirRelacao(ja, atual, agoraIso, uid);
+    if (plano.acao === "atualizar") saida.set(atual.id, { ...ja, ...plano.campos } as RelacaoCatalogo);
+  }
+  return [...saida.values()];
+}
+
+/** Identifica uma relação pelo que ela diz, e não pelo id (que não muda quando uma ponta é repontada). */
+export function chaveDaRelacaoPeloConteudo(rel: Pick<RelacaoCatalogo, "de" | "para" | "tipo_relacao">): string {
+  return `${chaveRef(rel.de)}|${rel.tipo_relacao}|${chaveRef(rel.para)}`;
+}
+
+/**
+ * Relações repontadas por uma fusão mantêm o id antigo. Quando a análise gera a mesma relação
+ * com o id novo, usa-se o documento que já existe, para não duplicar nem perder a validação.
+ */
+export function aproveitarIdsExistentes(novas: RelacaoCatalogo[], existentes: RelacaoCatalogo[]): RelacaoCatalogo[] {
+  const porConteudo = new Map<string, RelacaoCatalogo>();
+  for (const e of existentes) {
+    if (e.status_registro !== "ativo") continue;
+    const chave = chaveDaRelacaoPeloConteudo(e);
+    const atual = porConteudo.get(chave);
+    if (!atual || e.id === idRelacao(e.de, e.tipo_relacao, e.para)) porConteudo.set(chave, e);
+  }
+  return novas.map((nova) => {
+    const ja = porConteudo.get(chaveDaRelacaoPeloConteudo(nova));
+    return ja && ja.id !== nova.id ? { ...nova, id: ja.id } : nova;
+  });
+}
+
 // --- Gravação segura (nunca apaga validação nem muda as pontas) --------------------------------
 
 export type PlanoRelacao =

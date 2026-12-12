@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, ExternalLink, RefreshCw, Search } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, ExternalLink, GitMerge, RefreshCw, Search, X } from "lucide-react";
 import { usePopiData } from "../../contexts/PopiDataContext";
 import { useCatalogo } from "../../contexts/CatalogoContext";
+import type { ResultadoFusao } from "../../firebaseFusaoCore";
+import { usePopIntelligence } from "../../contexts/PopIntelligenceContext";
 import { BlocoDefinicaoEntidade, BlocoValidacaoEntidade, MudarTipoEntidade, STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
+import { DesfazerFusaoEntidade, FundirEntidade } from "./FusaoEntidadeAcoes";
 import { Link } from "../../router";
 import { ROUTES } from "../../constants/routes";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
-import type { EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/catalogo";
+import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/catalogo";
 import { contarPendentes } from "../../utils/catalogoEntidades";
 import { normalizePlainText } from "../../utils/entityNormalization";
 
@@ -19,6 +22,15 @@ const FILTROS: Array<{ id: FiltroStatus; rotulo: string }> = [
   { id: "rejeitada", rotulo: "Rejeitadas" },
   { id: "duplicata", rotulo: "Possíveis duplicatas" },
 ];
+
+/** O aviso some quando a entidade apontada já foi fundida, arquivada ou movida. */
+function duplicataAindaValeAviso(entidade: EntidadeCatalogo, catalogo: CatalogoPorTipo): boolean {
+  const alvo = entidade.possivel_duplicata_de;
+  if (!alvo) return false;
+  const doTipo = catalogo[(alvo.tipo || entidade.tipo) as KnowledgeEntityType] || [];
+  const encontrada = doTipo.find((e) => e.id === alvo.id);
+  return !encontrada || encontrada.status_registro === "ativo";
+}
 
 function textoDoTipo(tipo: KnowledgeEntityType): string {
   return tipo === "entrada_saida" ? "Entradas e saídas" : ENTITY_TYPE_META[tipo].pluralLabel;
@@ -37,13 +49,18 @@ export default function CatalogoEntidadesPanel() {
     erro,
     limparErro,
     descartarDuplicata,
+    desfazerFusao,
   } = useCatalogo();
+  const { recarregarRelacoes } = usePopIntelligence();
 
   const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>("procedimento");
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<FiltroStatus>("todas");
   const [abertas, setAbertas] = useState<Record<string, boolean>>({});
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
+  const [sugestoes, setSugestoes] = useState<Record<string, string>>({});
+  const [ultimaFusao, setUltimaFusao] = useState<{ registro: EntidadeCatalogo; fica: EntidadeCatalogo } | null>(null);
+  const [mensagemFusao, setMensagemFusao] = useState<{ tom: "ok" | "erro"; texto: string } | null>(null);
 
   const popisPorId = useMemo(() => new Map(visiblePopis.map((p) => [p.id, p])), [visiblePopis]);
   const secretariasPorId = useMemo(() => new Map(formSecretarias.map((s) => [s.id, s.name])), [formSecretarias]);
@@ -54,7 +71,7 @@ export default function CatalogoEntidadesPanel() {
       (e) =>
         e.status_registro === "ativo" &&
         (filtro === "todas" ||
-          (filtro === "duplicata" ? !!e.possivel_duplicata_de : (e.validacao?.status || "pendente") === filtro))
+          (filtro === "duplicata" ? duplicataAindaValeAviso(e, catalogo) : (e.validacao?.status || "pendente") === filtro))
     );
     if (!termo) return lista;
     return lista.filter((e) =>
@@ -80,13 +97,25 @@ export default function CatalogoEntidadesPanel() {
       return proximo;
     });
 
+  const desfazerUltimaFusao = async () => {
+    if (!ultimaFusao) return;
+    const resultado = await desfazerFusao(ultimaFusao.registro);
+    if (resultado.ok === false) {
+      setMensagemFusao({ tom: "erro", texto: resultado.motivo });
+      return;
+    }
+    setUltimaFusao(null);
+    setMensagemFusao({ tom: "ok", texto: `Fusão desfeita: "${resultado.restaurado.nome}" voltou a existir separada.` });
+    await recarregarRelacoes();
+  };
+
   const validarEscolhidas = async () => {
     const ok = await validar(escolhidas, "validar");
     if (ok) setMarcadas(new Set());
   };
 
   const total = useMemo(
-    () => KNOWLEDGE_ENTITY_TYPES.reduce((acc, t) => acc + catalogo[t].length, 0),
+    () => KNOWLEDGE_ENTITY_TYPES.reduce((acc, t) => acc + catalogo[t].filter((e) => e.status_registro === "ativo").length, 0),
     [catalogo]
   );
 
@@ -96,7 +125,7 @@ export default function CatalogoEntidadesPanel() {
         <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 px-2 mb-2">Tipos</p>
         <ul className="flex lg:flex-col gap-1 overflow-x-auto">
           {KNOWLEDGE_ENTITY_TYPES.map((tipo) => {
-            const lista = catalogo[tipo];
+            const lista = catalogo[tipo].filter((e) => e.status_registro === "ativo");
             const pendentes = contarPendentes(lista);
             const ativo = tipo === tipoAtivo;
             return (
@@ -216,6 +245,51 @@ export default function CatalogoEntidadesPanel() {
           </div>
         )}
 
+        {ultimaFusao && (
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2"
+            data-testid="catalogo-fusao-feita"
+          >
+            <span className="text-xs text-amber-950">
+              <span className="font-bold">Fusão feita.</span> "{ultimaFusao.registro.nome}" agora é um nome de "{ultimaFusao.fica.nome}".
+            </span>
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => void desfazerUltimaFusao()}
+              data-testid="catalogo-desfazer-ultima-fusao"
+              className="text-[11px] font-bold text-amber-950 underline cursor-pointer disabled:opacity-50"
+            >
+              Desfazer
+            </button>
+            <button
+              type="button"
+              aria-label="Fechar aviso"
+              onClick={() => setUltimaFusao(null)}
+              className="ml-auto text-amber-900 hover:text-amber-950 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {mensagemFusao && (
+          <p
+            className={`text-xs rounded-lg border px-3 py-2 ${
+              mensagemFusao.tom === "ok"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+            role={mensagemFusao.tom === "erro" ? "alert" : "status"}
+            data-testid="catalogo-fusao-mensagem"
+          >
+            {mensagemFusao.texto}{" "}
+            <button type="button" onClick={() => setMensagemFusao(null)} className="font-bold underline cursor-pointer">
+              Fechar
+            </button>
+          </p>
+        )}
+
         {erro && !escolhidas.length && (
           <p className="text-xs rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2" role="alert">
             {erro}{" "}
@@ -260,9 +334,21 @@ export default function CatalogoEntidadesPanel() {
               }
               popisPorId={popisPorId}
               secretariasPorId={secretariasPorId}
+              duplicataValida={duplicataAindaValeAviso(ent, catalogo)}
               onDescartarDuplicata={
                 ent.possivel_duplicata_de && podeValidar(ent) ? () => void descartarDuplicata(ent) : undefined
               }
+              sugestaoDeFusao={sugestoes[chave(ent)] || null}
+              onSugerirFusao={() => {
+                setSugestoes((prev) => ({ ...prev, [chave(ent)]: ent.possivel_duplicata_de?.id || "" }));
+                setAbertas((prev) => ({ ...prev, [chave(ent)]: true }));
+              }}
+              onFundiu={(resultado) => {
+                setMensagemFusao(null);
+                setUltimaFusao({ registro: resultado.duplicado, fica: resultado.fica });
+                void recarregarRelacoes();
+              }}
+              onDesfez={() => void recarregarRelacoes()}
               ocupado={ocupado}
             />
           ))}
@@ -281,6 +367,11 @@ interface CartaoEntidadeProps {
   popisPorId: Map<string, { id: string; title: string; report_number: string }>;
   secretariasPorId: Map<string, string>;
   onDescartarDuplicata?: () => void;
+  duplicataValida: boolean;
+  sugestaoDeFusao: string | null;
+  onSugerirFusao: () => void;
+  onFundiu: (resultado: Extract<ResultadoFusao, { ok: true }>) => void;
+  onDesfez: () => void;
   ocupado: boolean;
 }
 
@@ -293,8 +384,16 @@ function CartaoEntidade({
   popisPorId,
   secretariasPorId,
   onDescartarDuplicata,
+  duplicataValida,
+  sugestaoDeFusao,
+  onSugerirFusao,
+  onFundiu,
+  onDesfez,
   ocupado,
 }: CartaoEntidadeProps) {
+  const { candidatosParaFundir } = useCatalogo();
+  const podeFundirComSugerida =
+    !!entidade.possivel_duplicata_de && candidatosParaFundir(entidade).some((c) => c.id === entidade.possivel_duplicata_de?.id);
   const visual = STATUS_VISUAL[entidade.validacao?.status || "pendente"];
   const Icone = visual.Icone;
   const popisVisiveis = entidade.popi_ids.map((id) => popisPorId.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
@@ -332,7 +431,7 @@ function CartaoEntidade({
         </span>
       </div>
 
-      {entidade.possivel_duplicata_de && (
+      {entidade.possivel_duplicata_de && duplicataValida && (
         <div
           className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5"
           data-testid={`catalogo-duplicata-${entidade.tipo}-${entidade.id}`}
@@ -342,6 +441,18 @@ function CartaoEntidade({
             {entidade.possivel_duplicata_de.motivo ||
               `Pode ser a mesma coisa que "${entidade.possivel_duplicata_de.nome || entidade.possivel_duplicata_de.id}".`}
           </p>
+          {podeFundirComSugerida && (
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={onSugerirFusao}
+              data-testid={`catalogo-fundir-sugerida-${entidade.tipo}-${entidade.id}`}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-950 underline cursor-pointer disabled:opacity-50"
+            >
+              <GitMerge className="w-3 h-3" />
+              Fundir
+            </button>
+          )}
           {onDescartarDuplicata && (
             <button
               type="button"
@@ -372,6 +483,8 @@ function CartaoEntidade({
         <div className="mt-2 space-y-3">
           <BlocoValidacaoEntidade entidade={entidade} />
           <MudarTipoEntidade entidade={entidade} />
+          <FundirEntidade entidade={entidade} sugestaoId={sugestaoDeFusao} aoFundir={onFundiu} />
+          <DesfazerFusaoEntidade entidade={entidade} aoDesfazer={onDesfez} />
           {secretarias.length > 0 && (
             <p className="text-[11px] text-slate-500">Secretarias: {secretarias.join(", ")}</p>
           )}

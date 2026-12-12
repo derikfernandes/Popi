@@ -133,6 +133,8 @@
         "reclassificado_para": { "type": "object", "description": "Quando o admin muda o tipo: aponta para a nova entidade." },
         "reclassificado_de": { "type": "object", "description": "Na nova entidade: de onde ela veio." },
         "status_registro": { "type": "string", "enum": ["ativo", "arquivado", "mesclado"] },
+        "mesclado_em": { "type": ["object", "null"], "description": "Quando a entidade foi fundida em outra: {tipo, id} de quem ficou. O documento continua existindo, só que como 'mesclado'." },
+        "fusao": { "type": ["object", "null"], "description": "Só no documento fundido: o diário da fusão (quem fez, quando, o que a entidade que ficou ganhou e o que aconteceu com cada relação), usado para desfazer." },
         "popi_ids": { "type": "array", "items": { "type": "string" } },
         "total_popis": { "type": "integer" },
         "secretaria_ids": { "type": "array", "items": { "type": "string" } },
@@ -143,7 +145,7 @@
     },
     "RelacaoCatalogo": {
       "title": "RelacaoCatalogo",
-      "description": "Relação entre duas entidades do catálogo da organização. As pontas guardam o id estável da entidade; 'mesclado_em' fica pronto para uma fusão futura de duplicatas (ainda não usada).",
+      "description": "Relação entre duas entidades do catálogo da organização. As pontas guardam o id estável da entidade; 'mesclado_em' marca a relação que foi unida a outra na fusão de entidades duplicatas.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -163,7 +165,7 @@
         "secretaria_ids": { "type": "array", "items": { "type": "string" } },
         "validacao": { "type": "object", "description": "status (pendente, validada, rejeitada), quem validou, quando e o motivo." },
         "status_registro": { "type": "string", "enum": ["ativo", "arquivado", "mesclado"] },
-        "mesclado_em": { "type": ["object", "null"], "description": "Quando duas relações virarem uma só (fusão futura)." },
+        "mesclado_em": { "type": ["object", "null"], "description": "Quando duas relações viram uma só numa fusão de entidades: aponta para a que ficou." },
         "origem": { "type": "object" },
         "criado_em": { "type": "string", "format": "date-time" },
         "atualizado_em": { "type": "string", "format": "date-time" },
@@ -277,7 +279,7 @@
     },
     "/kg_entity_resolutions/{resolutionId}": {
       "schema": "KgEntityResolutionDoc",
-      "description": "Formato antigo, aposentado: o app não lê nem grava mais. As equivalências agora são sinônimos das entidades do catálogo. Os dados antigos só saem depois do ok do Dérik."
+      "description": "Formato antigo, aposentado e bloqueado pelas regras (ninguém lê nem grava). As equivalências agora são sinônimos das entidades do catálogo e as fusões ficam no próprio catálogo."
     },
     "/kg_cross_relations/{relationId}": {
       "schema": "KgCrossRelationDoc",

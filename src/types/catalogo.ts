@@ -16,6 +16,50 @@ export interface ValidacaoEntidade {
 
 export type StatusRegistroEntidade = "ativo" | "arquivado" | "mesclado";
 
+/** Ponta de uma ligação como foi gravada (tipo, id estável e nome para leitura). */
+export interface PontaDaFusao {
+  tipo: TipoCatalogo;
+  id: string;
+  nome: string;
+}
+
+/**
+ * O que aconteceu com cada relação que citava o documento duplicado. Fica no próprio duplicado,
+ * junto com o ponteiro "mesclado em", e é o que permite desfazer a fusão.
+ *  - repontada: a relação ficou onde estava e agora aponta para a entidade que ficou;
+ *  - arquivada: ligava as duas entidades que foram fundidas, então deixou de fazer sentido;
+ *  - absorvida: já existia uma relação igual na entidade que ficou; as duas viraram uma só
+ *    (a absorvida guarda `mesclado_em` apontando para a que ficou).
+ */
+export type PassoFusaoRelacao =
+  | { acao: "repontada"; id: string; de: PontaDaFusao; para: PontaDaFusao }
+  | { acao: "arquivada"; id: string }
+  | {
+      acao: "absorvida";
+      id: string;
+      mantida: string;
+      /** Como estavam os POPIs e secretarias da relação mantida antes de receber os da absorvida. */
+      mantida_antes: { popi_ids: string[]; secretaria_ids: string[] };
+      /** Só quando a mantida é a que estava no duplicado: as pontas que ela tinha. */
+      mantida_pontas_antes?: { de: PontaDaFusao; para: PontaDaFusao };
+    };
+
+/** Registro de uma fusão, guardado no documento do duplicado. */
+export interface FusaoDaEntidade {
+  versao: number;
+  feita_em: string;
+  feita_por_uid: string;
+  feita_por_nome: string | null;
+  /** Para quem o duplicado foi (o documento que ficou). */
+  fica: PontaDaFusao;
+  /** O que o documento que ficou ganhou, para tirar de volta se a fusão for desfeita. */
+  sinonimos_adicionados: string[];
+  sinonimos_normalizados_adicionados: string[];
+  popis_adicionados: string[];
+  secretarias_adicionadas: string[];
+  relacoes: PassoFusaoRelacao[];
+}
+
 export interface EntidadeCatalogo {
   id: string;
   organizacao_id: string;
@@ -30,6 +74,8 @@ export interface EntidadeCatalogo {
   status_registro: StatusRegistroEntidade;
   mesclado_em: { tipo: TipoCatalogo; id: string } | null;
   possivel_duplicata_de: { id: string; motivo: string; tipo?: TipoCatalogo; nome?: string } | null;
+  /** Só em documento duplicado já fundido (`status_registro: "mesclado"`): como desfazer. */
+  fusao?: FusaoDaEntidade | null;
   /** Quando o admin muda o tipo: a entidade antiga fica arquivada apontando para a nova. */
   reclassificado_para?: { tipo: TipoCatalogo; id: string } | null;
   reclassificado_de?: { tipo: TipoCatalogo; id: string } | null;
@@ -61,3 +107,4 @@ export type AcaoValidacao = "validar" | "rejeitar" | "pendente";
 export type CatalogoPorTipo = Record<TipoCatalogo, EntidadeCatalogo[]>;
 
 export const VERSAO_SCHEMA_CATALOGO = 1;
+export const VERSAO_FUSAO = 1;

@@ -3,12 +3,17 @@ import { usePopiData } from "./PopiDataContext";
 import {
   atualizarValidacaoDeEntidades,
   carregarCatalogoDaOrganizacao,
+  desfazerFusao as desfazerFusaoNoCatalogo,
   descartarPossivelDuplicata,
+  fundirEntidades as fundirEntidadesNoCatalogo,
   guardarCatalogoEmCache,
+  previaFusao as previaFusaoNoCatalogo,
   reclassificarEntidade,
   salvarDefinicaoDaEntidade,
 } from "../firebaseCatalogo";
+import type { ResultadoDesfazer, ResultadoFusao, ResultadoPrevia } from "../firebaseFusaoCore";
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo } from "../types/catalogo";
+import { candidatosParaFundir, podeDesfazerFusao } from "../utils/fusaoEntidades";
 import { KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../types/intelligence";
 import {
   emptyCatalogoPorTipo,
@@ -32,6 +37,13 @@ interface CatalogoContextValue {
   salvarDefinicao: (entidade: EntidadeCatalogo, texto: string, validarJunto: boolean) => Promise<boolean>;
   mudarTipo: (entidade: EntidadeCatalogo, novoTipo: KnowledgeEntityType) => Promise<boolean>;
   descartarDuplicata: (entidade: EntidadeCatalogo) => Promise<boolean>;
+  /** Entidades do mesmo tipo com que esta pode ser fundida por quem está logado. */
+  candidatosParaFundir: (entidade: EntidadeCatalogo) => EntidadeCatalogo[];
+  previaFusao: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => Promise<ResultadoPrevia>;
+  fundir: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => Promise<ResultadoFusao>;
+  /** Registros fundidos nesta entidade que a pessoa ainda pode desfazer. */
+  fusoesQuePodeDesfazer: (fica: EntidadeCatalogo) => EntidadeCatalogo[];
+  desfazerFusao: (registro: EntidadeCatalogo) => Promise<ResultadoDesfazer>;
 }
 
 const CatalogoContext = createContext<CatalogoContextValue | null>(null);
@@ -52,7 +64,7 @@ function substituir(catalogo: CatalogoPorTipo, alvo: EntidadeCatalogo, campos: R
 }
 
 export function CatalogoProvider({ children }: { children: React.ReactNode }) {
-  const { organizacaoAtiva, userProfile, membroAtivo } = usePopiData();
+  const { organizacaoAtiva, userProfile, membroAtivo, visiblePopis } = usePopiData();
   const organizacaoId = organizacaoAtiva?.id || null;
 
   const [catalogo, setCatalogo] = useState<CatalogoPorTipo>(emptyCatalogoPorTipo);
@@ -172,6 +184,93 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
 
   const pendentes = useMemo(() => pendentesPorTipo(catalogo), [catalogo]);
 
+  const candidatos = useCallback(
+    (entidade: EntidadeCatalogo) =>
+      candidatosParaFundir(
+        userProfile,
+        membroAtivo,
+        entidade,
+        (catalogo[entidade.tipo] || []).filter((e) => e.status_registro === "ativo")
+      ),
+    [userProfile, membroAtivo, catalogo]
+  );
+
+  const pedidoDeFusao = useCallback(
+    (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => ({
+      organizacaoId: organizacaoId || "",
+      perfil: userProfile,
+      membro: membroAtivo,
+      tipo: fica.tipo,
+      ficaId: fica.id,
+      duplicadoId: duplicado.id,
+      quem,
+    }),
+    [organizacaoId, userProfile, membroAtivo, quem]
+  );
+
+  const previaFusao = useCallback(
+    (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => previaFusaoNoCatalogo(pedidoDeFusao(fica, duplicado)),
+    [pedidoDeFusao]
+  );
+
+  const fundir = useCallback(
+    async (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo): Promise<ResultadoFusao> => {
+      setOcupado(true);
+      setErro(null);
+      try {
+        const resultado = await fundirEntidadesNoCatalogo(pedidoDeFusao(fica, duplicado));
+        if (resultado.ok) await recarregar({ silencioso: true });
+        return resultado;
+      } catch (err) {
+        console.warn("Catálogo: não foi possível fundir.", err);
+        return { ok: false, motivo: mensagemDeErro(err) };
+      } finally {
+        setOcupado(false);
+      }
+    },
+    [pedidoDeFusao, recarregar]
+  );
+
+  const fusoesQuePodeDesfazer = useCallback(
+    (fica: EntidadeCatalogo) =>
+      (catalogo[fica.tipo] || []).filter(
+        (e) =>
+          e.status_registro === "mesclado" &&
+          e.mesclado_em?.id === fica.id &&
+          !!e.fusao &&
+          podeDesfazerFusao(userProfile, membroAtivo, e, fica).ok
+      ),
+    [catalogo, userProfile, membroAtivo]
+  );
+
+  const popiParaSecretaria = useMemo(() => new Map(visiblePopis.map((p) => [p.id, p.secretaria_id])), [visiblePopis]);
+
+  const desfazerFusao = useCallback(
+    async (registro: EntidadeCatalogo): Promise<ResultadoDesfazer> => {
+      setOcupado(true);
+      setErro(null);
+      try {
+        const resultado = await desfazerFusaoNoCatalogo({
+          organizacaoId: organizacaoId || "",
+          perfil: userProfile,
+          membro: membroAtivo,
+          tipo: registro.tipo,
+          duplicadoId: registro.id,
+          quem,
+          secretariaDoPopi: (popiId) => popiParaSecretaria.get(popiId),
+        });
+        if (resultado.ok) await recarregar({ silencioso: true });
+        return resultado;
+      } catch (err) {
+        console.warn("Catálogo: não foi possível desfazer a fusão.", err);
+        return { ok: false, motivo: mensagemDeErro(err) };
+      } finally {
+        setOcupado(false);
+      }
+    },
+    [organizacaoId, userProfile, membroAtivo, quem, popiParaSecretaria, recarregar]
+  );
+
   const valor = useMemo<CatalogoContextValue>(
     () => ({
       catalogo,
@@ -188,8 +287,32 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       salvarDefinicao,
       mudarTipo,
       descartarDuplicata,
+      candidatosParaFundir: candidatos,
+      previaFusao,
+      fundir,
+      fusoesQuePodeDesfazer,
+      desfazerFusao,
     }),
-    [catalogo, carregando, tiposComFalha, pendentes, ehAdmin, ocupado, erro, recarregar, podeValidar, validar, salvarDefinicao, mudarTipo, descartarDuplicata]
+    [
+      catalogo,
+      carregando,
+      tiposComFalha,
+      pendentes,
+      ehAdmin,
+      ocupado,
+      erro,
+      recarregar,
+      podeValidar,
+      validar,
+      salvarDefinicao,
+      mudarTipo,
+      descartarDuplicata,
+      candidatos,
+      previaFusao,
+      fundir,
+      fusoesQuePodeDesfazer,
+      desfazerFusao,
+    ]
   );
 
   return <CatalogoContext.Provider value={valor}>{children}</CatalogoContext.Provider>;

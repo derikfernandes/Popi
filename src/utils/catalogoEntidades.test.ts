@@ -329,6 +329,15 @@ check("depois de mudar o tipo, a IA registra o uso no novo lugar", () => {
   assert.equal(redirecionarEntradaReclassificada(sistema, entrada), null);
 });
 
+check("depois de fundir duas entidades, a IA registra o uso em quem ficou e não recria o duplicado", () => {
+  const fica = entidadeDoCatalogo("sistema", "Sistema SEI");
+  const dup = { ...entidadeDoCatalogo("sistema", "SEI"), status_registro: "mesclado" as const, mesclado_em: { tipo: fica.tipo, id: fica.id } };
+  const entrada = entradasDoPopi(intel({ entities: [entidade("SEI", "sistema")] })).find((e) => e.tipo === "sistema")!;
+  const alvo = redirecionarEntradaReclassificada(dup, entrada);
+  assert.deepEqual([alvo?.tipo, alvo?.id], ["sistema", fica.id]);
+  assert.equal(redirecionarEntradaReclassificada({ ...dup, status_registro: "ativo", mesclado_em: null }, entrada), null);
+});
+
 check("o nó do grafo encontra a entidade do catálogo (por nome, apelido ou POPI) e conta pendentes por tipo", () => {
   const sei = entidadeDoCatalogo("sistema", "SEI");
   const outroSetor = entidadeDoCatalogo("setor", "Financeiro", "sec-2");
