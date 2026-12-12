@@ -141,6 +141,36 @@
       },
       "required": ["id", "organizacao_id", "tipo", "nome", "nome_normalizado", "validacao", "popi_ids", "secretaria_ids"]
     },
+    "RelacaoCatalogo": {
+      "title": "RelacaoCatalogo",
+      "description": "Relação entre duas entidades do catálogo da organização. As pontas guardam o id estável da entidade; 'mesclado_em' fica pronto para uma fusão futura de duplicatas (ainda não usada).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "organizacao_id": { "type": "string" },
+        "de": { "type": "object", "description": "Ponta de origem: tipo, id e nome da entidade." },
+        "para": { "type": "object", "description": "Ponta de destino: tipo, id e nome da entidade." },
+        "entidades": { "type": "array", "items": { "type": "string" }, "description": "'tipo/id' das duas pontas, para listar as relações de uma entidade." },
+        "tipo_relacao": { "type": "string" },
+        "natureza": { "type": "string", "enum": ["documentada", "inferida"] },
+        "descricao": { "type": "string" },
+        "justificativa": { "type": "string" },
+        "confianca": { "type": "number" },
+        "evidencias": { "type": "array", "items": { "type": "object" } },
+        "entre_popis": { "type": "boolean" },
+        "restrita": { "type": "boolean", "description": "Alguma ponta é risco, controle ou dado: só as secretarias onde aparece enxergam." },
+        "popi_ids": { "type": "array", "items": { "type": "string" } },
+        "secretaria_ids": { "type": "array", "items": { "type": "string" } },
+        "validacao": { "type": "object", "description": "status (pendente, validada, rejeitada), quem validou, quando e o motivo." },
+        "status_registro": { "type": "string", "enum": ["ativo", "arquivado", "mesclado"] },
+        "mesclado_em": { "type": ["object", "null"], "description": "Quando duas relações virarem uma só (fusão futura)." },
+        "origem": { "type": "object" },
+        "criado_em": { "type": "string", "format": "date-time" },
+        "atualizado_em": { "type": "string", "format": "date-time" },
+        "versao_schema": { "type": "integer" }
+      },
+      "required": ["id", "organizacao_id", "de", "para", "entidades", "tipo_relacao", "validacao", "popi_ids", "secretaria_ids"]
+    },
     "CustomPrompts": {
       "title": "CustomPrompts",
       "description": "Prompts customizados de IA por tipo.",
@@ -237,13 +267,17 @@
       "schema": "EntidadeCatalogo",
       "description": "Catálogo da organização: entrada_saida. Visível para toda a organização."
     },
+    "/organizacoes/{orgId}/relacao/{relacaoId}": {
+      "schema": "RelacaoCatalogo",
+      "description": "Relações entre entidades do catálogo da organização. Relação com risco, controle ou dado só aparece para as secretarias onde essa entidade aparece e para o admin da organização."
+    },
     "/popi_intelligence/{popiId}": {
       "schema": "PopiIntelligenceDoc",
       "description": "Entidades, relacionamentos documentados/inferidos e hash de versão extraídos por POPI."
     },
     "/kg_entity_resolutions/{resolutionId}": {
       "schema": "KgEntityResolutionDoc",
-      "description": "Resoluções semânticas de entidades equivalentes entre múltiplos POPIs."
+      "description": "Formato antigo, aposentado: o app não lê nem grava mais. As equivalências agora são sinônimos das entidades do catálogo. Os dados antigos só saem depois do ok do Dérik."
     },
     "/kg_cross_relations/{relationId}": {
       "schema": "KgCrossRelationDoc",
