@@ -183,6 +183,111 @@ service cloud.firestore {
             || (isMember(orgId) && podeAtualizarComoMembro(orgId, tipo, alteradas, validacaoMudou)));
     }
 
+    // --- RELAÇÕES ENTRE ENTIDADES (organizacoes/{orgId}/relacao/{id}) ---
+    // Uma coleção por organização. A relação aponta para as entidades pelo id estável
+    // (tipo + id). Quem lê: admin da organização ou membro de alguma secretaria da relação.
+    // Relação com risco, controle ou dado só carrega as secretarias onde essa entidade aparece.
+    function refRelacaoValida(ref) {
+      return ref is map
+          && ref.keys().hasOnly(['tipo', 'id', 'nome'])
+          && tipoCatalogoValido(ref.tipo)
+          && isValidId(ref.id)
+          && ref.nome is string && ref.nome.size() <= 256;
+    }
+
+    function isValidRelacao(data, orgId, relId) {
+      let de = data.de;
+      let para = data.para;
+      return data.id == relId
+          && data.organizacao_id == orgId
+          && refRelacaoValida(de)
+          && refRelacaoValida(para)
+          && (de.tipo != para.tipo || de.id != para.id)
+          && data.entidades == [de.tipo + '/' + de.id, para.tipo + '/' + para.id]
+          && data.tipo_relacao is string && data.tipo_relacao.size() > 0 && data.tipo_relacao.size() <= 40
+          && data.natureza in ['documentada', 'inferida']
+          && data.descricao is string && data.descricao.size() <= 600
+          && data.justificativa is string && data.justificativa.size() <= 600
+          && data.confianca is number && data.confianca >= 0 && data.confianca <= 1
+          && data.evidencias is list && data.evidencias.size() <= 8
+          && data.entre_popis is bool
+          && data.restrita == (tipoCatalogoRestrito(de.tipo) || tipoCatalogoRestrito(para.tipo))
+          && data.popi_ids is list && data.popi_ids.size() <= 500
+          && data.secretaria_ids is list
+          && data.secretaria_ids.size() > 0 && data.secretaria_ids.size() <= 50
+          && validacaoEntidadeBemFormada(data.validacao)
+          && data.status_registro in ['ativo', 'arquivado', 'mesclado']
+          && (data.mesclado_em == null
+              || (data.mesclado_em is map && data.mesclado_em.keys().hasOnly(['id']) && isValidId(data.mesclado_em.id)));
+    }
+
+    function validacaoRelacaoCoerente(data) {
+      return data.validacao.status == 'pendente'
+          || (data.validacao.validado_por_uid is string
+              && data.validacao.validado_por_uid == request.auth.uid);
+    }
+
+    // Ponta restrita: a relação só pode citar secretarias em que a própria entidade aparece.
+    function pontaRelacaoRespeitaSecretarias(orgId, ref, secs) {
+      let caminhoPonta = /databases/$(database)/documents/organizacoes/$(orgId)/$(ref.tipo)/$(ref.id);
+      return !tipoCatalogoRestrito(ref.tipo)
+          || (exists(caminhoPonta) && get(caminhoPonta).data.secretaria_ids.hasAll(secs));
+    }
+
+    function relacaoRespeitaSecretariasDasPontas(orgId, data) {
+      return pontaRelacaoRespeitaSecretarias(orgId, data.de, data.secretaria_ids)
+          && pontaRelacaoRespeitaSecretarias(orgId, data.para, data.secretaria_ids);
+    }
+
+    // Admin grava para qualquer secretaria; membro só para as que ele acessa.
+    function podeGravarRelacaoEm(orgId, secs) {
+      return isGlobalAdmin()
+          || (isMember(orgId)
+              && (member(orgId).role == 'admin' || member(orgId).secretaria_ids.hasAll(secs)));
+    }
+
+    function podeLerRelacao(orgId, data) {
+      return isOrgAdmin(orgId)
+          || (isMember(orgId)
+              && data.secretaria_ids is list
+              && data.secretaria_ids.hasAny(member(orgId).secretaria_ids));
+    }
+
+    function podeListarRelacao(orgId, data) {
+      return isOrgAdmin(orgId)
+          || (isMember(orgId) && secretariaDaPessoaNaEntidade(member(orgId).secretaria_ids, data));
+    }
+
+    // Atualização por membro (não admin). Quem já enxerga a relação pode validar e somar uso.
+    // Quem ainda não enxerga (outra secretaria citando a mesma relação) só soma POPI e a própria secretaria.
+    function podeAtualizarRelacaoComoMembro(orgId, alteradas, validacaoMudou) {
+      let secs = member(orgId).secretaria_ids;
+      let novas = request.resource.data.secretaria_ids;
+      let antigas = resource.data.secretaria_ids;
+      return resource.data.status_registro == 'ativo'
+          && !alteradas.hasAny(['de', 'para', 'entidades', 'status_registro', 'mesclado_em'])
+          && novas.hasAll(antigas)
+          && secs.hasAll(novas.removeAll(antigas))
+          && (antigas.hasAny(secs)
+              || (!resource.data.restrita
+                  && !validacaoMudou
+                  && alteradas.hasOnly([
+                    'popi_ids', 'secretaria_ids', 'ultima_analise_em', 'atualizado_em', 'atualizado_por'
+                  ])))
+          && (!alteradas.hasAny(['secretaria_ids'])
+              || relacaoRespeitaSecretariasDasPontas(orgId, request.resource.data));
+    }
+
+    function podeAtualizarRelacao(orgId) {
+      let alteradas = request.resource.data.diff(resource.data).affectedKeys();
+      let validacaoMudou = request.resource.data.validacao != resource.data.validacao;
+      return (!validacaoMudou || validacaoRelacaoCoerente(request.resource.data))
+          && !alteradas.hasAny(['id', 'organizacao_id', 'tipo_relacao', 'restrita', 'criado_em', 'versao_schema', 'origem'])
+          && (isOrgAdmin(orgId)
+              ? relacaoRespeitaSecretariasDasPontas(orgId, request.resource.data)
+              : (isMember(orgId) && podeAtualizarRelacaoComoMembro(orgId, alteradas, validacaoMudou)));
+    }
+
     // --- ORGANIZAÇÕES ---
     function orgPath(orgId) {
       return /databases/$(database)/documents/organizacoes/$(orgId);
@@ -430,6 +535,29 @@ service cloud.firestore {
         allow create, update: if isOrgAdmin(orgId)
           && isValidId(memberUid)
           && isValidMembro(request.resource.data, orgId, memberUid);
+        allow delete: if isOrgAdmin(orgId);
+      }
+
+      // Relações entre entidades do catálogo (uma coleção por organização).
+      match /relacao/{relId} {
+        allow get: if isValidId(relId)
+          && (resource == null
+              ? hasOrgAccess(orgId)
+              : podeLerRelacao(orgId, resource.data));
+        allow list: if podeListarRelacao(orgId, resource.data);
+
+        allow create: if isValidId(relId)
+          && isValidRelacao(request.resource.data, orgId, relId)
+          && request.resource.data.status_registro == 'ativo'
+          && request.resource.data.mesclado_em == null
+          && validacaoRelacaoCoerente(request.resource.data)
+          && podeGravarRelacaoEm(orgId, request.resource.data.secretaria_ids)
+          && relacaoRespeitaSecretariasDasPontas(orgId, request.resource.data);
+
+        allow update: if isValidId(relId)
+          && isValidRelacao(request.resource.data, orgId, relId)
+          && podeAtualizarRelacao(orgId);
+
         allow delete: if isOrgAdmin(orgId);
       }
 
