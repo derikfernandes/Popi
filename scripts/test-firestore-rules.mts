@@ -1481,6 +1481,31 @@ async function main() {
     const plano = planejarReclassificacao(proc, "documento", "cat-admin", now);
     if (plano.ok) throw new Error("procedimento não deveria poder mudar de tipo");
   });
+  await check("CAT39 possível duplicata nasce pendente com aviso e 'São diferentes' limpa o aviso sem mexer na validação", async () => {
+    const u1 = catDb("cat-u1");
+    const entrada = {
+      tipo: "sistema" as const,
+      id: "sei-eletronico",
+      nome: "SEI Eletrônico",
+      nomeNormalizado: "sei eletronico",
+      definicao: "Parecido com o SEI",
+      popiId: "analise-6",
+      secretariaId: "cs-1",
+      possivelDuplicataDe: { tipo: "sistema" as const, id: "admc", nome: "ADMC", motivo: "Nome parecido com ADMC" },
+    };
+    const plano = planejarGravacaoCatalogo(null, entrada, { organizacaoId: "org-cat", uid: "cat-u1", agoraIso: now });
+    if (plano.acao !== "criar") throw new Error("deveria criar");
+    const ref = doc(u1, caminho("org-cat", "sistema", "sei-eletronico"));
+    await assertSucceeds(setDoc(ref, plano.dados as never));
+    const criada = (await getDoc(ref)).data()!;
+    if (criada.validacao.status !== "pendente" || criada.possivel_duplicata_de?.id !== "admc") throw new Error("aviso não gravado");
+    await assertSucceeds(updateDoc(ref, { possivel_duplicata_de: null, atualizado_em: now, atualizado_por: "cat-u1" }));
+    const depois = (await getDoc(ref)).data()!;
+    if (depois.possivel_duplicata_de !== null || depois.validacao.status !== "pendente") throw new Error("aviso não foi limpo");
+    await assertFails(
+      updateDoc(ref, { possivel_duplicata_de: null, nome: "Outro nome", atualizado_em: now, atualizado_por: "cat-u1" })
+    );
+  });
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

@@ -3,11 +3,13 @@ import { usePopiData } from "./PopiDataContext";
 import {
   atualizarValidacaoDeEntidades,
   carregarCatalogoDaOrganizacao,
+  descartarPossivelDuplicata,
+  guardarCatalogoEmCache,
   reclassificarEntidade,
   salvarDefinicaoDaEntidade,
 } from "../firebaseCatalogo";
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo } from "../types/catalogo";
-import type { KnowledgeEntityType } from "../types/intelligence";
+import { KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../types/intelligence";
 import {
   emptyCatalogoPorTipo,
   pendentesPorTipo,
@@ -29,6 +31,7 @@ interface CatalogoContextValue {
   validar: (entidades: EntidadeCatalogo[], acao: AcaoValidacao, observacao?: string) => Promise<boolean>;
   salvarDefinicao: (entidade: EntidadeCatalogo, texto: string, validarJunto: boolean) => Promise<boolean>;
   mudarTipo: (entidade: EntidadeCatalogo, novoTipo: KnowledgeEntityType) => Promise<boolean>;
+  descartarDuplicata: (entidade: EntidadeCatalogo) => Promise<boolean>;
 }
 
 const CatalogoContext = createContext<CatalogoContextValue | null>(null);
@@ -83,6 +86,11 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void recarregar();
   }, [recarregar]);
+
+  useEffect(() => {
+    if (!organizacaoId || carregando || tiposComFalha.length === KNOWLEDGE_ENTITY_TYPES.length) return;
+    guardarCatalogoEmCache(organizacaoId, userProfile, catalogo);
+  }, [organizacaoId, userProfile, catalogo, carregando, tiposComFalha]);
 
   const ehAdmin = podeAdministrarCatalogo(userProfile, membroAtivo);
   const quem = useMemo(
@@ -152,6 +160,16 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
     [executar, organizacaoId, quem.uid, recarregar]
   );
 
+  const descartarDuplicata = useCallback(
+    (entidade: EntidadeCatalogo) =>
+      executar(async () => {
+        if (!organizacaoId) return;
+        const campos = await descartarPossivelDuplicata(organizacaoId, entidade, quem.uid);
+        setCatalogo((atual) => substituir(atual, entidade, campos));
+      }),
+    [executar, organizacaoId, quem.uid]
+  );
+
   const pendentes = useMemo(() => pendentesPorTipo(catalogo), [catalogo]);
 
   const valor = useMemo<CatalogoContextValue>(
@@ -169,8 +187,9 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       validar,
       salvarDefinicao,
       mudarTipo,
+      descartarDuplicata,
     }),
-    [catalogo, carregando, tiposComFalha, pendentes, ehAdmin, ocupado, erro, recarregar, podeValidar, validar, salvarDefinicao, mudarTipo]
+    [catalogo, carregando, tiposComFalha, pendentes, ehAdmin, ocupado, erro, recarregar, podeValidar, validar, salvarDefinicao, mudarTipo, descartarDuplicata]
   );
 
   return <CatalogoContext.Provider value={valor}>{children}</CatalogoContext.Provider>;

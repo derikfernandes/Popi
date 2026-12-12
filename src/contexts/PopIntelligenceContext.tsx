@@ -24,7 +24,7 @@ import {
   saveValidationToFirestore,
   writeLocalIntelligenceCache,
 } from "../firebaseIntelligenceSync";
-import { sincronizarCatalogoDoPopi } from "../firebaseCatalogo";
+import { montarContextoCatalogoParaIA, sincronizarCatalogoDoPopi } from "../firebaseCatalogo";
 import {
   extractPopiIntelligence,
   generateOrganizationalDiagnostics,
@@ -656,11 +656,28 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
               continue;
             }
 
+            const catalogoParaIA =
+              orgId && belongsToOrganizacao(popi.organizacao_id, orgId)
+                ? await montarContextoCatalogoParaIA({
+                    organizacaoId: orgId,
+                    acesso: { perfil: userProfile, membro: membroAtivo },
+                    fluxo: "analise",
+                    secretariaIds: [popi.secretaria_id],
+                    texto: [
+                      popi.title,
+                      popi.department,
+                      JSON.stringify(inputData || {}),
+                      String(docData?.final_markdown || "").slice(0, 20000),
+                    ].join("\n"),
+                  })
+                : null;
+
             const aiResult = await extractPopiIntelligence({
               popi,
               inputs: inputData,
               document: docData,
               customPrompt: customPromptsRef.current["intelligence-extract-popi"],
+              catalogo: catalogoParaIA,
               signal: controller.signal,
             });
 
@@ -702,7 +719,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
             setExtractions((prev) => ({ ...prev, [popi.id]: intelDoc }));
             await savePopiIntelligenceToFirestore(intelDoc);
-            void sincronizarCatalogoDoPopi(intelDoc, intelOrgId, userProfile.uid).catch((err) => {
+            void sincronizarCatalogoDoPopi(intelDoc, intelOrgId, userProfile.uid, {
+              perfil: userProfile,
+              membro: membroAtivo,
+            }).catch((err) => {
               console.warn("Catálogo: a análise foi salva, mas o catálogo não foi atualizado.", err);
             });
 
@@ -776,6 +796,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       ensurePromptsLoaded,
       ensurePopiDetails,
       executeTransversalStage,
+      orgId,
+      membroAtivo,
     ]
   );
 
@@ -911,9 +933,23 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       let errorMessage: string | null = null;
       let generatedCount = 0;
       try {
+        const catalogoParaIA = orgId
+          ? await montarContextoCatalogoParaIA({
+              organizacaoId: orgId,
+              acesso: { perfil: userProfile, membro: membroAtivo },
+              fluxo: "diagnostico",
+              secretariaIds: Array.from(new Set(context.popis.map((p) => p.secretaria_id).filter(Boolean))),
+              texto: [
+                ...context.popis.map((p) => `${p.title} ${p.summary_digest}`),
+                ...context.nodes.flatMap((n) => [n.name, ...n.aliases]),
+              ].join("\n"),
+            })
+          : null;
+
         const result = await generateOrganizationalDiagnostics({
           context,
           customPrompt: customPromptsRef.current["intelligence-diagnostics"],
+          catalogo: catalogoParaIA,
           signal: controller.signal,
         });
 
@@ -1013,7 +1049,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded, orgId]
+    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded, orgId, membroAtivo]
   );
 
   const validateDiagnostic = useCallback(

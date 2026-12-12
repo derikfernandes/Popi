@@ -230,6 +230,12 @@ export interface ExtractedPopiEntity {
   description: string;
   confidence: number;
   evidences: EvidenceItem[];
+  /** Entidade do catálogo da organização que esta entidade reaproveita. */
+  catalogo_ref?: { tipo: KnowledgeEntityType; id: string };
+  /** Como a entidade aparece no procedimento, quando o nome foi trocado pelo do catálogo. */
+  nome_no_texto?: string;
+  /** Parece com algo que já existe no catálogo; criada como pendente para revisão, sem fundir. */
+  possivel_duplicata_de?: { tipo: KnowledgeEntityType; id: string; nome: string; motivo: string };
 }
 
 export interface ExtractedPopiRelation {

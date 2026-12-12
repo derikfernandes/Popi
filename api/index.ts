@@ -3,6 +3,8 @@ import { Type } from "@google/genai";
 import dotenv from "dotenv";
 import mammoth from "mammoth";
 import { registerIntelligenceRoutes } from "./intelligence.js";
+import { MARCADOR_CATALOGO, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
+import { OrgMixError } from "./orgGuard.js";
 
 dotenv.config();
 
@@ -17,7 +19,7 @@ function renderPrompt(template: string, values: Record<string, any>): string {
     const escapedKey = key.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
     const placeholder = new RegExp(`\\{\\{${escapedKey}\\}\\}`, "g");
     const replacement = typeof val === "object" ? JSON.stringify(val, null, 2) : String(val);
-    result = result.replace(placeholder, replacement);
+    result = result.replace(placeholder, () => replacement);
   }
   return result;
 }
@@ -616,6 +618,19 @@ app.post("/api/generate-popi", async (req, res) => {
       return res.status(400).json({ error: "POPI e inputs são obrigatórios" });
     }
 
+    let blocoCatalogo = "";
+    try {
+      blocoCatalogo = blocoDoCatalogo(
+        resolverContextoCatalogo(req.body?.catalogo, "gerador", [{ organizacao_id: popi.organizacao_id }]),
+        "gerador"
+      );
+    } catch (err) {
+      if (err instanceof OrgMixError) {
+        return res.status(err.status).json({ error: err.message });
+      }
+      throw err;
+    }
+
     const roleOrPosition =
       inputs.role_or_position || inputs.cargo_funcao || "Não informado";
     const secretariaDepartamentoDivisao =
@@ -656,7 +671,7 @@ Categoria da rotina: ${popi.routine_category || "Não informado"}
 Categorias de melhoria: ${(popi.improvement_categories || []).join(", ")}
 Elaborado por: ${elaboradoPor}
 
-RESPOSTAS DO USUÁRIO — 17 PERGUNTAS:
+${blocoCatalogo ? `${blocoCatalogo}\n\n` : ""}RESPOSTAS DO USUÁRIO — 17 PERGUNTAS:
 1. Secretaria / Departamento / Divisão:
 ${secretariaDepartamentoDivisao}
 
@@ -878,9 +893,13 @@ flowchart TD
         "inputs.melhorias_automacoes_sugeridas": inputs.melhorias_automacoes_sugeridas || "Não informado",
         "inputs.metas_indicadores": inputs.metas_indicadores_free ? inputs.metas_indicadores_free : JSON.stringify(inputs.metas_indicadores || []),
         "inputs.comprovantes_gerados_armazenamento": inputs.comprovantes_gerados_armazenamento || "Não informado",
-        current_date: new Date().toLocaleDateString("pt-BR")
+        current_date: new Date().toLocaleDateString("pt-BR"),
+        catalogo_organizacao: blocoCatalogo,
       };
       activePrompt = renderPrompt(customPrompt, variables);
+      if (blocoCatalogo && !customPrompt.includes(MARCADOR_CATALOGO)) {
+        activePrompt = `${activePrompt}\n\n${blocoCatalogo}`;
+      }
     }
 
     const response = await generateContentWithFallback({

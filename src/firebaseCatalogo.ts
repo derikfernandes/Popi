@@ -4,6 +4,7 @@ import {
   getDocs,
   query,
   runTransaction,
+  updateDoc,
   where,
   writeBatch,
 } from "firebase/firestore";
@@ -24,6 +25,13 @@ import {
   tipoCatalogoRestrito,
   type EntradaCatalogo,
 } from "./utils/catalogoEntidades";
+import {
+  decidirReuso,
+  itensDoCatalogo,
+  montarContextoDoCatalogo,
+  type ContextoCatalogoIA,
+  type FluxoCatalogo,
+} from "./utils/catalogoContexto";
 
 const SECRETARIAS_POR_CONSULTA = 10;
 const GRAVACOES_EM_PARALELO = 4;
@@ -39,11 +47,16 @@ function caminhoCatalogo(organizacaoId: string, tipo: string): string {
   return `organizacoes/${organizacaoId}/${tipo}`;
 }
 
+interface ResultadoGravacao {
+  resultado: "criada" | "atualizada" | "semMudanca";
+  entidade: EntidadeCatalogo | null;
+}
+
 async function gravarEntrada(
   organizacaoId: string,
   entrada: EntradaCatalogo,
   uid: string
-): Promise<"criada" | "atualizada" | "semMudanca"> {
+): Promise<ResultadoGravacao> {
   const ref = doc(db, caminhoCatalogo(organizacaoId, entrada.tipo), entrada.id);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -64,13 +77,16 @@ async function gravarEntrada(
     });
     if (plano.acao === "criar") {
       tx.set(alvoRef, stripUndefinedDeep(plano.dados));
-      return "criada" as const;
+      return { resultado: "criada" as const, entidade: plano.dados };
     }
     if (plano.acao === "atualizar") {
       tx.update(alvoRef, stripUndefinedDeep(plano.campos));
-      return "atualizada" as const;
+      return {
+        resultado: "atualizada" as const,
+        entidade: existente ? ({ ...existente, ...plano.campos } as EntidadeCatalogo) : null,
+      };
     }
-    return "semMudanca" as const;
+    return { resultado: "semMudanca" as const, entidade: existente };
   });
 }
 
@@ -148,12 +164,153 @@ export async function reclassificarEntidade(
  * Registra no catálogo da organização as entidades de um POPI recém-analisado.
  * Nunca interrompe a análise: falhas são contadas e devolvidas, não lançadas.
  */
-export async function sincronizarCatalogoDoPopi(
+export interface AcessoCatalogo {
+  perfil: UserProfile | null;
+  membro: MembroOrganizacao | null;
+}
+
+function dadosDeAcesso(acesso: AcessoCatalogo) {
+  return {
+    pessoaSecretariaIds: acesso.membro?.secretaria_ids || [],
+    admin: isGlobalAdmin(acesso.perfil) || isOrgAdmin(acesso.membro),
+  };
+}
+
+const VALIDADE_CACHE_MS = 5 * 60 * 1000;
+
+interface CacheCatalogo {
+  chave: string;
+  catalogo: CatalogoPorTipo;
+  carregadoEm: number;
+}
+
+/** Cópia em memória do catálogo visível para a pessoa, usada para montar o contexto da IA. */
+let cacheCatalogo: CacheCatalogo | null = null;
+
+function chaveDoCache(organizacaoId: string, perfil: UserProfile | null): string {
+  return `${organizacaoId}::${perfil?.uid || ""}`;
+}
+
+export function guardarCatalogoEmCache(organizacaoId: string, perfil: UserProfile | null, catalogo: CatalogoPorTipo): void {
+  cacheCatalogo = { chave: chaveDoCache(organizacaoId, perfil), catalogo, carregadoEm: Date.now() };
+}
+
+function atualizarEntidadeNoCache(organizacaoId: string, perfil: UserProfile | null, entidade: EntidadeCatalogo): void {
+  if (!cacheCatalogo || cacheCatalogo.chave !== chaveDoCache(organizacaoId, perfil)) return;
+  const lista = cacheCatalogo.catalogo[entidade.tipo] || [];
+  const existe = lista.some((e) => e.id === entidade.id);
+  cacheCatalogo = {
+    ...cacheCatalogo,
+    catalogo: {
+      ...cacheCatalogo.catalogo,
+      [entidade.tipo]: existe ? lista.map((e) => (e.id === entidade.id ? entidade : e)) : [...lista, entidade],
+    },
+  };
+}
+
+/** Catálogo para a IA. Nunca bloqueia o fluxo: se não der para ler, devolve null e a IA segue sem ele. */
+async function obterCatalogoParaIA(organizacaoId: string, acesso: AcessoCatalogo): Promise<CatalogoPorTipo | null> {
+  const chave = chaveDoCache(organizacaoId, acesso.perfil);
+  if (cacheCatalogo && cacheCatalogo.chave === chave && Date.now() - cacheCatalogo.carregadoEm < VALIDADE_CACHE_MS) {
+    return cacheCatalogo.catalogo;
+  }
+  try {
+    const { catalogo, tiposComFalha } = await carregarCatalogoDaOrganizacao(organizacaoId, acesso.perfil, acesso.membro);
+    if (tiposComFalha.length === KNOWLEDGE_ENTITY_TYPES.length) return null;
+    guardarCatalogoEmCache(organizacaoId, acesso.perfil, catalogo);
+    return catalogo;
+  } catch (err) {
+    console.warn("Catálogo: não foi possível carregar para a IA; seguindo sem ele.", err);
+    return null;
+  }
+}
+
+export interface PedidoContextoCatalogo {
+  organizacaoId: string;
+  acesso: AcessoCatalogo;
+  fluxo: FluxoCatalogo;
+  secretariaIds: string[];
+  /** Texto do tema (respostas do POP, resumo dos procedimentos...) para ordenar por relevância. */
+  texto: string;
+}
+
+/** Contexto enxuto do catálogo da organização para enviar à IA; null quando não há o que enviar. */
+export async function montarContextoCatalogoParaIA(pedido: PedidoContextoCatalogo): Promise<ContextoCatalogoIA | null> {
+  if (!pedido.organizacaoId) return null;
+  const catalogo = await obterCatalogoParaIA(pedido.organizacaoId, pedido.acesso);
+  if (!catalogo) return null;
+  const contexto = montarContextoDoCatalogo(catalogo, {
+    organizacaoId: pedido.organizacaoId,
+    fluxo: pedido.fluxo,
+    secretariaIds: pedido.secretariaIds,
+    texto: pedido.texto,
+    ...dadosDeAcesso(pedido.acesso),
+  });
+  return contexto.itens.length === 0 && contexto.rejeitadas.length === 0 ? null : contexto;
+}
+
+/**
+ * Confere as entidades do POPI contra o catálogo mais recente: o que já existe é reaproveitado
+ * e o que é parecido vira possível duplicata. Nada é fundido sozinho.
+ */
+export function reconciliarPopiComCatalogo(
+  intel: PopiIntelligenceDoc,
+  catalogo: CatalogoPorTipo,
+  acesso: AcessoCatalogo
+): PopiIntelligenceDoc {
+  const { itens, rejeitadas } = itensDoCatalogo(catalogo, {
+    organizacaoId: intel.organizacao_id || "",
+    secretariaIds: [intel.secretaria_id],
+    ...dadosDeAcesso(acesso),
+  });
+  if (itens.length === 0 && rejeitadas.length === 0) return intel;
+  const entities = (intel.entities || []).map((ent) => {
+    if (ent.catalogo_ref || ent.possivel_duplicata_de || ent.entity_type === "procedimento") return ent;
+    const decisao = decidirReuso({ name: ent.name, entity_type: ent.entity_type }, itens, rejeitadas);
+    if (decisao.acao === "reutilizar") {
+      const mesmoNome = decisao.item.nome === ent.name;
+      return {
+        ...ent,
+        name: decisao.item.nome,
+        catalogo_ref: { tipo: decisao.item.tipo, id: decisao.item.id },
+        ...(mesmoNome ? {} : { nome_no_texto: ent.name }),
+      };
+    }
+    if (decisao.acao === "duvida") return { ...ent, possivel_duplicata_de: decisao.duplicata };
+    return ent;
+  });
+  return { ...intel, entities };
+}
+
+let filaDeSincronizacao: Promise<unknown> = Promise.resolve();
+
+/**
+ * Grava o POPI no catálogo. As sincronizações andam uma de cada vez: cada uma enxerga o que
+ * a anterior acabou de criar e, por isso, não duplica entidades parecidas entre POPIs analisados em paralelo.
+ */
+export function sincronizarCatalogoDoPopi(
   intel: PopiIntelligenceDoc,
   organizacaoId: string,
-  uid: string
+  uid: string,
+  acesso?: AcessoCatalogo
+): Promise<ResultadoSincronizacaoCatalogo> {
+  const tarefa = filaDeSincronizacao.then(() => sincronizarAgora(intel, organizacaoId, uid, acesso));
+  filaDeSincronizacao = tarefa.catch(() => undefined);
+  return tarefa;
+}
+
+async function sincronizarAgora(
+  intelOriginal: PopiIntelligenceDoc,
+  organizacaoId: string,
+  uid: string,
+  acesso?: AcessoCatalogo
 ): Promise<ResultadoSincronizacaoCatalogo> {
   const resultado: ResultadoSincronizacaoCatalogo = { criadas: 0, atualizadas: 0, semMudanca: 0, falhas: 0 };
+  let intel = intelOriginal;
+  if (acesso) {
+    const catalogo = await obterCatalogoParaIA(organizacaoId, acesso);
+    if (catalogo) intel = reconciliarPopiComCatalogo({ ...intelOriginal, organizacao_id: organizacaoId }, catalogo, acesso);
+  }
   const entradas = entradasDoPopi(intel);
   const fila = [...entradas];
 
@@ -161,9 +318,10 @@ export async function sincronizarCatalogoDoPopi(
     for (let entrada = fila.shift(); entrada; entrada = fila.shift()) {
       try {
         const feito = await gravarEntrada(organizacaoId, entrada, uid);
-        if (feito === "criada") resultado.criadas++;
-        else if (feito === "atualizada") resultado.atualizadas++;
+        if (feito.resultado === "criada") resultado.criadas++;
+        else if (feito.resultado === "atualizada") resultado.atualizadas++;
         else resultado.semMudanca++;
+        if (acesso && feito.entidade) atualizarEntidadeNoCache(organizacaoId, acesso.perfil, feito.entidade);
       } catch (err) {
         resultado.falhas++;
         console.warn(`Catálogo: não foi possível registrar ${entrada.tipo}/${entrada.id}.`, err);
@@ -221,4 +379,15 @@ export async function carregarCatalogoDaOrganizacao(
   const unicas = new Map<string, EntidadeCatalogo>();
   for (const ent of todas) unicas.set(`${ent.tipo}:${ent.id}`, ent);
   return { catalogo: agruparCatalogoPorTipo([...unicas.values()]), tiposComFalha };
+}
+
+/** "São diferentes": a pessoa conferiu e as duas entidades não são a mesma coisa; o aviso some. */
+export async function descartarPossivelDuplicata(
+  organizacaoId: string,
+  entidade: Pick<EntidadeCatalogo, "tipo" | "id">,
+  uid: string
+): Promise<{ possivel_duplicata_de: null; atualizado_em: string }> {
+  const campos = { possivel_duplicata_de: null, atualizado_em: new Date().toISOString(), atualizado_por: uid };
+  await updateDoc(doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id), campos);
+  return { possivel_duplicata_de: null, atualizado_em: campos.atualizado_em };
 }

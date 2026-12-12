@@ -1,5 +1,6 @@
 import type { POPI, POPIInput } from "../types";
 import { dedupeAsync } from "../utils/cache";
+import type { ContextoCatalogoIA } from "../utils/catalogoContexto";
 
 export interface SuggestCategoriesResponse {
   categoria_rotina: string;
@@ -101,12 +102,14 @@ export async function generatePopiDocument(params: {
   popi: POPI;
   inputs: POPIInput;
   customPrompt?: string;
+  catalogo?: ContextoCatalogoIA | null;
   signal?: AbortSignal;
 }): Promise<{ final_markdown: string }> {
   return postJson("/api/generate-popi", {
     popi: params.popi,
     inputs: params.inputs,
     customPrompt: params.customPrompt,
+    ...(params.catalogo ? { catalogo: params.catalogo } : {}),
   }, params.signal);
 }
 
@@ -160,6 +163,7 @@ export function generatePopiDocumentDeduped(params: {
   popi: POPI;
   inputs: POPIInput;
   customPrompt?: string;
+  catalogo?: ContextoCatalogoIA | null;
   signal?: AbortSignal;
 }): Promise<{ final_markdown: string }> {
   return dedupeAsync(`generate-popi:${params.popi.id}`, () =>
