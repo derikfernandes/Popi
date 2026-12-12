@@ -112,7 +112,6 @@ service cloud.firestore {
           && data.sinonimos is list && data.sinonimos.size() <= 100
           && data.sinonimos_normalizados is list && data.sinonimos_normalizados.size() <= 100
           && data.definicao is string && data.definicao.size() <= 1000
-          && validacaoEntidadeBemFormada(data.validacao)
           && data.status_registro in ['ativo', 'arquivado', 'mesclado']
           && data.popi_ids is list && data.popi_ids.size() <= 2000
           && data.secretaria_ids is list
@@ -174,13 +173,73 @@ service cloud.firestore {
               ]));
     }
 
+    // --- FUSÃO DE DUPLICADOS DO MESMO TIPO ---
+    // O documento que fica é atualizado como "registrar uso" (sinônimos, POPIs e secretarias
+    // se somam). O duplicado vira um registro "mesclado", que aponta para quem ficou e guarda
+    // como desfazer. A fusão é gravada em lote; por isso as regras olham o estado depois do lote.
+    function caminhoEntidade(orgId, tipo, id) {
+      return /databases/$(database)/documents/organizacoes/$(orgId)/$(tipo)/$(id);
+    }
+
+    // Usuário comum funde só o que está inteiro nas suas secretarias; risco, controle e dado
+    // só entre entidades das mesmas secretarias (a fusão nunca alarga quem enxerga).
+    function podeFundirEntidadeComoMembro(orgId, tipo, entId, alteradas) {
+      let secs = member(orgId).secretaria_ids;
+      let antes = resource.data;
+      let depois = request.resource.data;
+      let destino = depois.mesclado_em;
+      let caminhoDestino = caminhoEntidade(orgId, tipo, destino.id);
+      let dd = getAfter(caminhoDestino).data;
+      return tipo != 'procedimento'
+          && antes.status_registro == 'ativo'
+          && depois.status_registro == 'mesclado'
+          && alteradas.hasOnly(['status_registro', 'mesclado_em', 'fusao', 'atualizado_em', 'atualizado_por'])
+          && secs.hasAll(antes.secretaria_ids)
+          && destino.keys().hasOnly(['tipo', 'id'])
+          && destino.tipo == tipo
+          && destino.id != entId
+          && depois.fusao.fica.id == destino.id
+          && depois.fusao.relacoes.size() <= 150
+          && existsAfter(caminhoDestino)
+          && dd.status_registro == 'ativo'
+          && secs.hasAll(dd.secretaria_ids)
+          && dd.secretaria_ids.hasAll(antes.secretaria_ids)
+          && dd.popi_ids.hasAll(antes.popi_ids)
+          && (dd.nome_normalizado == antes.nome_normalizado
+              || dd.sinonimos_normalizados.hasAll([antes.nome_normalizado]))
+          && (!tipoCatalogoRestrito(tipo)
+              || antes.secretaria_ids.hasAll(dd.secretaria_ids));
+    }
+
+    function podeDesfazerFusaoComoMembro(orgId, tipo, alteradas) {
+      let secs = member(orgId).secretaria_ids;
+      let destino = resource.data.mesclado_em;
+      let caminhoDestino = caminhoEntidade(orgId, tipo, destino.id);
+      return tipo != 'procedimento'
+          && resource.data.status_registro == 'mesclado'
+          && request.resource.data.status_registro == 'ativo'
+          && request.resource.data.mesclado_em == null
+          && request.resource.data.get('fusao', null) == null
+          && alteradas.hasOnly(['status_registro', 'mesclado_em', 'fusao', 'atualizado_em', 'atualizado_por'])
+          && secs.hasAll(resource.data.secretaria_ids)
+          && existsAfter(caminhoDestino)
+          && getAfter(caminhoDestino).data.status_registro == 'ativo'
+          && secs.hasAll(getAfter(caminhoDestino).data.secretaria_ids);
+    }
+
     // Quem atualiza: admin (tudo), ou membro com acesso (validar/definir e registrar uso).
-    function podeAtualizarEntidade(orgId, tipo) {
+    function podeAtualizarEntidade(orgId, tipo, entId) {
       let alteradas = request.resource.data.diff(resource.data).affectedKeys();
       let validacaoMudou = request.resource.data.validacao != resource.data.validacao;
       return (!validacaoMudou || validacaoEntidadeCoerente(request.resource.data, tipo))
-        && (isOrgAdmin(orgId)
-            || (isMember(orgId) && podeAtualizarComoMembro(orgId, tipo, alteradas, validacaoMudou)));
+        && (isGlobalAdmin()
+            || (isMember(orgId)
+                && (member(orgId).role == 'admin'
+                    || podeAtualizarComoMembro(orgId, tipo, alteradas, validacaoMudou)
+                    || (!validacaoMudou
+                        && (resource.data.status_registro == 'ativo'
+                            ? podeFundirEntidadeComoMembro(orgId, tipo, entId, alteradas)
+                            : podeDesfazerFusaoComoMembro(orgId, tipo, alteradas))))));
     }
 
     // --- RELAÇÕES ENTRE ENTIDADES (organizacoes/{orgId}/relacao/{id}) ---
@@ -215,7 +274,6 @@ service cloud.firestore {
           && data.popi_ids is list && data.popi_ids.size() <= 500
           && data.secretaria_ids is list
           && data.secretaria_ids.size() > 0 && data.secretaria_ids.size() <= 50
-          && validacaoEntidadeBemFormada(data.validacao)
           && data.status_registro in ['ativo', 'arquivado', 'mesclado']
           && (data.mesclado_em == null
               || (data.mesclado_em is map && data.mesclado_em.keys().hasOnly(['id']) && isValidId(data.mesclado_em.id)));
@@ -231,7 +289,7 @@ service cloud.firestore {
     function pontaRelacaoRespeitaSecretarias(orgId, ref, secs) {
       let caminhoPonta = /databases/$(database)/documents/organizacoes/$(orgId)/$(ref.tipo)/$(ref.id);
       return !tipoCatalogoRestrito(ref.tipo)
-          || (exists(caminhoPonta) && get(caminhoPonta).data.secretaria_ids.hasAll(secs));
+          || (existsAfter(caminhoPonta) && getAfter(caminhoPonta).data.secretaria_ids.hasAll(secs));
     }
 
     function relacaoRespeitaSecretariasDasPontas(orgId, data) {
@@ -278,14 +336,119 @@ service cloud.firestore {
               || relacaoRespeitaSecretariasDasPontas(orgId, request.resource.data));
     }
 
+    // --- RELAÇÕES NA FUSÃO DE ENTIDADES ---
+    function caminhoRelacao(orgId, relId) {
+      return /databases/$(database)/documents/organizacoes/$(orgId)/relacao/$(relId);
+    }
+
+    // A entidade desta ponta foi mesclada, neste mesmo lote, em outra.
+    function pontaMescladaNoLote(orgId, ref) {
+      let c = caminhoEntidade(orgId, ref.tipo, ref.id);
+      return ref.tipo != 'procedimento'
+          && getAfter(c).data.status_registro == 'mesclado';
+    }
+
+    function pontaFundidaEm(orgId, ref, destino) {
+      let c = caminhoEntidade(orgId, ref.tipo, ref.id);
+      return ref.tipo != 'procedimento'
+          && existsAfter(c)
+          && getAfter(c).data.mesclado_em == {'tipo': destino.tipo, 'id': destino.id};
+    }
+
+    // A relação `antes` vira cópia de outra que já existe (mesmo tipo de relação, mesma direção):
+    // só muda a ponta que foi mesclada, neste lote, na ponta equivalente da outra relação.
+    function relacaoAbsorvidaNoLote(orgId, antes, depois) {
+      let k = getAfter(caminhoRelacao(orgId, depois.mesclado_em.id)).data;
+      return depois.mesclado_em is map
+          && depois.mesclado_em.keys().hasOnly(['id'])
+          && k.status_registro == 'ativo'
+          && k.tipo_relacao == antes.tipo_relacao
+          && (antes.de == k.de
+              ? pontaFundidaEm(orgId, antes.para, k.para)
+              : (antes.para == k.para && pontaFundidaEm(orgId, antes.de, k.de)));
+    }
+
+    // Membro (não admin) repontando, juntando ou arquivando relações que enxerga por causa de uma
+    // fusão feita no mesmo lote. Nunca muda validação nem tira secretarias.
+    function podeAtualizarRelacaoNaFusao(orgId, alteradas) {
+      let secs = member(orgId).secretaria_ids;
+      let antes = resource.data;
+      let depois = request.resource.data;
+      return antes.status_registro == 'ativo'
+          && antes.secretaria_ids.hasAny(secs)
+          && depois.secretaria_ids.hasAll(antes.secretaria_ids)
+          && secs.hasAll(depois.secretaria_ids)
+          && alteradas.hasOnly([
+            'de', 'para', 'entidades', 'status_registro', 'mesclado_em', 'popi_ids', 'secretaria_ids',
+            'evidencias', 'natureza', 'descricao', 'justificativa', 'confianca', 'entre_popis',
+            'ultima_analise_em', 'atualizado_em', 'atualizado_por'
+          ])
+          && (depois.status_registro == 'ativo'
+              ? (depois.mesclado_em == null
+                 && (depois.de == antes.de || pontaFundidaEm(orgId, antes.de, depois.de))
+                 && (depois.para == antes.para || pontaFundidaEm(orgId, antes.para, depois.para))
+                 && (!alteradas.hasAny(['secretaria_ids'])
+                     || relacaoRespeitaSecretariasDasPontas(orgId, depois)))
+              : (depois.de == antes.de
+                 && depois.para == antes.para
+                 && depois.secretaria_ids == antes.secretaria_ids
+                 && ((depois.status_registro == 'arquivado'
+                      && (pontaFundidaEm(orgId, antes.de, antes.para)
+                          || pontaFundidaEm(orgId, antes.para, antes.de)))
+                     || (depois.status_registro == 'mesclado'
+                         && relacaoAbsorvidaNoLote(orgId, antes, depois)))));
+    }
+
+    // A entidade desta ponta estava mesclada e volta a existir (ativa) neste lote.
+    function entidadeRestauradaNoLote(orgId, ref) {
+      let c = caminhoEntidade(orgId, ref.tipo, ref.id);
+      return ref.tipo != 'procedimento'
+          && get(c).data.status_registro == 'mesclado'
+          && getAfter(c).data.status_registro == 'ativo';
+    }
+
+    // A ponta `nova` é uma entidade que estava mesclada em `antiga` e volta a existir neste lote.
+    function pontaDesfeitaNoLote(orgId, nova, antiga) {
+      let c = caminhoEntidade(orgId, nova.tipo, nova.id);
+      return nova.tipo == antiga.tipo
+          && nova.tipo != 'procedimento'
+          && get(c).data.mesclado_em == {'tipo': antiga.tipo, 'id': antiga.id}
+          && getAfter(c).data.status_registro == 'ativo';
+    }
+
+    // Desfazer uma fusão: relação arquivada ou mesclada volta a valer, e pontas voltam ao duplicado.
+    function podeRestaurarRelacaoComoMembro(orgId, alteradas) {
+      let secs = member(orgId).secretaria_ids;
+      let antes = resource.data;
+      let depois = request.resource.data;
+      return antes.secretaria_ids.hasAny(secs)
+          && secs.hasAll(antes.secretaria_ids)
+          && depois.secretaria_ids == antes.secretaria_ids
+          && depois.status_registro == 'ativo'
+          && depois.mesclado_em == null
+          && alteradas.hasOnly(['status_registro', 'mesclado_em', 'de', 'para', 'entidades', 'atualizado_em', 'atualizado_por'])
+          && (antes.status_registro == 'ativo'
+              ? ((depois.de == antes.de || pontaDesfeitaNoLote(orgId, depois.de, antes.de))
+                 && (depois.para == antes.para || pontaDesfeitaNoLote(orgId, depois.para, antes.para)))
+              : (depois.de == antes.de
+                 && depois.para == antes.para
+                 && (entidadeRestauradaNoLote(orgId, antes.de) || entidadeRestauradaNoLote(orgId, antes.para))));
+    }
+
     function podeAtualizarRelacao(orgId) {
       let alteradas = request.resource.data.diff(resource.data).affectedKeys();
       let validacaoMudou = request.resource.data.validacao != resource.data.validacao;
       return (!validacaoMudou || validacaoRelacaoCoerente(request.resource.data))
           && !alteradas.hasAny(['id', 'organizacao_id', 'tipo_relacao', 'restrita', 'criado_em', 'versao_schema', 'origem'])
-          && (isOrgAdmin(orgId)
+          && (isGlobalAdmin()
               ? relacaoRespeitaSecretariasDasPontas(orgId, request.resource.data)
-              : (isMember(orgId) && podeAtualizarRelacaoComoMembro(orgId, alteradas, validacaoMudou)));
+              : (isMember(orgId)
+                 && (member(orgId).role == 'admin'
+                     ? relacaoRespeitaSecretariasDasPontas(orgId, request.resource.data)
+                     : (podeAtualizarRelacaoComoMembro(orgId, alteradas, validacaoMudou)
+                        || (!validacaoMudou
+                            && (podeAtualizarRelacaoNaFusao(orgId, alteradas)
+                                || podeRestaurarRelacaoComoMembro(orgId, alteradas)))))));
     }
 
     // --- ORGANIZAÇÕES ---
@@ -548,6 +711,7 @@ service cloud.firestore {
 
         allow create: if isValidId(relId)
           && isValidRelacao(request.resource.data, orgId, relId)
+          && validacaoEntidadeBemFormada(request.resource.data.validacao)
           && request.resource.data.status_registro == 'ativo'
           && request.resource.data.mesclado_em == null
           && validacaoRelacaoCoerente(request.resource.data)
@@ -556,6 +720,8 @@ service cloud.firestore {
 
         allow update: if isValidId(relId)
           && isValidRelacao(request.resource.data, orgId, relId)
+          && (request.resource.data.validacao == resource.data.validacao
+              || validacaoEntidadeBemFormada(request.resource.data.validacao))
           && podeAtualizarRelacao(orgId);
 
         allow delete: if isOrgAdmin(orgId);
@@ -576,6 +742,7 @@ service cloud.firestore {
           && isValidId(entId)
           && hasOrgAccess(orgId)
           && isValidEntidadeCatalogo(request.resource.data, orgId, tipo, entId)
+          && validacaoEntidadeBemFormada(request.resource.data.validacao)
           && request.resource.data.status_registro == 'ativo'
           && validacaoEntidadeCoerente(request.resource.data, tipo)
           && (tipo == 'procedimento' || request.resource.data.validacao.status == 'pendente')
@@ -584,7 +751,9 @@ service cloud.firestore {
         allow update: if tipoCatalogoValido(tipo)
           && isValidId(entId)
           && isValidEntidadeCatalogo(request.resource.data, orgId, tipo, entId)
-          && podeAtualizarEntidade(orgId, tipo);
+          && (request.resource.data.validacao == resource.data.validacao
+              || validacaoEntidadeBemFormada(request.resource.data.validacao))
+          && podeAtualizarEntidade(orgId, tipo, entId);
 
         allow delete: if tipoCatalogoValido(tipo) && isOrgAdmin(orgId);
       }
@@ -746,36 +915,15 @@ service cloud.firestore {
       );
     }
 
-    // kg_*: list por organizacao_id (consultas usam scope_key, não secretaria_ids).
-    // Isolamento estrito é entre organizações; get reforça secretarias quando possível.
+    // kg_entity_resolutions: formato antigo, aposentado e já apagado em produção. As equivalências
+    // agora são sinônimos das entidades do catálogo. Ninguém lê nem grava (o servidor administrativo
+    // não passa pelas regras).
     match /kg_entity_resolutions/{resolutionId} {
-      allow get: if canAccessAllSecretariasIn(
-        docOrgId(resource.data),
-        resource.data.secretaria_ids
-      );
-      allow list: if isGlobalAdmin()
-        || (listaComOrg(resource.data) && hasOrgAccess(resource.data.organizacao_id));
-      allow create: if isActiveUser()
-        && isValidId(resolutionId)
-        && request.resource.data.scope_key is string
-        && canAccessAllSecretariasIn(
-             docOrgId(request.resource.data),
-             request.resource.data.secretaria_ids
-           );
-      allow update: if isActiveUser()
-        && isValidId(resolutionId)
-        && request.resource.data.scope_key is string
-        && canAccessAllSecretariasIn(
-             docOrgId(request.resource.data),
-             request.resource.data.secretaria_ids
-           )
-        && orgImutavel();
-      allow delete: if canAccessAllSecretariasIn(
-        docOrgId(resource.data),
-        resource.data.secretaria_ids
-      );
+      allow read, write: if false;
     }
 
+    // kg_*: list por organizacao_id (consultas usam scope_key, não secretaria_ids).
+    // Isolamento estrito é entre organizações; get reforça secretarias quando possível.
     match /kg_cross_relations/{relationId} {
       allow get: if canAccessAllSecretariasIn(
         docOrgId(resource.data),

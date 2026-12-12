@@ -37,6 +37,7 @@ import {
   redirecionarEntradaReclassificada,
 } from "../src/utils/catalogoEntidades";
 import { criarRelacao } from "../src/utils/relacoesCatalogo";
+import { desfazerFusaoNoBanco, fundirEntidadesNoBanco, previaDaFusao } from "../src/firebaseFusaoCore";
 import type { RefEntidade } from "../src/types/relacao";
 import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
 
@@ -1723,6 +1724,270 @@ async function main() {
     await assertSucceeds(updateDoc(ref, { validacao: validadaPor("cat-u1"), popi_ids: [...pesada.popi_ids, "popi-x"], atualizado_em: now }));
     await assertFails(getDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", pesada.id))));
     await assertSucceeds(getDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", pesada.id))));
+  });
+
+
+  console.log("\n== Fusão de entidades duplicadas ==");
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adm = ctx.firestore();
+    await setDoc(doc(adm, "users/cat-u12"), profile("cat-u12", "usuario", { secretarias: ["cs-1", "cs-2"] }));
+    await setDoc(doc(adm, "organizacoes/org-cat/membros/cat-u12"), membro("cat-u12", "org-cat", "usuario", ["cs-1", "cs-2"]));
+  });
+
+  const acessoDe = (uid: string) => {
+    const mapa: Record<string, { perfil: unknown; membro: unknown }> = {
+      "cat-ga": { perfil: profile("cat-ga", "admin"), membro: null },
+      "cat-admin": { perfil: profile("cat-admin", "usuario"), membro: membro("cat-admin", "org-cat", "admin") },
+      "cat-u1": { perfil: profile("cat-u1", "usuario", { secretarias: ["cs-1"] }), membro: membro("cat-u1", "org-cat", "usuario", ["cs-1"]) },
+      "cat-u2": { perfil: profile("cat-u2", "usuario", { secretarias: ["cs-2"] }), membro: membro("cat-u2", "org-cat", "usuario", ["cs-2"]) },
+      "cat-u12": { perfil: profile("cat-u12", "usuario", { secretarias: ["cs-1", "cs-2"] }), membro: membro("cat-u12", "org-cat", "usuario", ["cs-1", "cs-2"]) },
+      "cat-ext": { perfil: profile("cat-ext", "usuario", { secretarias: ["cs-9"] }), membro: membro("cat-ext", "org-cat2", "usuario", ["cs-9"]) },
+    };
+    return mapa[uid] as never as { perfil: never; membro: never };
+  };
+  const pedidoFusao = (uid: string, tipo: string, ficaId: string, duplicadoId: string, orgId = "org-cat") => ({
+    ...acessoDe(uid),
+    organizacaoId: orgId,
+    tipo: tipo as never,
+    ficaId,
+    duplicadoId,
+    quem: { uid, nome: uid },
+  });
+  const bdDe = (uid: string) => catDb(uid) as never;
+  const semearEnt = async (tipo: string, id: string, secs: string[], extra: Record<string, unknown> = {}, orgId = "org-cat") =>
+    env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), caminho(orgId, tipo, id)), entidadeBase(tipo, id, orgId, secs, extra));
+    });
+  const semearRel = async (rel: ReturnType<typeof novaRelacao>, extra: Record<string, unknown> = {}, orgId = "org-cat") =>
+    env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), caminhoRel(orgId, rel.id)), { ...rel, ...extra } as never);
+    });
+  const lerSemRegras = async (caminhoDoc: string) => {
+    let dados: Record<string, any> = {};
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      dados = (await getDoc(doc(ctx.firestore(), caminhoDoc))).data() || {};
+    });
+    return dados;
+  };
+  const lerEnt = (tipo: string, id: string, orgId = "org-cat") => lerSemRegras(caminho(orgId, tipo, id));
+  const lerRel = (id: string, orgId = "org-cat") => lerSemRegras(caminhoRel(orgId, id));
+  const motivoDe = (r: { ok: boolean }) => (r as { motivo?: string }).motivo || "";
+
+  await semearEnt("sistema", "fus1-fica", ["cs-1"], { sinonimos: ["Fus Um"], sinonimos_normalizados: ["fus um"], popi_ids: ["popi-1"] });
+  await semearEnt("sistema", "fus1-dup", ["cs-1"], { popi_ids: ["popi-2"], total_popis: 1, possivel_duplicata_de: { id: "fus1-fica", motivo: "nome parecido" } });
+  await semearEnt("setor", "fus1-setor-a", ["cs-1"]);
+  await semearEnt("setor", "fus1-setor-b", ["cs-1"]);
+  const fus1RelIgualFica = novaRelacao("org-cat", "cat-u1", refRel("setor", "fus1-setor-a"), refRel("sistema", "fus1-fica"), ["cs-1"], ["popi-1"]);
+  const fus1RelIgualDup = novaRelacao("org-cat", "cat-u1", refRel("setor", "fus1-setor-a"), refRel("sistema", "fus1-dup"), ["cs-1"], ["popi-2"]);
+  const fus1RelSoDup = novaRelacao("org-cat", "cat-u1", refRel("setor", "fus1-setor-b"), refRel("sistema", "fus1-dup"), ["cs-1"], ["popi-2"]);
+  await semearRel(fus1RelIgualFica);
+  await semearRel(fus1RelIgualDup);
+  await semearRel(fus1RelSoDup);
+
+  await check("FUS01 usuário comum funde dois sistemas das suas secretarias: sinônimos, POPIs, relações e aviso", async () => {
+    const previa = await previaDaFusao(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus1-fica", "fus1-dup"));
+    if (!previa.ok || previa.previa.relacoes.repontadas !== 1 || previa.previa.relacoes.unidas !== 1) throw new Error("prévia errada");
+    const antes = await lerEnt("sistema", "fus1-dup");
+    if (antes.status_registro !== "ativo") throw new Error("a prévia não pode gravar");
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus1-fica", "fus1-dup"));
+    if (!r.ok) throw new Error(`fusão recusada: ${motivoDe(r)}`);
+    const fica = await lerEnt("sistema", "fus1-fica");
+    const dup = await lerEnt("sistema", "fus1-dup");
+    if (!fica.sinonimos.includes("FUS1-DUP") || !fica.sinonimos_normalizados.includes("fus1-dup")) throw new Error("nome do duplicado não virou sinônimo");
+    if (fica.sinonimos[0] !== "Fus Um") throw new Error("sinônimo antigo perdido");
+    if (fica.popi_ids.join() !== "popi-1,popi-2" || fica.total_popis !== 2) throw new Error("POPIs não somaram");
+    if (dup.status_registro !== "mesclado" || dup.mesclado_em?.id !== "fus1-fica" || !dup.fusao) throw new Error("duplicado não foi mesclado");
+    const igualFica = await lerRel(fus1RelIgualFica.id);
+    const igualDup = await lerRel(fus1RelIgualDup.id);
+    const soDup = await lerRel(fus1RelSoDup.id);
+    if (igualFica.status_registro !== "ativo" || igualFica.popi_ids.join() !== "popi-1,popi-2") throw new Error("relações iguais não se uniram");
+    if (igualDup.status_registro !== "mesclado" || igualDup.mesclado_em?.id !== igualFica.id) throw new Error("relação absorvida sem ponteiro");
+    if (soDup.para.id !== "fus1-fica" || soDup.entidades[1] !== "sistema/fus1-fica" || soDup.status_registro !== "ativo") throw new Error("relação não foi repontada");
+    if (fica.possivel_duplicata_de !== null) throw new Error("aviso de possível duplicata não foi limpo");
+  });
+  await check("FUS02 quem tinha acesso às duas desfaz: tudo volta ao que era", async () => {
+    const r = await desfazerFusaoNoBanco(bdDe("cat-u1"), { ...pedidoFusao("cat-u1", "sistema", "x", "fus1-dup") });
+    if (!r.ok) throw new Error(`desfazer recusado: ${motivoDe(r)}`);
+    const fica = await lerEnt("sistema", "fus1-fica");
+    const dup = await lerEnt("sistema", "fus1-dup");
+    if (fica.sinonimos.join() !== "Fus Um" || fica.popi_ids.join() !== "popi-1" || fica.total_popis !== 1) throw new Error("fica não voltou");
+    if (dup.status_registro !== "ativo" || dup.mesclado_em !== null || dup.fusao !== null) throw new Error("duplicado não voltou");
+    const igualFica = await lerRel(fus1RelIgualFica.id);
+    const igualDup = await lerRel(fus1RelIgualDup.id);
+    const soDup = await lerRel(fus1RelSoDup.id);
+    if (igualFica.status_registro !== "ativo") throw new Error("relação mantida não pode mudar de estado");
+    if (igualDup.status_registro !== "ativo" || igualDup.mesclado_em !== null) throw new Error("relação absorvida não voltou");
+    if (soDup.para.id !== "fus1-dup" || soDup.entidades[1] !== "sistema/fus1-dup") throw new Error("relação não voltou à ponta antiga");
+  });
+  await check("FUS03 e dá para fundir de novo depois de desfazer", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus1-dup", "fus1-fica"));
+    if (!r.ok) throw new Error(motivoDe(r));
+    const fica = await lerEnt("sistema", "fus1-fica");
+    if (fica.status_registro !== "mesclado" || fica.mesclado_em.id !== "fus1-dup") throw new Error("sentido contrário não funcionou");
+    const d = await desfazerFusaoNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "x", "fus1-fica"));
+    if (!d.ok) throw new Error(motivoDe(d));
+  });
+
+  await semearEnt("sistema", "fus2-fica", ["cs-1"]);
+  await semearEnt("sistema", "fus2-dup", ["cs-1", "cs-2"]);
+  await semearEnt("sistema", "fus2-outra", ["cs-2"]);
+  await check("FUS04 usuário comum não funde entidade que aparece fora das suas secretarias", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus2-fica", "fus2-dup"));
+    if (r.ok) throw new Error("deveria recusar");
+    const dup = await lerEnt("sistema", "fus2-dup");
+    if (dup.status_registro !== "ativo") throw new Error("não pode ter gravado nada");
+    const r2 = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus2-fica", "fus2-outra"));
+    if (r2.ok) throw new Error("deveria recusar (outra secretaria)");
+  });
+  await check("FUS05 as regras também recusam a fusão feita 'na mão' fora das regras do app", async () => {
+    const u1 = catDb("cat-u1");
+    // duplicado vira mesclado, mas o que fica não recebe o nome nem os POPIs
+    const lote = writeBatch(u1);
+    lote.update(doc(u1, caminho("org-cat", "sistema", "fus2-dup")), {
+      status_registro: "mesclado",
+      mesclado_em: { tipo: "sistema", id: "fus2-fica" },
+      fusao: { fica: { tipo: "sistema", id: "fus2-fica", nome: "x" }, relacoes: [] },
+      atualizado_em: now,
+      atualizado_por: "cat-u1",
+    });
+    await assertFails(lote.commit());
+    // mesclado sem o que fica, sem fusão no lote
+    await assertFails(updateDoc(doc(u1, caminho("org-cat", "sistema", "fus1-dup")), { status_registro: "mesclado", mesclado_em: { tipo: "sistema", id: "fus1-fica" }, atualizado_em: now }));
+    // membro de fora nunca mescla
+    await assertFails(updateDoc(doc(catDb("cat-ext"), caminho("org-cat", "sistema", "fus2-fica")), { status_registro: "mesclado", mesclado_em: { tipo: "sistema", id: "fus2-dup" } }));
+  });
+  await check("FUS06 relação do duplicado não é repontada, arquivada nem absorvida fora de uma fusão", async () => {
+    const u1 = catDb("cat-u1");
+    await assertFails(updateDoc(doc(u1, caminhoRel("org-cat", fus1RelSoDup.id)), { para: { tipo: "sistema", id: "fus1-fica", nome: "FUS1-FICA" }, entidades: ["setor/fus1-setor-b", "sistema/fus1-fica"], atualizado_em: now }));
+    await assertFails(updateDoc(doc(u1, caminhoRel("org-cat", fus1RelSoDup.id)), { status_registro: "arquivado", atualizado_em: now }));
+    await assertFails(updateDoc(doc(u1, caminhoRel("org-cat", fus1RelSoDup.id)), { status_registro: "mesclado", mesclado_em: { id: fus1RelIgualFica.id }, atualizado_em: now }));
+    await assertSucceeds(Promise.resolve());
+  });
+
+  await semearEnt("sistema", "fus3-fica", ["cs-1"]);
+  await semearEnt("sistema", "fus3-dup", ["cs-2"]);
+  await check("FUS07 admin da organização funde entidades de secretarias diferentes; usuário de outra org não mexe", async () => {
+    const fora = await fundirEntidadesNoBanco(bdDe("cat-ext"), pedidoFusao("cat-ext", "sistema", "fus3-fica", "fus3-dup"));
+    if (fora.ok) throw new Error("usuário de outra organização não pode");
+    const r = await fundirEntidadesNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "fus3-fica", "fus3-dup"));
+    if (!r.ok) throw new Error(motivoDe(r));
+    const fica = await lerEnt("sistema", "fus3-fica");
+    if (fica.secretaria_ids.join() !== "cs-1,cs-2") throw new Error("secretarias não somaram");
+    const d = await desfazerFusaoNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "x", "fus3-dup"));
+    if (!d.ok) throw new Error(motivoDe(d));
+    const depois = await lerEnt("sistema", "fus3-fica");
+    if (depois.secretaria_ids.join() !== "cs-1") throw new Error("admin ao desfazer devia tirar a secretaria que veio da fusão");
+  });
+  await check("FUS08 admin global também funde", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-ga"), pedidoFusao("cat-ga", "sistema", "fus3-fica", "fus3-dup"));
+    if (!r.ok) throw new Error(motivoDe(r));
+    const d = await desfazerFusaoNoBanco(bdDe("cat-ga"), pedidoFusao("cat-ga", "sistema", "x", "fus3-dup"));
+    if (!d.ok) throw new Error(motivoDe(d));
+  });
+
+  // Risco: restrito às secretarias onde aparece
+  await semearEnt("risco", "fus4-fica--cs-1", ["cs-1"]);
+  await semearEnt("risco", "fus4-dup--cs-1", ["cs-1"]);
+  await semearEnt("risco", "fus4-outro--cs-2", ["cs-2"]);
+  await semearEnt("setor", "fus4-setor", ["cs-1", "cs-2"]);
+  const fus4Rel = novaRelacao("org-cat", "cat-u1", refRel("setor", "fus4-setor"), refRel("risco", "fus4-dup--cs-1"), ["cs-1"]);
+  await semearRel(fus4Rel);
+  await check("FUS09 risco: usuário comum funde riscos das mesmas secretarias; relação restrita acompanha", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "risco", "fus4-fica--cs-1", "fus4-dup--cs-1"));
+    if (!r.ok) throw new Error(motivoDe(r));
+    const rel = await lerRel(fus4Rel.id);
+    if (rel.para.id !== "fus4-fica--cs-1" || !rel.restrita) throw new Error("relação do risco não foi repontada");
+    const d = await desfazerFusaoNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "risco", "x", "fus4-dup--cs-1"));
+    if (!d.ok) throw new Error(motivoDe(d));
+  });
+  await check("FUS10 risco de secretarias diferentes: só admin da organização funde (usuário com as duas, não)", async () => {
+    const comum = await fundirEntidadesNoBanco(bdDe("cat-u12"), pedidoFusao("cat-u12", "risco", "fus4-fica--cs-1", "fus4-outro--cs-2"));
+    if (comum.ok) throw new Error("usuário comum não pode alargar a visibilidade de um risco");
+    const u12 = catDb("cat-u12");
+    const lote = writeBatch(u12);
+    lote.update(doc(u12, caminho("org-cat", "risco", "fus4-fica--cs-1")), {
+      secretaria_ids: ["cs-1", "cs-2"], sinonimos: ["FUS4-OUTRO--CS-2"], sinonimos_normalizados: ["fus4-outro--cs-2"], atualizado_em: now,
+    });
+    lote.update(doc(u12, caminho("org-cat", "risco", "fus4-outro--cs-2")), {
+      status_registro: "mesclado", mesclado_em: { tipo: "risco", id: "fus4-fica--cs-1" },
+      fusao: { fica: { tipo: "risco", id: "fus4-fica--cs-1", nome: "x" }, relacoes: [] }, atualizado_em: now, atualizado_por: "cat-u12",
+    });
+    await assertFails(lote.commit());
+    const adm = await fundirEntidadesNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "risco", "fus4-fica--cs-1", "fus4-outro--cs-2"));
+    if (!adm.ok) throw new Error(motivoDe(adm));
+    const fica = await lerEnt("risco", "fus4-fica--cs-1");
+    if (fica.secretaria_ids.join() !== "cs-1,cs-2") throw new Error("risco devia passar a aparecer nas duas secretarias");
+    await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "risco", "fus4-fica--cs-1"))));
+    const d = await desfazerFusaoNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "risco", "x", "fus4-outro--cs-2"));
+    if (!d.ok) throw new Error(motivoDe(d));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "risco", "fus4-fica--cs-1"))));
+  });
+
+  await semearEnt("sistema", "fus5-fica", ["cs-1"], { validacao: validadaPor("cat-u1") });
+  await semearEnt("sistema", "fus5-rej", ["cs-1"], { validacao: { ...validadaPor("cat-u1"), status: "rejeitada" } });
+  await semearEnt("sistema", "fus5-arq", ["cs-1"], { status_registro: "arquivado" });
+  await check("FUS11 rejeitada, arquivada, procedimento e tipos diferentes não se fundem; a validação do que fica não muda", async () => {
+    if ((await fundirEntidadesNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "fus5-fica", "fus5-rej"))).ok) throw new Error("rejeitada");
+    if ((await fundirEntidadesNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "fus5-fica", "fus5-arq"))).ok) throw new Error("arquivada");
+    if ((await fundirEntidadesNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "fus5-fica", "fus5-fica"))).ok) throw new Error("ela mesma");
+    if ((await fundirEntidadesNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "fus5-fica", "rel-setor"))).ok) throw new Error("tipos diferentes");
+    await semearEnt("sistema", "fus5-ok", ["cs-1"]);
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus5-fica", "fus5-ok"));
+    if (!r.ok) throw new Error(motivoDe(r));
+    const fica = await lerEnt("sistema", "fus5-fica");
+    if (fica.validacao.status !== "validada" || fica.validacao.validado_por_uid !== "cat-u1") throw new Error("validação mudou");
+  });
+  await check("FUS12 nunca mistura organizações: mesmo id em duas organizações, cada fusão fica na sua", async () => {
+    await semearEnt("sistema", "fus6-fica", ["cs-1"]);
+    await semearEnt("sistema", "fus6-dup", ["cs-1"]);
+    await semearEnt("sistema", "fus6-fica", ["cs-9"], {}, "org-cat2");
+    await semearEnt("sistema", "fus6-dup", ["cs-9"], {}, "org-cat2");
+    const r = await fundirEntidadesNoBanco(bdDe("cat-ext"), pedidoFusao("cat-ext", "sistema", "fus6-fica", "fus6-dup", "org-cat2"));
+    if (!r.ok) throw new Error(motivoDe(r));
+    if ((await lerEnt("sistema", "fus6-dup")).status_registro !== "ativo") throw new Error("vazou para a outra organização");
+    if ((await lerEnt("sistema", "fus6-dup", "org-cat2")).status_registro !== "mesclado") throw new Error("não fundiu na própria");
+    const u1 = catDb("cat-u1");
+    await assertFails(updateDoc(doc(u1, caminho("org-cat2", "sistema", "fus6-fica")), { sinonimos: ["x"], atualizado_em: now }));
+    const ext = catDb("cat-ext");
+    const lote = writeBatch(ext);
+    lote.update(doc(ext, caminho("org-cat", "sistema", "fus6-dup")), { status_registro: "mesclado", mesclado_em: { tipo: "sistema", id: "fus6-fica" } });
+    await assertFails(lote.commit());
+  });
+  await check("FUS13 kg_entity_resolutions está bloqueada para todos, até para admin global", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "kg_entity_resolutions/res-fus"), { id: "res-fus", organizacao_id: "org-cat", scope_key: "cs-1", secretaria_ids: ["cs-1"] });
+    });
+    for (const uid of ["cat-ga", "cat-admin", "cat-u1"]) {
+      const db = catDb(uid);
+      await assertFails(getDoc(doc(db, "kg_entity_resolutions/res-fus")));
+      await assertFails(getDocs(query(collection(db, "kg_entity_resolutions"), where("organizacao_id", "==", "org-cat"))));
+      await assertFails(setDoc(doc(db, "kg_entity_resolutions/res-novo"), { id: "res-novo", organizacao_id: "org-cat", scope_key: "cs-1", secretaria_ids: ["cs-1"] }));
+      await assertFails(updateDoc(doc(db, "kg_entity_resolutions/res-fus"), { scope_key: "cs-1" }));
+      await assertFails(deleteDoc(doc(db, "kg_entity_resolutions/res-fus")));
+    }
+  });
+
+  await semearEnt("sistema", "fus7-fica", ["cs-1"]);
+  await semearEnt("sistema", "fus7-dup", ["cs-1"]);
+  await check("FUS14 limite: 150 relações cabem numa fusão de usuário comum; com 151 o app recusa sem gravar", async () => {
+    const montar = async (prefixo: string, quantas: number) => {
+      await semearEnt("sistema", `${prefixo}-fica`, ["cs-1"]);
+      await semearEnt("sistema", `${prefixo}-dup`, ["cs-1"]);
+      const alvos = Array.from({ length: quantas }, (_, i) => `${prefixo}-setor-${i}`);
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        for (const id of alvos) await setDoc(doc(ctx.firestore(), caminho("org-cat", "setor", id)), entidadeBase("setor", id, "org-cat", ["cs-1"]));
+      });
+      for (const id of alvos) await semearRel(novaRelacao("org-cat", "cat-u1", refRel("setor", id), refRel("sistema", `${prefixo}-dup`), ["cs-1"]));
+    };
+    await montar("fus8", 150);
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus8-fica", "fus8-dup"));
+    if (!r.ok) throw new Error(`150 relações deveriam caber: ${motivoDe(r)}`);
+    if ((await lerEnt("sistema", "fus8-dup")).status_registro !== "mesclado") throw new Error("não fundiu");
+    await montar("fus9x", 151);
+    const demais = await fundirEntidadesNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "fus9x-fica", "fus9x-dup"));
+    if (demais.ok) throw new Error("151 relações deveriam ser recusadas");
+    if ((await lerEnt("sistema", "fus9x-dup")).status_registro !== "ativo") throw new Error("não pode ter gravado nada");
   });
 
   await env.cleanup();

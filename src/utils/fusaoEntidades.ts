@@ -270,6 +270,29 @@ function decidida(rel: RelacaoCatalogo): boolean {
   return (rel.validacao?.status || "pendente") !== "pendente";
 }
 
+/**
+ * Das relações que citam o que fica, as que podem ser "a mesma" de alguma relação do duplicado
+ * depois de repontada. Só essas precisam ser relidas dentro da transação.
+ */
+export function relacoesCandidatasAUniao(
+  fica: EntidadeCatalogo,
+  duplicado: EntidadeCatalogo,
+  doDuplicado: RelacaoCatalogo[],
+  daFica: RelacaoCatalogo[]
+): RelacaoCatalogo[] {
+  const chaves = new Set<string>();
+  for (const rel of doDuplicado) {
+    chaves.add(
+      chaveLogicaDaRelacao({
+        tipo_relacao: rel.tipo_relacao,
+        de: trocarPonta(rel.de, duplicado, fica),
+        para: trocarPonta(rel.para, duplicado, fica),
+      })
+    );
+  }
+  return daFica.filter((r) => r.status_registro === "ativo" && chaves.has(chaveLogicaDaRelacao(r)));
+}
+
 export interface EntradaFusaoRelacoes {
   fica: EntidadeCatalogo;
   duplicado: EntidadeCatalogo;
@@ -475,7 +498,7 @@ export function podeDesfazerFusao(
 }
 
 export interface OpcoesDesfazer {
-  /** Admin pode tirar secretarias; usuário comum nunca remove secretaria de uma entidade. */
+  /** Admin pode tirar secretarias (e POPIs das relações); usuário comum nunca remove secretaria. */
   admin: boolean;
   /** Secretaria de cada POPI, para não tirar uma secretaria que ainda tem POPI na entidade. */
   secretariaDoPopi?: (popiId: string) => string | undefined;
@@ -575,9 +598,9 @@ export function planejarDesfazerRelacoes(
       const popisTirados = new Set((rel.popi_ids || []).filter((id) => !popisAntes.has(id)));
       const secretariasTiradas = new Set((rel.secretaria_ids || []).filter((s) => !secretariasAntes.has(s)));
       const campos: Record<string, unknown> = {};
-      const popis = (mantida.popi_ids || []).filter((id) => !popisTirados.has(id));
-      if (popis.length !== (mantida.popi_ids || []).length && popis.length > 0) campos.popi_ids = popis;
       if (opcoes.admin) {
+        const popis = (mantida.popi_ids || []).filter((id) => !popisTirados.has(id));
+        if (popis.length !== (mantida.popi_ids || []).length && popis.length > 0) campos.popi_ids = popis;
         const secretarias = (mantida.secretaria_ids || []).filter((s) => !secretariasTiradas.has(s));
         if (secretarias.length !== (mantida.secretaria_ids || []).length && secretarias.length > 0) {
           campos.secretaria_ids = secretarias;
