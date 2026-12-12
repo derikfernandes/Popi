@@ -77,7 +77,6 @@ async function runTests() {
     visiblePopis: fx.popis,
     extractions: fx.extractions,
     crossRelations: [fx.redundancy],
-    resolutions: [],
   });
 
   const baseline = projectFilteredGraph(graph, createDefaultGraphFilterState(), { nodeId: null, edgeId: null });
@@ -204,7 +203,6 @@ async function runTests() {
     fullGraph: graph,
     visiblePopis: fx.popis,
     extractions: fx.extractions,
-    resolutions: [],
     crossRelations: [fx.redundancy],
     validations: {},
   };

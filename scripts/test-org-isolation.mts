@@ -12,7 +12,7 @@ import type { POPI } from "../src/types";
 import type {
   KgCrossRelationDoc,
   KgDiagnosticDoc,
-  KgEntityResolutionDoc,
+  
   PopiIntelligenceDoc,
 } from "../src/types/intelligence";
 import { assembleKnowledgeGraph } from "../src/utils/knowledgeGraph";
@@ -145,23 +145,6 @@ const crossOrgRelation = {
   analyzed_at: "2026-01-03T00:00:00.000Z",
 } as unknown as KgCrossRelationDoc;
 
-const crossOrgResolution = {
-  id: "res-cross",
-  canonical_key: "sistema_sei",
-  canonical_name: "Sistema SEI",
-  entity_type: "sistema",
-  member_normalized_keys: ["sistema_sei"],
-  aliases: [],
-  justification: "teste",
-  confidence: 0.9,
-  needs_human_review: false,
-  source_popi_ids: [empA.id, prefA.id],
-  secretaria_ids: ["sec-emp", "sec-pref"],
-  organizacao_id: EMPRESA,
-  scope_key: "x",
-  analyzed_at: "2026-01-03T00:00:00.000Z",
-} as unknown as KgEntityResolutionDoc;
-
 const crossOrgDiagnostic = {
   id: "diag-cross",
   category: "integracao",
@@ -274,7 +257,6 @@ function graphFor(org: string, popis: POPI[]) {
   return assembleKnowledgeGraph({
     visiblePopis: popis,
     extractions,
-    resolutions: [crossOrgResolution],
     crossRelations: [crossOrgRelation],
     validations: {},
     diagnostics: [crossOrgDiagnostic],
@@ -320,14 +302,13 @@ test("sem organização informada, dados misturados não geram aresta entre orga
   const g = assembleKnowledgeGraph({
     visiblePopis: [empA, prefA, empB],
     extractions,
-    resolutions: [crossOrgResolution],
     crossRelations: [crossOrgRelation],
     diagnostics: [crossOrgDiagnostic],
   });
   assertNoCrossOrg(g, new Set([empA.id, empB.id]));
 });
 
-test("relação, resolução e diagnóstico que cruzam organizações são descartados", () => {
+test("relação e diagnóstico que cruzam organizações são descartados", () => {
   const g = graphFor(EMPRESA, [empA, empB, prefA]);
   assert.equal(
     g.edges.some((e) => e.description.includes("Ligação indevida")),

@@ -6,7 +6,7 @@ import { filterPopisForUser } from "../src/permissions";
 import type {
   KgCrossRelationDoc,
   KgDiagnosticDoc,
-  KgEntityResolutionDoc,
+  
   KgValidationDoc,
   PopiIntelligenceDoc,
 } from "../src/types/intelligence";
@@ -415,7 +415,6 @@ async function runTests() {
     },
   ];
 
-  const resolutions: KgEntityResolutionDoc[] = [];
   const diagnostics: KgDiagnosticDoc[] = [
     {
       id: "diag_cross_secretaria",
@@ -441,7 +440,6 @@ async function runTests() {
   const adminGraph = assembleKnowledgeGraph({
     visiblePopis: allPopis,
     extractions,
-    resolutions,
     crossRelations,
     diagnostics,
   });
@@ -514,7 +512,6 @@ async function runTests() {
   const graphAfterReject = assembleKnowledgeGraph({
     visiblePopis: allPopis,
     extractions: reprocessedExtractions,
-    resolutions,
     crossRelations,
     validations,
     diagnostics,
@@ -590,7 +587,6 @@ async function runTests() {
   const saudeGraph = assembleKnowledgeGraph({
     visiblePopis: visibleForSaude,
     extractions,
-    resolutions,
     crossRelations,
     diagnostics,
   });
@@ -627,7 +623,6 @@ async function runTests() {
   const emptyGraph = assembleKnowledgeGraph({
     visiblePopis: filterPopisForUser(allPopis, unassignedUser, { ...membroSaude, uid: "uid-empty", secretaria_ids: [] }),
     extractions,
-    resolutions,
     crossRelations,
     diagnostics,
   });
@@ -653,16 +648,6 @@ async function runTests() {
       if (promptStr.includes("CATÁLOGO E RESUMOS")) {
         return {
           text: JSON.stringify({
-            entity_resolutions: [
-              {
-                canonical_name: "Sistema Estadual CROSS",
-                entity_type: "sistema",
-                member_keys: [sys1, "chave_inexistente_ignorada"],
-                justification: "Ambos referenciam o mesmo sistema.",
-                confidence: 0.91,
-                needs_human_review: false,
-              },
-            ],
             cross_relations: [
               {
                 source_key: procKeyS1,
@@ -745,9 +730,9 @@ async function runTests() {
     assert.equal(linkRes.status, 200);
     const linkBody = (await linkRes.json()) as any;
     assert.equal(
-      linkBody.entity_resolutions.length,
-      0,
-      "Resolução com <2 member_keys válidos após filtragem de chave inexistente deve ser descartada com segurança"
+      "entity_resolutions" in linkBody,
+      false,
+      "A resposta não traz mais resoluções de entidades (equivalências vêm do catálogo)"
     );
     assert.equal(linkBody.cross_relations.length, 1);
     assert.equal(linkBody.cross_relations[0].scope_key, "sec-saude");

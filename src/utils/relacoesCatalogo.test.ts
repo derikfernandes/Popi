@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import type { EntidadeCatalogo } from "../types/catalogo";
 import type { ExtractedPopiEntity, ExtractedPopiRelation, KgCrossRelationDoc, PopiIntelligenceDoc } from "../types/intelligence";
+import { assembleKnowledgeGraph } from "./knowledgeGraph.ts";
+import type { POPI } from "../types";
 import { agruparCatalogoPorTipo, planejarMigracaoCatalogo } from "./catalogoEntidades.ts";
 import {
   camposDeValidacaoDaRelacao,
@@ -351,6 +353,100 @@ check("validação: admin ou membro da secretaria; grava no próprio documento",
   const campos = camposDeValidacaoDaRelacao("validar", { uid: "u1", nome: "Ana" }, agora, "confere") as { validacao: { status: string; validado_por_uid: string } };
   assert.equal(campos.validacao.status, "validada");
   assert.equal(campos.validacao.validado_por_uid, "u1");
+});
+
+function popiBasico(id: string, titulo: string, secretaria = "sec-1"): POPI {
+  return {
+    id,
+    report_number: "001/2026",
+    sequential_number: 1,
+    year: 2026,
+    secretaria_id: secretaria,
+    secretaria_name: secretaria,
+    organizacao_id: "org-a",
+    title: titulo,
+    department: "Compras",
+    division: "",
+    status: "aprovado",
+    routine_category: "",
+    improvement_categories: [],
+    created_by: "u",
+    updated_by: "u",
+    created_at: agora,
+    updated_at: agora,
+    approved_at: null,
+    archived_at: null,
+  } as POPI;
+}
+
+check("grafo usa as relações do catálogo e a validação mora no documento da relação", () => {
+  const analise = intel();
+  const catalogo = catalogoDe([analise]);
+  const relacoes = relacoesDoPopi(analise, ctx);
+  const popis = [popiBasico("popi-1", analise.popi_title)];
+  const montar = () =>
+    assembleKnowledgeGraph({ visiblePopis: popis, extractions: { "popi-1": analise }, catalogo, relacoes, organizacaoId: "org-a" });
+
+  let grafo = montar();
+  const uso = relacoes.find((r) => r.tipo_relacao === "UTILIZA")!;
+  const aresta = grafo.edges.find((e) => e.relacao_id === uso.id);
+  assert.ok(aresta, "a aresta aponta para o documento da relação");
+  assert.equal(aresta!.validation_status, "pending");
+  const no = grafo.nodes.find((n) => n.catalogo_ref?.id === "admc");
+  assert.equal(no?.catalogo_ref?.tipo, "sistema");
+
+  uso.validacao = { status: "validada", validado_por_uid: "u9", validado_por_nome: "Ana", validado_em: agora, observacao: null, origem: "humano" };
+  grafo = montar();
+  assert.equal(grafo.edges.find((e) => e.relacao_id === uso.id)?.validation_status, "validated");
+  uso.validacao = { ...uso.validacao, status: "rejeitada" };
+  grafo = montar();
+  assert.equal(grafo.edges.find((e) => e.relacao_id === uso.id)?.validation_status, "rejected");
+});
+
+check("grafo: dois nomes do catálogo ligados por sinônimo viram um nó; entidades ativas diferentes ficam separadas", () => {
+  const analise = intel({ entities: [entidade("ADMC", "sistema"), entidade("ADMC Web", "sistema"), entidade("Compras Web", "sistema")], relations: [] });
+  const catalogo = catalogoDe([analise]);
+  const admc = achar(catalogo.sistema, "ADMC");
+  const web = achar(catalogo.sistema, "ADMC Web");
+  admc.sinonimos = ["ADMC Web"];
+  admc.sinonimos_normalizados = [web.nome_normalizado];
+  web.status_registro = "mesclado";
+  web.mesclado_em = { tipo: "sistema", id: admc.id };
+  const grafo = assembleKnowledgeGraph({
+    visiblePopis: [popiBasico("popi-1", analise.popi_title)],
+    extractions: { "popi-1": analise },
+    catalogo,
+    organizacaoId: "org-a",
+  });
+  const sistemas = grafo.nodes.filter((n) => n.entity_type === "sistema").map((n) => n.name).sort();
+  assert.deepEqual(sistemas, ["ADMC", "Compras Web"]);
+});
+
+check("grafo: relação entre procedimentos só aparece se todos os POPIs forem visíveis", () => {
+  const a = intel({ popi_id: "popi-a", entities: [], relations: [] });
+  const b = intel({ popi_id: "popi-b", popi_title: "Outro", entities: [], relations: [] });
+  const catalogo = catalogoDe([a, b]);
+  const rel = criarRelacao(
+    {
+      de: { tipo: "procedimento", id: "popi-a", nome: "A" },
+      para: { tipo: "procedimento", id: "popi-b", nome: "B" },
+      tipoRelacao: "DEPENDE_DE",
+      natureza: "inferida",
+      descricao: "d",
+      justificativa: "j",
+      confianca: 0.8,
+      evidencias: [],
+      entrePopis: true,
+      popiIds: ["popi-a", "popi-b"],
+      secretariaIds: ["sec-1"],
+    },
+    { ...ctx, geradaPor: "analise_transversal" }
+  )!;
+  const extractions = { "popi-a": a, "popi-b": b };
+  const comAmbos = assembleKnowledgeGraph({ visiblePopis: [popiBasico("popi-a", "x"), popiBasico("popi-b", "y")], extractions, catalogo, relacoes: [rel], organizacaoId: "org-a" });
+  assert.equal(comAmbos.edges.some((e) => e.relacao_id === rel.id), true);
+  const soUm = assembleKnowledgeGraph({ visiblePopis: [popiBasico("popi-a", "x")], extractions, catalogo, relacoes: [rel], organizacaoId: "org-a" });
+  assert.equal(soUm.edges.some((e) => e.relacao_id === rel.id), false);
 });
 
 console.log(`\n${ok} verificações de relações do catálogo passaram.`);
