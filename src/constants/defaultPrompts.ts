@@ -398,10 +398,9 @@ CATÁLOGO E RESUMOS DOS PROCEDIMENTOS ANALISADOS:
 {{catalog_and_digests}}
 
 REGRAS OBRIGATÓRIAS:
-1. Em 'entity_resolutions', agrupe chaves ('member_keys') da mesma categoria que representem a mesma entidade institucional com grafias diferentes (ex.: Setor Financeiro vs Departamento Financeiro), sinalizando 'needs_human_review: true' quando houver ambiguidade.
-2. Em 'cross_relations', identifique conexões semânticas entre procedimentos ou entidades transversais (DEPENDE_DE, ANTECEDE, COMPARTILHA_DADOS_COM, IMPACTA, POSSIVEL_REDUNDANCIA, POSSIVEL_CONTRADICAO, etc.), diferenciando 'documented' de 'inferred' e citando evidências reais ('popi_id', 'snippet').
-3. Em 'diagnostics', registre oportunidades transversais reais de integração, padronização, automação ou controle, apontando limitações documentais quando existirem.
-4. Retorne estritamente o JSON definido pelo schema.`
+1. Em 'cross_relations', identifique conexões semânticas entre procedimentos ou entidades transversais (DEPENDE_DE, ANTECEDE, COMPARTILHA_DADOS_COM, IMPACTA, POSSIVEL_REDUNDANCIA, POSSIVEL_CONTRADICAO, etc.), diferenciando 'documented' de 'inferred' e citando evidências reais ('popi_id', 'snippet').
+2. Em 'diagnostics', registre oportunidades transversais reais de integração, padronização, automação ou controle, apontando limitações documentais quando existirem.
+3. Retorne estritamente o JSON definido pelo schema.`
   },
   {
     id: "intelligence-diagnostics",

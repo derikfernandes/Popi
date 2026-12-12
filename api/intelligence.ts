@@ -10,7 +10,6 @@ import {
   type ImprovementSignal,
   type KgCrossRelationDoc,
   type KgDiagnosticDoc,
-  type KgEntityResolutionDoc,
   type KnowledgeEntityType,
   type PopiIntelligenceDoc,
 } from "../src/types/intelligence.js";
@@ -190,47 +189,6 @@ const extractPopiSchema = {
 const resolveAndLinkSchema = {
   type: Type.OBJECT,
   properties: {
-    entity_resolutions: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          canonical_name: {
-            type: Type.STRING,
-            description: "Nome institucional padronizado para a entidade unificada.",
-          },
-          entity_type: {
-            type: Type.STRING,
-            description: "Categoria canônica comum aos membros equivalentes.",
-          },
-          member_keys: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "Lista com 2 ou mais normalized_key do catálogo que representam a mesma entidade real.",
-          },
-          justification: {
-            type: Type.STRING,
-            description: "Justificativa técnica da equivalência semântica.",
-          },
-          confidence: {
-            type: Type.NUMBER,
-            description: "Confiança entre 0.0 e 1.0.",
-          },
-          needs_human_review: {
-            type: Type.BOOLEAN,
-            description: "true quando houver ambiguidade organizacional que recomende validação humana.",
-          },
-        },
-        required: [
-          "canonical_name",
-          "entity_type",
-          "member_keys",
-          "justification",
-          "confidence",
-          "needs_human_review",
-        ],
-      },
-    },
     cross_relations: {
       type: Type.ARRAY,
       items: {
@@ -323,7 +281,7 @@ const resolveAndLinkSchema = {
       },
     },
   },
-  required: ["entity_resolutions", "cross_relations", "diagnostics"],
+  required: ["cross_relations", "diagnostics"],
 };
 
 export function buildDefaultExtractPopiPrompt(popiContext: string): string {
@@ -338,19 +296,14 @@ Abaixo estão os resumos estruturados e o catálogo de entidades extraídas de m
 CATÁLOGO E RESUMOS DOS PROCEDIMENTOS ANALISADOS:
 ${catalogAndDigests}
 
-SUA TAREFA EM TRÊS ETAPAS:
-1. RESOLUÇÃO DE ENTIDADES EQUIVALENTES ('entity_resolutions'):
-   - Identifique pares ou grupos de chaves ('member_keys') da MESMA categoria funcional que representam a mesma entidade real com nomes diferentes (ex.: "Departamento Financeiro", "Setor Financeiro" e "Área de Finanças"; ou "Prontuário SAMS" e "Sistema E-SAMS").
-   - NÃO agrupe documentos genéricos vagos (ex.: duas "Planilhas de Controle" de assuntos completamente distintos) a menos que os resumos comprovem ser o mesmo artefato compartilhado.
-   - Marque 'needs_human_review: true' quando a equivalência for provável mas tiver algum grau de ambiguidade institucional.
-
-2. RELACIONAMENTOS TRANSVERSAIS ('cross_relations'):
+SUA TAREFA EM DUAS ETAPAS:
+1. RELACIONAMENTOS TRANSVERSAIS ('cross_relations'):
    - Identifique conexões semânticas e operacionais ENTRE procedimentos diferentes (nós 'ent_procedimento_...') ou entre entidades de procedimentos distintos:
      DEPENDE_DE, ANTECEDE, COMPARTILHA_DADOS_COM, IMPACTA, POSSIVEL_REDUNDANCIA, POSSIVEL_CONTRADICAO, FISCALIZA, CONTROLA, REGULAMENTA, RELACIONADO_A.
    - Use 'documented' somente quando um procedimento mencionar explicitamente o outro fluxo/entrega; caso seja uma dedução sistêmica pelo cruzamento das entradas, saídas, sistemas ou responsabilidades, use 'inferred'.
    - Toda relação transversal DEVE citar em 'evidences' pelo menos os 'popi_id's reais envolvidos com trechos verídicos dos resumos fornecidos.
 
-3. OPORTUNIDADES E DIAGNÓSTICOS TRANSVERSAIS ('diagnostics'):
+2. OPORTUNIDADES E DIAGNÓSTICOS TRANSVERSAIS ('diagnostics'):
    - Aponte oportunidades reais de integração entre sistemas, padronização, automação, riscos compartilhados, possíveis duplicidades ou contradições observadas no cruzamento dos procedimentos analisados.
    - Sinalize limitações da inferência em 'limitations_note' quando faltar detalhe documental.
 
@@ -864,13 +817,12 @@ export function registerIntelligenceRoutes(
     }
   });
 
-  // 2. Resolve entidades equivalentes e identifica relações transversais entre procedimentos
+  // 2. Identifica relações transversais entre procedimentos
   app.post("/api/intelligence/resolve-and-link", async (req, res) => {
     try {
       const { extractions, customPrompt } = req.body ?? {};
       if (!Array.isArray(extractions) || extractions.length < 2) {
         return res.json({
-          entity_resolutions: [],
           cross_relations: [],
           diagnostics: [],
         });
@@ -881,7 +833,6 @@ export function registerIntelligenceRoutes(
       );
       if (validExtractions.length < 2) {
         return res.json({
-          entity_resolutions: [],
           cross_relations: [],
           diagnostics: [],
         });
@@ -914,7 +865,6 @@ export function registerIntelligenceRoutes(
       const batches = buildTransversalCandidateBatches(validExtractions, vectors);
       const nowIso = new Date().toISOString();
 
-      const resolutionMap = new Map<string, KgEntityResolutionDoc>();
       const crossRelMap = new Map<string, KgCrossRelationDoc>();
       const diagnosticMap = new Map<string, KgDiagnosticDoc>();
 
@@ -1010,78 +960,6 @@ export function registerIntelligenceRoutes(
         });
 
         const parsed = JSON.parse(response.text || "{}");
-
-        // Sanitiza resoluções de equivalência garantindo escopo estrito de POPIs/Secretarias
-        for (const rawRes of Array.isArray(parsed?.entity_resolutions)
-          ? parsed.entity_resolutions
-          : []) {
-          const rawMembers: string[] = Array.isArray(rawRes?.member_keys)
-            ? rawRes.member_keys.map((k: unknown) => String(k || "").trim())
-            : [];
-          const validMembers = Array.from(
-            new Set(
-              rawMembers.filter((k) => {
-                const meta = catalogMeta.get(k);
-                return Boolean(meta && meta.entity_type !== "procedimento");
-              })
-            )
-          ).sort();
-
-          if (validMembers.length < 2) continue;
-
-          const entityType = coerceEntityType(
-            rawRes?.entity_type || catalogMeta.get(validMembers[0])?.entity_type
-          );
-          if (entityType === "procedimento") continue;
-
-          const canonicalName = String(rawRes?.canonical_name || "").trim();
-          if (!canonicalName) continue;
-
-          const canonicalKey = buildNormalizedEntityKey(entityType, canonicalName);
-          const popiIdSet = new Set<string>();
-          const aliases = new Set<string>();
-          for (const mk of validMembers) {
-            const meta = catalogMeta.get(mk);
-            if (!meta) continue;
-            aliases.add(meta.name);
-            for (const pid of meta.popiIds) popiIdSet.add(pid);
-          }
-
-          const sourcePopiIds = Array.from(popiIdSet).sort();
-          if (sourcePopiIds.length === 0) continue;
-
-          const { secretariaIds, scopeKey } = buildScopeKey(
-            sourcePopiIds.map((pid) => extByPopiId.get(pid)?.secretaria_id || "")
-          );
-          if (secretariaIds.length === 0) continue;
-
-          const resId = buildDeterministicFirestoreId(
-            "res",
-            `${organizacaoId}__${canonicalKey}__${validMembers.join("_")}__${scopeKey}`
-          );
-
-          resolutionMap.set(
-            resId,
-            withOrganizacaoId(
-              {
-                id: resId,
-                canonical_key: canonicalKey,
-                canonical_name: canonicalName.slice(0, 180),
-                entity_type: entityType,
-                member_normalized_keys: validMembers,
-                aliases: Array.from(aliases),
-                justification: String(rawRes?.justification || "").trim().slice(0, 420),
-                confidence: clampConfidence(rawRes?.confidence, 0.8),
-                needs_human_review: Boolean(rawRes?.needs_human_review),
-                source_popi_ids: sourcePopiIds,
-                secretaria_ids: secretariaIds,
-                scope_key: scopeKey,
-                analyzed_at: nowIso,
-              },
-              organizacaoId
-            )
-          );
-        }
 
         // Sanitiza relações transversais
         for (const rawRel of Array.isArray(parsed?.cross_relations)
@@ -1243,7 +1121,6 @@ export function registerIntelligenceRoutes(
       }
 
       return res.json({
-        entity_resolutions: Array.from(resolutionMap.values()),
         cross_relations: Array.from(crossRelMap.values()),
         diagnostics: Array.from(diagnosticMap.values()),
       });
