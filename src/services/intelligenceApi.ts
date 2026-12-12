@@ -6,7 +6,6 @@ import type {
   ImprovementSignal,
   KgCrossRelationDoc,
   KgDiagnosticDoc,
-  KgEntityResolutionDoc,
   PopiIntelligenceDoc,
 } from "../types/intelligence";
 import { RequestAbortedError } from "./popiApi";
@@ -22,7 +21,6 @@ export interface ExtractPopiIntelligenceResponse {
 }
 
 export interface ResolveAndLinkResponse {
-  entity_resolutions: KgEntityResolutionDoc[];
   cross_relations: KgCrossRelationDoc[];
   diagnostics: KgDiagnosticDoc[];
 }

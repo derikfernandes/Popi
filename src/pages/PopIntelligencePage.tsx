@@ -51,7 +51,6 @@ function PopIntelligenceWorkspace() {
     analyzePendingOrOutdatedPopis,
     runTransversalLinkingOnly,
     validateRelation,
-    validateEntityResolution,
     clearValidation,
     perspective,
     setPerspective,
@@ -316,7 +315,6 @@ function PopIntelligenceWorkspace() {
             onSelectNode={handleFocusNode}
             onSelectEdge={selectEdge}
             onValidateRelation={validateRelation}
-            onValidateResolution={validateEntityResolution}
             onClearValidation={clearValidation}
             diagnosticViews={diagnosticViews}
             diagnosticsRunning={progress.running}
@@ -341,10 +339,10 @@ function PopIntelligenceWorkspace() {
 
 export default function PopIntelligencePage() {
   return (
-    <PopIntelligenceProvider>
-      <CatalogoProvider>
+    <CatalogoProvider>
+      <PopIntelligenceProvider>
         <PopIntelligenceWorkspace />
-      </CatalogoProvider>
-    </PopIntelligenceProvider>
+      </PopIntelligenceProvider>
+    </CatalogoProvider>
   );
 }

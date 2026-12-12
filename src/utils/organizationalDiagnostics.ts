@@ -1,3 +1,5 @@
+import type { CatalogoPorTipo } from "../types/catalogo";
+import type { RelacaoCatalogo } from "../types/relacao";
 import type { POPI } from "../types";
 import {
   MAX_DIAGNOSTIC_SECRETARIAS,
@@ -19,7 +21,6 @@ import type {
   HumanValidationStatus,
   KgCrossRelationDoc,
   KgDiagnosticDoc,
-  KgEntityResolutionDoc,
   KgValidationDoc,
   KnowledgeEntityType,
   PopiIntelligenceDoc,
@@ -818,7 +819,8 @@ export interface BuildScopedDiagnosticContextParams {
   fullGraph: AssembledKnowledgeGraph;
   visiblePopis: POPI[];
   extractions: Record<string, PopiIntelligenceDoc>;
-  resolutions: KgEntityResolutionDoc[];
+  catalogo?: CatalogoPorTipo;
+  relacoes?: RelacaoCatalogo[];
   crossRelations: KgCrossRelationDoc[];
   validations: Record<string, KgValidationDoc>;
   scope: DiagnosticScope;
@@ -847,7 +849,8 @@ export function buildScopedDiagnosticContext(
   const scopedGraph = assembleKnowledgeGraph({
     visiblePopis: resolved.popis,
     extractions,
-    resolutions: params.resolutions,
+    catalogo: params.catalogo,
+    relacoes: params.relacoes,
     crossRelations: params.crossRelations,
     validations: params.validations,
   });

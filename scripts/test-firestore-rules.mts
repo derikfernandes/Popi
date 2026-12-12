@@ -14,6 +14,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   collection,
+  arrayUnion,
   collectionGroup,
   deleteDoc,
   doc,
@@ -35,6 +36,8 @@ import {
   planejarReclassificacao,
   redirecionarEntradaReclassificada,
 } from "../src/utils/catalogoEntidades";
+import { criarRelacao } from "../src/utils/relacoesCatalogo";
+import type { RefEntidade } from "../src/types/relacao";
 import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
 
 const PROJECT_ID = "popi-rules-test";
@@ -1506,6 +1509,222 @@ async function main() {
       updateDoc(ref, { possivel_duplicata_de: null, nome: "Outro nome", atualizado_em: now, atualizado_por: "cat-u1" })
     );
   });
+  console.log("\n== Relações entre entidades (uma coleção por organização) ==");
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const adm = ctx.firestore();
+    await setDoc(doc(adm, caminho("org-cat", "sistema", "rel-sis")), entidadeBase("sistema", "rel-sis", "org-cat", ["cs-1", "cs-2"]));
+    await setDoc(doc(adm, caminho("org-cat", "setor", "rel-setor")), entidadeBase("setor", "rel-setor", "org-cat", ["cs-1", "cs-2"]));
+    await setDoc(doc(adm, caminho("org-cat", "risco", "rel-risco--cs-1")), entidadeBase("risco", "rel-risco--cs-1", "org-cat", ["cs-1"]));
+    await setDoc(doc(adm, caminho("org-cat", "risco", "rel-risco--cs-2")), entidadeBase("risco", "rel-risco--cs-2", "org-cat", ["cs-2"]));
+    await setDoc(doc(adm, caminho("org-cat2", "sistema", "rel-sis")), entidadeBase("sistema", "rel-sis", "org-cat2", ["cs-9"]));
+    await setDoc(doc(adm, caminho("org-cat2", "setor", "rel-setor")), entidadeBase("setor", "rel-setor", "org-cat2", ["cs-9"]));
+  });
+
+  const refRel = (tipo: string, id: string): RefEntidade => ({ tipo: tipo as RefEntidade["tipo"], id, nome: id.toUpperCase() });
+  const novaRelacao = (
+    orgId: string,
+    uid: string,
+    de: RefEntidade,
+    para: RefEntidade,
+    secretarias: string[],
+    popis: string[] = ["popi-1"]
+  ) => {
+    const rel = criarRelacao(
+      {
+        de,
+        para,
+        tipoRelacao: "UTILIZA",
+        natureza: "documentada",
+        descricao: "O setor utiliza o sistema.",
+        justificativa: "Citado no POPI.",
+        confianca: 0.8,
+        evidencias: [],
+        entrePopis: false,
+        popiIds: popis,
+        secretariaIds: secretarias,
+        popiOrigem: popis[0],
+      },
+      { organizacaoId: orgId, uid, agoraIso: now, geradaPor: "analise_popi" }
+    );
+    if (!rel) throw new Error("relação de teste inválida");
+    return rel;
+  };
+  const caminhoRel = (orgId: string, id: string) => `organizacoes/${orgId}/relacao/${id}`;
+  const relSetorSis = novaRelacao("org-cat", "cat-u1", refRel("setor", "rel-setor"), refRel("sistema", "rel-sis"), ["cs-1"]);
+  const relRiscoCs1 = novaRelacao("org-cat", "cat-u1", refRel("setor", "rel-setor"), refRel("risco", "rel-risco--cs-1"), ["cs-1"]);
+  const relRiscoCs2 = novaRelacao("org-cat", "cat-u2", refRel("setor", "rel-setor"), refRel("risco", "rel-risco--cs-2"), ["cs-2"], ["popi-2"]);
+
+  await check("REL01 membro grava relação da própria secretaria, com o formato que o app monta", async () => {
+    await assertSucceeds(setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relSetorSis.id)), relSetorSis as never));
+    await assertSucceeds(setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relRiscoCs1.id)), relRiscoCs1 as never));
+    await assertSucceeds(setDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", relRiscoCs2.id)), relRiscoCs2 as never));
+    if (!relRiscoCs1.restrita || relSetorSis.restrita) throw new Error("marcação de restrita errada");
+  });
+  await check("REL02 outra organização não lê, lista, cria, altera nem apaga relações (nem com o mesmo id)", async () => {
+    const ext = catDb("cat-ext");
+    await assertFails(getDoc(doc(ext, caminhoRel("org-cat", relSetorSis.id))));
+    await assertFails(getDocs(collection(ext, "organizacoes/org-cat/relacao")));
+    await assertFails(setDoc(doc(ext, caminhoRel("org-cat", "rel-x")), { ...relSetorSis, id: "rel-x" } as never));
+    await assertFails(updateDoc(doc(ext, caminhoRel("org-cat", relSetorSis.id)), { descricao: "x" }));
+    await assertFails(deleteDoc(doc(ext, caminhoRel("org-cat", relSetorSis.id))));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), caminhoRel("org-cat", relSetorSis.id))));
+    const doOutraOrg = novaRelacao("org-cat2", "cat-ext", refRel("setor", "rel-setor"), refRel("sistema", "rel-sis"), ["cs-9"]);
+    await assertSucceeds(setDoc(doc(ext, caminhoRel("org-cat2", doOutraOrg.id)), doOutraOrg as never));
+    await assertFails(getDoc(doc(catDb("cat-u1"), caminhoRel("org-cat2", doOutraOrg.id))));
+    await assertFails(setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat2", "rel-y")), { ...doOutraOrg, id: "rel-y" } as never));
+  });
+  await check("REL03 relação com a organização trocada no conteúdo é recusada", async () => {
+    await assertFails(
+      setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", "rel-z")), { ...relSetorSis, id: "rel-z", organizacao_id: "org-cat2" } as never)
+    );
+  });
+  await check("REL04 leitura: quem não tem a secretaria da relação não lê; a lista exige o filtro por secretaria", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relSetorSis.id))));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", relSetorSis.id))));
+    await assertFails(getDocs(collection(catDb("cat-u1"), "organizacoes/org-cat/relacao")));
+    const porSecretaria = (uid: string, sec: string) =>
+      getDocs(query(collection(catDb(uid), "organizacoes/org-cat/relacao"), where("secretaria_ids", "array-contains", sec)));
+    const u1 = await assertSucceeds(porSecretaria("cat-u1", "cs-1"));
+    if (u1.docs.some((d) => d.data().secretaria_ids.includes("cs-2") && !d.data().secretaria_ids.includes("cs-1"))) {
+      throw new Error("lista da secretaria 1 trouxe relação só da 2");
+    }
+    await assertFails(porSecretaria("cat-u1", "cs-2"));
+    await assertSucceeds(getDocs(collection(catDb("cat-admin"), "organizacoes/org-cat/relacao")));
+    await assertSucceeds(getDocs(collection(catDb("cat-ga"), "organizacoes/org-cat/relacao")));
+  });
+  await check("REL05 risco: a relação de uma secretaria não aparece para quem só tem a outra", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relRiscoCs1.id))));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", relRiscoCs1.id))));
+    await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", relRiscoCs2.id))));
+    await assertFails(getDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relRiscoCs2.id))));
+    await assertSucceeds(getDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", relRiscoCs2.id))));
+  });
+  await check("REL06 risco: relação não pode citar secretaria onde o risco não aparece (nem pelo admin)", async () => {
+    const cs12 = { ...relRiscoCs1, secretaria_ids: ["cs-1", "cs-2"] };
+    await assertFails(setDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", relRiscoCs1.id)), cs12 as never));
+    await assertFails(updateDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", relRiscoCs1.id)), { secretaria_ids: ["cs-1", "cs-2"] }));
+    const semRestrita = { ...relRiscoCs1, id: "rel-falsa", restrita: false };
+    await assertFails(setDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", "rel-falsa")), semRestrita as never));
+    const riscoInexistente = novaRelacao("org-cat", "cat-u1", refRel("setor", "rel-setor"), refRel("risco", "nao-existe--cs-1"), ["cs-1"]);
+    await assertFails(setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", riscoInexistente.id)), riscoInexistente as never));
+  });
+  await check("REL07 membro não grava relação em nome de outra secretaria", async () => {
+    const dasDuas = novaRelacao("org-cat", "cat-u1", refRel("setor", "rel-setor"), refRel("risco", "rel-risco--cs-2"), ["cs-1", "cs-2"]);
+    await assertFails(setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", dasDuas.id)), dasDuas as never));
+    const deOutra = novaRelacao("org-cat", "cat-u1", refRel("sistema", "rel-sis"), refRel("setor", "rel-setor"), ["cs-2"]);
+    await assertFails(setDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", deOutra.id)), deOutra as never));
+  });
+  await check("REL08 documento mal formado é recusado (pontas iguais, tipo inválido, evidências demais, entidades trocadas)", async () => {
+    const u1 = catDb("cat-u1");
+    const base = novaRelacao("org-cat", "cat-u1", refRel("sistema", "rel-sis"), refRel("setor", "rel-setor"), ["cs-1"]);
+    const tenta = (extra: Record<string, unknown>, id = "rel-mal") =>
+      setDoc(doc(u1, caminhoRel("org-cat", id)), { ...base, id, ...extra } as never);
+    await assertFails(tenta({ para: base.de, entidades: [`${base.de.tipo}/${base.de.id}`, `${base.de.tipo}/${base.de.id}`] }));
+    await assertFails(tenta({ tipo_relacao: "" }));
+    await assertFails(tenta({ natureza: "talvez" }));
+    await assertFails(tenta({ confianca: 3 }));
+    await assertFails(tenta({ evidencias: Array.from({ length: 9 }, () => ({})) }));
+    await assertFails(tenta({ entidades: ["sistema/rel-sis", "setor/outro"] }));
+    await assertFails(tenta({ de: { tipo: "inventado", id: "rel-sis", nome: "X" } }));
+    await assertFails(tenta({ status_registro: "mesclado" }));
+    await assertFails(tenta({ mesclado_em: { id: "outra" } }));
+    await assertFails(tenta({ secretaria_ids: [] }));
+    await assertFails(tenta({ descricao: "x".repeat(601) }));
+  });
+  await check("REL09 validar à mão: com o próprio nome sim; em nome de outra pessoa, sem a secretaria ou em relação arquivada não", async () => {
+    const ref = (db: ReturnType<typeof catDb>) => doc(db, caminhoRel("org-cat", relSetorSis.id));
+    await assertSucceeds(updateDoc(ref(catDb("cat-u1")), { validacao: validadaPor("cat-u1"), atualizado_em: now }));
+    await assertFails(updateDoc(ref(catDb("cat-u1")), { validacao: validadaPor("cat-u2"), atualizado_em: now }));
+    await assertFails(updateDoc(ref(catDb("cat-u2")), { validacao: validadaPor("cat-u2"), atualizado_em: now }));
+    await assertFails(updateDoc(ref(catDb("cat-u1")), { validacao: { ...validadaPor("cat-u1"), extra: 1 } }));
+    await assertSucceeds(
+      updateDoc(ref(catDb("cat-u1")), {
+        validacao: { status: "pendente", validado_por_uid: null, validado_por_nome: null, validado_em: null, observacao: null, origem: null },
+      })
+    );
+    await assertSucceeds(updateDoc(ref(catDb("cat-admin")), { validacao: validadaPor("cat-admin") }));
+  });
+  await check("REL10 reanálise soma POPI e secretaria; outra secretaria entra pela soma, sem ler antes", async () => {
+    const ref = (uid: string) => doc(catDb(uid), caminhoRel("org-cat", relSetorSis.id));
+    await assertSucceeds(updateDoc(ref("cat-u1"), { popi_ids: [...relSetorSis.popi_ids, "popi-3"], ultima_analise_em: now }));
+    await assertFails(getDoc(ref("cat-u2")));
+    await assertSucceeds(
+      updateDoc(ref("cat-u2"), {
+        popi_ids: arrayUnion("popi-9"),
+        secretaria_ids: arrayUnion("cs-2"),
+        ultima_analise_em: now,
+        atualizado_em: now,
+      })
+    );
+    const lida = await assertSucceeds(getDoc(ref("cat-u2")));
+    const dados = lida.data()!;
+    if (!dados.secretaria_ids.includes("cs-1") || !dados.secretaria_ids.includes("cs-2") || !dados.popi_ids.includes("popi-9")) {
+      throw new Error("soma não preservou o que já existia");
+    }
+    await assertFails(updateDoc(ref("cat-u2"), { secretaria_ids: arrayUnion("cs-9") }));
+    await assertFails(updateDoc(ref("cat-u1"), { secretaria_ids: ["cs-1"] }));
+  });
+  await check("REL11 relação restrita não aceita soma às cegas de quem não a enxerga", async () => {
+    await assertFails(
+      updateDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", relRiscoCs1.id)), { secretaria_ids: arrayUnion("cs-2"), popi_ids: arrayUnion("popi-9") })
+    );
+    await assertFails(
+      updateDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relRiscoCs1.id)), { secretaria_ids: arrayUnion("cs-2") })
+    );
+  });
+  await check("REL12 campos fixos e pontas só o admin da organização mexe (preparação da fusão futura)", async () => {
+    const ref = (uid: string) => doc(catDb(uid), caminhoRel("org-cat", relSetorSis.id));
+    await assertFails(updateDoc(ref("cat-u1"), { tipo_relacao: "GERA" }));
+    await assertFails(updateDoc(ref("cat-u1"), { restrita: true }));
+    await assertFails(updateDoc(ref("cat-u1"), { organizacao_id: "org-cat2" }));
+    await assertFails(updateDoc(ref("cat-u1"), { criado_em: "2020-01-01T00:00:00.000Z" }));
+    await assertFails(updateDoc(ref("cat-u1"), { origem: { popi_id: null, criado_por: "x", gerada_por: "migracao" } }));
+    await assertFails(updateDoc(ref("cat-u1"), { status_registro: "arquivado" }));
+    await assertFails(updateDoc(ref("cat-u1"), { mesclado_em: { id: "outra" } }));
+    await assertFails(
+      updateDoc(ref("cat-u1"), { de: refRel("sistema", "rel-sis"), entidades: ["sistema/rel-sis", "sistema/rel-sis"] })
+    );
+    await assertFails(updateDoc(ref("cat-admin"), { tipo_relacao: "GERA" }));
+    await assertSucceeds(updateDoc(ref("cat-admin"), { status_registro: "mesclado", mesclado_em: { id: "outra-relacao" } }));
+    await assertSucceeds(updateDoc(ref("cat-admin"), { status_registro: "ativo", mesclado_em: null }));
+  });
+  await check("REL13 apagar relação: só admin da organização", async () => {
+    await assertFails(deleteDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", relRiscoCs1.id))));
+    await assertSucceeds(deleteDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", relRiscoCs1.id))));
+    await assertSucceeds(deleteDoc(doc(catDb("cat-ga"), caminhoRel("org-cat", relRiscoCs2.id))));
+  });
+  await check("REL14 consultar relação inexistente: membro pode; outra organização não", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminhoRel("org-cat", "ainda-nao-existe"))));
+    await assertFails(getDoc(doc(catDb("cat-ext"), caminhoRel("org-cat", "ainda-nao-existe"))));
+  });
+  await check("REL15 a coleção 'relacao' não vira tipo de catálogo (nada de entidade com tipo relacao)", async () => {
+    await assertFails(
+      setDoc(doc(catDb("cat-u1"), caminho("org-cat", "relacao", "x")), entidadeBase("relacao", "x", "org-cat", ["cs-1"]))
+    );
+  });
+
+  await check("REL16 caso mais pesado cabe nas rules: duas pontas restritas, evidências e muitos POPIs", async () => {
+    const pesada = novaRelacao(
+      "org-cat",
+      "cat-u1",
+      refRel("risco", "rel-risco--cs-1"),
+      refRel("dado", "cpf--cs-1"),
+      ["cs-1"],
+      Array.from({ length: 200 }, (_, i) => `popi-${i}`)
+    );
+    pesada.evidencias = Array.from({ length: 8 }, (_, i) => ({
+      popi_id: `popi-${i}`,
+      source_field: "descricao",
+      snippet: `trecho ${i}`,
+    })) as never;
+    const ref = doc(catDb("cat-u1"), caminhoRel("org-cat", pesada.id));
+    await assertSucceeds(setDoc(ref, pesada as never));
+    await assertSucceeds(updateDoc(ref, { validacao: validadaPor("cat-u1"), popi_ids: [...pesada.popi_ids, "popi-x"], atualizado_em: now }));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminhoRel("org-cat", pesada.id))));
+    await assertSucceeds(getDoc(doc(catDb("cat-admin"), caminhoRel("org-cat", pesada.id))));
+  });
+
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

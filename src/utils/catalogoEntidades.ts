@@ -95,6 +95,27 @@ export interface EntradaCatalogo {
 }
 
 /**
+ * Para onde vai uma entidade extraída pela IA: a do catálogo (quando a IA reaproveitou uma)
+ * ou a calculada pelo nome. Procedimento extraído é ignorado: o procedimento é o próprio POPI.
+ */
+export function alvoDaEntidadeExtraida(
+  intel: Pick<PopiIntelligenceDoc, "secretaria_id">,
+  ent: PopiIntelligenceDoc["entities"][number]
+): { tipo: KnowledgeEntityType; id: string; nome: string; refValida: boolean } | null {
+  if (!KNOWLEDGE_ENTITY_TYPES.includes(ent.entity_type)) return null;
+  if (ent.entity_type === "procedimento") return null;
+  const nome = String(ent.name || "").trim().slice(0, MAX_NOME);
+  if (!nome) return null;
+  const ref = ent.catalogo_ref;
+  const refValida = Boolean(
+    ref && KNOWLEDGE_ENTITY_TYPES.includes(ref.tipo) && ref.tipo !== "procedimento" && typeof ref.id === "string" && ref.id
+  );
+  const tipo = refValida ? ref!.tipo : ent.entity_type;
+  const id = refValida ? ref!.id : idEntidadeCatalogo(ent.entity_type, nome, intel.secretaria_id);
+  return { tipo, id, nome, refValida };
+}
+
+/**
  * Entidades de um POPI analisado: o próprio POPI (procedimento) e as entidades extraídas.
  * Entidades do tipo procedimento extraídas pela IA são ignoradas, pois o procedimento é o POPI.
  */
@@ -123,15 +144,9 @@ export function entradasDoPopi(intel: PopiIntelligenceDoc): EntradaCatalogo[] {
   });
 
   for (const ent of intel.entities || []) {
-    if (!KNOWLEDGE_ENTITY_TYPES.includes(ent.entity_type)) continue;
-    if (ent.entity_type === "procedimento") continue;
-    const nome = String(ent.name || "").trim().slice(0, MAX_NOME);
-    if (!nome) continue;
-    const ref = ent.catalogo_ref;
-    const refValida =
-      ref && KNOWLEDGE_ENTITY_TYPES.includes(ref.tipo) && ref.tipo !== "procedimento" && typeof ref.id === "string" && ref.id;
-    const tipo = refValida ? ref.tipo : ent.entity_type;
-    const id = refValida ? ref.id : idEntidadeCatalogo(ent.entity_type, nome, intel.secretaria_id);
+    const alvo = alvoDaEntidadeExtraida(intel, ent);
+    if (!alvo) continue;
+    const { tipo, id, nome, refValida } = alvo;
     const chave = `${tipo}:${id}`;
     if (resultado.has(chave)) continue;
     const noTexto = String(ent.nome_no_texto || "").trim().slice(0, MAX_NOME);

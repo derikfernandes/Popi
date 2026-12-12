@@ -14,6 +14,7 @@ import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo, ValidacaoEntidad
 import type { MembroOrganizacao, UserProfile } from "./types";
 import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
+import { sincronizarRelacoesDoPopi, type ResultadoGravacaoRelacoes } from "./firebaseRelacoes";
 import {
   agruparCatalogoPorTipo,
   entradasDoPopi,
@@ -41,6 +42,8 @@ export interface ResultadoSincronizacaoCatalogo {
   atualizadas: number;
   semMudanca: number;
   falhas: number;
+  /** Relações entre as entidades, gravadas depois das entidades. */
+  relacoes?: ResultadoGravacaoRelacoes;
 }
 
 function caminhoCatalogo(organizacaoId: string, tipo: string): string {
@@ -330,6 +333,7 @@ async function sincronizarAgora(
   };
 
   await Promise.all(Array.from({ length: Math.min(GRAVACOES_EM_PARALELO, entradas.length) }, trabalhador));
+  resultado.relacoes = await sincronizarRelacoesDoPopi(intel, organizacaoId, uid);
   return resultado;
 }
 
