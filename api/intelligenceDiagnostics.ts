@@ -25,6 +25,7 @@ import {
   normalizePlainText,
 } from "../src/utils/entityNormalization.js";
 import { OrgMixError, requireSingleOrganizacaoId } from "./orgGuard.js";
+import { MARCADOR_CATALOGO, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
 
 export interface DiagnosticsRouteDeps {
   generateContentWithFallback: (
@@ -518,11 +519,30 @@ export function registerDiagnosticsRoute(app: Express, deps: DiagnosticsRouteDep
         });
       }
 
+      let blocoCatalogo = "";
+      try {
+        blocoCatalogo = blocoDoCatalogo(
+          resolverContextoCatalogo(req.body?.catalogo, "diagnostico", [{ organizacao_id: organizacaoId }]),
+          "diagnostico"
+        );
+      } catch (err) {
+        if (err instanceof OrgMixError) {
+          return res.status(err.status).json({ error: err.message });
+        }
+        throw err;
+      }
+
       const serialized = serializeContextForModel(context);
-      const prompt =
+      const basePrompt =
         typeof customPrompt === "string" && customPrompt.includes("{{diagnostic_context}}")
           ? customPrompt.split("{{diagnostic_context}}").join(serialized)
           : buildDiagnosticsPrompt(serialized);
+      const prompt =
+        typeof customPrompt === "string" && customPrompt.includes(MARCADOR_CATALOGO)
+          ? basePrompt.split(MARCADOR_CATALOGO).join(blocoCatalogo)
+          : blocoCatalogo
+            ? `${basePrompt}\n\n${blocoCatalogo}`
+            : basePrompt;
 
       const response = await deps.generateContentWithFallback({
         model: "gemini-3.5-flash",

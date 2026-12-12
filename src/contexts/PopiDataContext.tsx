@@ -76,6 +76,7 @@ import {
   clearOrgScopedLocalStorage,
 } from "../utils/orgStorage";
 import { belongsToOrganizacao } from "../utils/orgIsolation";
+import { montarContextoCatalogoParaIA } from "../firebaseCatalogo";
 import {
   selectActiveOrganizacao,
   shouldIncludeLegacyDocs,
@@ -1110,10 +1111,23 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         await savePOPIClassificationToFirestore(id, classObj);
       }
 
+      const orgIdDoPopi = organizacaoAtiva?.id || null;
+      const catalogoParaIA =
+        orgIdDoPopi && belongsToOrganizacao(classifiedPopi.organizacao_id, orgIdDoPopi)
+          ? await montarContextoCatalogoParaIA({
+              organizacaoId: orgIdDoPopi,
+              acesso: { perfil: userProfile, membro: membroAtivo },
+              fluxo: "gerador",
+              secretariaIds: [classifiedPopi.secretaria_id],
+              texto: [classifiedPopi.title, classifiedPopi.department, JSON.stringify(popiInput)].join("\n"),
+            })
+          : null;
+
       const data = await generatePopiDocumentDeduped({
         popi: classifiedPopi,
         inputs: popiInput,
         customPrompt: customPrompts["generate-popi"],
+        catalogo: catalogoParaIA,
       });
 
       const docObj: POPIDocument = buildDocumentFromGeneration(data.final_markdown);
@@ -1155,7 +1169,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         await savePOPIVersionToFirestore(id, newVersion);
       }
     },
-    [popis, inputs, customPrompts, versions, currentUser, persistPopiToCloud]
+    [popis, inputs, customPrompts, versions, currentUser, persistPopiToCloud, organizacaoAtiva, userProfile, membroAtivo]
   );
 
   const handleRunQAInspection = useCallback(

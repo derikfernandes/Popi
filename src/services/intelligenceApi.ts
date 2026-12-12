@@ -10,6 +10,7 @@ import type {
   PopiIntelligenceDoc,
 } from "../types/intelligence";
 import { RequestAbortedError } from "./popiApi";
+import type { ContextoCatalogoIA } from "../utils/catalogoContexto";
 
 export interface ExtractPopiIntelligenceResponse {
   summary_digest: string;
@@ -64,6 +65,7 @@ export async function extractPopiIntelligence(params: {
   inputs?: POPIInput | null;
   document?: POPIDocument | null;
   customPrompt?: string;
+  catalogo?: ContextoCatalogoIA | null;
   signal?: AbortSignal;
 }): Promise<ExtractPopiIntelligenceResponse> {
   return postIntelligenceJson<ExtractPopiIntelligenceResponse>(
@@ -73,6 +75,7 @@ export async function extractPopiIntelligence(params: {
       inputs: params.inputs || null,
       document: params.document || null,
       customPrompt: params.customPrompt,
+      ...(params.catalogo ? { catalogo: params.catalogo } : {}),
     },
     params.signal
   );
@@ -103,6 +106,7 @@ export interface GenerateDiagnosticsResponse {
 export async function generateOrganizationalDiagnostics(params: {
   context: DiagnosticContext;
   customPrompt?: string;
+  catalogo?: ContextoCatalogoIA | null;
   signal?: AbortSignal;
 }): Promise<GenerateDiagnosticsResponse> {
   return postIntelligenceJson<GenerateDiagnosticsResponse>(
@@ -110,6 +114,7 @@ export async function generateOrganizationalDiagnostics(params: {
     {
       context: params.context,
       customPrompt: params.customPrompt,
+      ...(params.catalogo ? { catalogo: params.catalogo } : {}),
     },
     params.signal
   );

@@ -77,6 +77,10 @@ export interface EntradaCatalogo {
   definicao: string;
   popiId: string;
   secretariaId: string;
+  /** Como aparece no procedimento, quando o nome usado é o do catálogo (vira sinônimo). */
+  nomeNoTexto?: string;
+  /** Parecida com algo que já existe: criada como pendente com aviso, sem fundir. */
+  possivelDuplicataDe?: { tipo: KnowledgeEntityType; id: string; nome: string; motivo: string };
   /** Só para procedimento. */
   popi?: {
     titulo: string;
@@ -123,17 +127,34 @@ export function entradasDoPopi(intel: PopiIntelligenceDoc): EntradaCatalogo[] {
     if (ent.entity_type === "procedimento") continue;
     const nome = String(ent.name || "").trim().slice(0, MAX_NOME);
     if (!nome) continue;
-    const id = idEntidadeCatalogo(ent.entity_type, nome, intel.secretaria_id);
-    const chave = `${ent.entity_type}:${id}`;
+    const ref = ent.catalogo_ref;
+    const refValida =
+      ref && KNOWLEDGE_ENTITY_TYPES.includes(ref.tipo) && ref.tipo !== "procedimento" && typeof ref.id === "string" && ref.id;
+    const tipo = refValida ? ref.tipo : ent.entity_type;
+    const id = refValida ? ref.id : idEntidadeCatalogo(ent.entity_type, nome, intel.secretaria_id);
+    const chave = `${tipo}:${id}`;
     if (resultado.has(chave)) continue;
+    const noTexto = String(ent.nome_no_texto || "").trim().slice(0, MAX_NOME);
+    const dup = ent.possivel_duplicata_de;
     resultado.set(chave, {
-      tipo: ent.entity_type,
+      tipo,
       id,
       nome,
-      nomeNormalizado: normalizeEntityStem(nome, ent.entity_type),
+      nomeNormalizado: normalizeEntityStem(nome, tipo),
       definicao: String(ent.description || "").trim().slice(0, MAX_DEFINICAO),
       popiId: intel.popi_id,
       secretariaId: intel.secretaria_id,
+      ...(noTexto ? { nomeNoTexto: noTexto } : {}),
+      ...(!refValida && dup && dup.id && dup.nome
+        ? {
+            possivelDuplicataDe: {
+              tipo: dup.tipo,
+              id: String(dup.id).slice(0, 120),
+              nome: String(dup.nome).slice(0, MAX_NOME),
+              motivo: String(dup.motivo || "").slice(0, 300),
+            },
+          }
+        : {}),
     });
   }
 
@@ -202,7 +223,14 @@ export function criarEntidadeCatalogo(entrada: EntradaCatalogo, ctx: ContextoCat
     validacao: validacaoPendente(),
     status_registro: "ativo",
     mesclado_em: null,
-    possivel_duplicata_de: null,
+    possivel_duplicata_de: entrada.possivelDuplicataDe
+      ? {
+          id: entrada.possivelDuplicataDe.id,
+          tipo: entrada.possivelDuplicataDe.tipo,
+          nome: entrada.possivelDuplicataDe.nome,
+          motivo: entrada.possivelDuplicataDe.motivo,
+        }
+      : null,
     popi_ids: [entrada.popiId],
     total_popis: 1,
     secretaria_ids: [entrada.secretariaId],
@@ -264,15 +292,16 @@ export function planejarGravacaoCatalogo(
     if (existente.hash_conteudo !== espelho.hash_conteudo) campos.hash_conteudo = espelho.hash_conteudo;
     if (existente.validacao?.status !== validacao.status) campos.validacao = validacao;
   } else {
-    const sinonimoNorm = normalizeEntityStem(entrada.nome, entrada.tipo);
+    const variante = entrada.nomeNoTexto || entrada.nome;
+    const sinonimoNorm = normalizeEntityStem(variante, entrada.tipo);
     const jaConhecido =
-      normalizePlainText(entrada.nome) === normalizePlainText(existente.nome) ||
-      (existente.sinonimos || []).some((s) => normalizePlainText(s) === normalizePlainText(entrada.nome));
+      normalizePlainText(variante) === normalizePlainText(existente.nome) ||
+      (existente.sinonimos || []).some((s) => normalizePlainText(s) === normalizePlainText(variante));
     if (
       !jaConhecido &&
       (existente.sinonimos || []).length < MAX_SINONIMOS
     ) {
-      campos.sinonimos = [...(existente.sinonimos || []), entrada.nome];
+      campos.sinonimos = [...(existente.sinonimos || []), variante];
       campos.sinonimos_normalizados = uniao(existente.sinonimos_normalizados || [], sinonimoNorm, MAX_SINONIMOS);
     }
   }

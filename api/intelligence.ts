@@ -16,6 +16,8 @@ import {
 } from "../src/types/intelligence.js";
 import { coerceDiagnosticCategory, registerDiagnosticsRoute } from "./intelligenceDiagnostics.js";
 import { OrgMixError, requireSingleOrganizacaoId, withOrganizacaoId } from "./orgGuard.js";
+import { MARCADOR_CATALOGO, aplicarCatalogoAoPrompt, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
+import { decidirReuso, type ContextoCatalogoIA } from "../src/utils/catalogoContexto.js";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -74,6 +76,23 @@ const extractPopiSchema = {
           confidence: {
             type: Type.NUMBER,
             description: "Nível de confiança entre 0.0 e 1.0.",
+          },
+          catalogo_id: {
+            type: Type.STRING,
+            description:
+              "Só quando o prompt trouxer um catálogo: id da entidade do catálogo (mesmo tipo) que esta entidade reaproveita. Vazio se for nova.",
+          },
+          nome_no_texto: {
+            type: Type.STRING,
+            description: "Quando reaproveitar o catálogo: como a entidade aparece escrita no procedimento.",
+          },
+          em_duvida: {
+            type: Type.BOOLEAN,
+            description: "True se houver dúvida real de que seja a mesma entidade de um item do catálogo.",
+          },
+          candidato_id: {
+            type: Type.STRING,
+            description: "Quando em_duvida for true: id do item do catálogo que parece ser a mesma entidade.",
           },
           source_field: {
             type: Type.STRING,
@@ -492,9 +511,10 @@ function buildPopiExtractionContext(popi: any, inputs: any, document: any): stri
   return lines.join("\n");
 }
 
-function sanitizeExtractedPopiResult(
+export function sanitizeExtractedPopiResult(
   popi: any,
-  rawParsed: any
+  rawParsed: any,
+  catalogo: ContextoCatalogoIA | null = null
 ): {
   summary_digest: string;
   entities: ExtractedPopiEntity[];
@@ -531,8 +551,32 @@ function sanitizeExtractedPopiResult(
       continue;
     }
 
-    const normKey = buildNormalizedEntityKey(entityType, name);
     const localId = String(item?.local_id || `e${idxCounter++}`).trim();
+    let nomeFinal = name;
+    let catalogoExtra: Pick<ExtractedPopiEntity, "catalogo_ref" | "nome_no_texto" | "possivel_duplicata_de"> = {};
+    if (catalogo) {
+      const decisao = decidirReuso(
+        {
+          name,
+          entity_type: entityType,
+          catalogo_id: typeof item?.catalogo_id === "string" ? item.catalogo_id.trim() : null,
+          em_duvida: item?.em_duvida === true,
+          candidato_id: typeof item?.candidato_id === "string" ? item.candidato_id.trim() : null,
+        },
+        catalogo.itens,
+        catalogo.rejeitadas
+      );
+      if (decisao.acao === "rejeitada") continue;
+      if (decisao.acao === "reutilizar") {
+        nomeFinal = decisao.item.nome;
+        catalogoExtra = { catalogo_ref: { tipo: decisao.item.tipo, id: decisao.item.id } };
+        if (normalizePlainText(name) !== normalizePlainText(nomeFinal)) catalogoExtra.nome_no_texto = name.slice(0, 180);
+      } else if (decisao.acao === "duvida") {
+        catalogoExtra = { possivel_duplicata_de: decisao.duplicata };
+      }
+    }
+
+    const normKey = buildNormalizedEntityKey(entityType, nomeFinal);
     const subtype =
       entityType === "entrada_saida"
         ? normalizePlainText(String(item?.subtype || "")).includes("saida")
@@ -559,12 +603,13 @@ function sanitizeExtractedPopiResult(
       byNormKey.set(normKey, {
         local_id: toFirestoreSafeSlug(localId, 32),
         normalized_key: normKey,
-        name: name.slice(0, 180),
+        name: nomeFinal.slice(0, 180),
         entity_type: entityType,
         subtype,
         description: String(item?.description || "").trim().slice(0, 400),
         confidence: clampConfidence(item?.confidence, 0.82),
         evidences: [evidence],
+        ...catalogoExtra,
       });
     } else {
       existing.confidence = Math.max(
@@ -578,6 +623,7 @@ function sanitizeExtractedPopiResult(
     refLookup.set(toFirestoreSafeSlug(localId, 32), normKey);
     refLookup.set(normKey, normKey);
     refLookup.set(normalizePlainText(name), normKey);
+    refLookup.set(normalizePlainText(nomeFinal), normKey);
   }
 
   const resolveLocalRef = (ref: unknown): string | null => {
@@ -761,11 +807,32 @@ export function registerIntelligenceRoutes(
         });
       }
 
+      let catalogo: ContextoCatalogoIA | null;
+      try {
+        catalogo = resolverContextoCatalogo(req.body?.catalogo, "analise", [
+          { organizacao_id: popi.organizacao_id },
+        ]);
+      } catch (err) {
+        if (err instanceof OrgMixError) {
+          return res.status(err.status).json({ error: err.message });
+        }
+        throw err;
+      }
+      const blocoCatalogo = blocoDoCatalogo(catalogo, "analise");
+
       const popiContext = buildPopiExtractionContext(popi, inputs, document);
       const activePrompt =
         typeof customPrompt === "string" && customPrompt.trim()
-          ? deps.renderPrompt(customPrompt, { popi_context: popiContext })
-          : buildDefaultExtractPopiPrompt(popiContext);
+          ? (() => {
+              const renderizado = deps.renderPrompt(customPrompt, {
+                popi_context: popiContext,
+                catalogo_organizacao: blocoCatalogo,
+              });
+              return customPrompt.includes(MARCADOR_CATALOGO) || !blocoCatalogo
+                ? renderizado
+                : `${renderizado}\n\n${blocoCatalogo}`;
+            })()
+          : aplicarCatalogoAoPrompt(buildDefaultExtractPopiPrompt(popiContext), blocoCatalogo);
 
       const response = await deps.generateContentWithFallback({
         model: "gemini-3.5-flash",
@@ -778,7 +845,7 @@ export function registerIntelligenceRoutes(
       });
 
       const parsed = JSON.parse(response.text || "{}");
-      const sanitized = sanitizeExtractedPopiResult(popi, parsed);
+      const sanitized = sanitizeExtractedPopiResult(popi, parsed, catalogo);
       const [embedding] = await computeEmbeddingsWithFallback(
         [sanitized.summary_digest],
         deps.getVertexAccessToken

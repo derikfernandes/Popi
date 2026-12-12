@@ -10,13 +10,14 @@ import type { EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/cata
 import { contarPendentes } from "../../utils/catalogoEntidades";
 import { normalizePlainText } from "../../utils/entityNormalization";
 
-type FiltroStatus = "todas" | StatusValidacaoEntidade;
+type FiltroStatus = "todas" | "duplicata" | StatusValidacaoEntidade;
 
 const FILTROS: Array<{ id: FiltroStatus; rotulo: string }> = [
   { id: "todas", rotulo: "Todas" },
   { id: "pendente", rotulo: "A validar" },
   { id: "validada", rotulo: "Validadas" },
   { id: "rejeitada", rotulo: "Rejeitadas" },
+  { id: "duplicata", rotulo: "Possíveis duplicatas" },
 ];
 
 function textoDoTipo(tipo: KnowledgeEntityType): string {
@@ -25,8 +26,18 @@ function textoDoTipo(tipo: KnowledgeEntityType): string {
 
 export default function CatalogoEntidadesPanel() {
   const { visiblePopis, formSecretarias } = usePopiData();
-  const { catalogo, carregando, tiposComFalha, recarregar, podeValidar, validar, ocupado, erro, limparErro } =
-    useCatalogo();
+  const {
+    catalogo,
+    carregando,
+    tiposComFalha,
+    recarregar,
+    podeValidar,
+    validar,
+    ocupado,
+    erro,
+    limparErro,
+    descartarDuplicata,
+  } = useCatalogo();
 
   const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>("procedimento");
   const [busca, setBusca] = useState("");
@@ -40,7 +51,10 @@ export default function CatalogoEntidadesPanel() {
   const filtradas = useMemo(() => {
     const termo = normalizePlainText(busca);
     const lista = catalogo[tipoAtivo].filter(
-      (e) => e.status_registro === "ativo" && (filtro === "todas" || (e.validacao?.status || "pendente") === filtro)
+      (e) =>
+        e.status_registro === "ativo" &&
+        (filtro === "todas" ||
+          (filtro === "duplicata" ? !!e.possivel_duplicata_de : (e.validacao?.status || "pendente") === filtro))
     );
     if (!termo) return lista;
     return lista.filter((e) =>
@@ -246,6 +260,10 @@ export default function CatalogoEntidadesPanel() {
               }
               popisPorId={popisPorId}
               secretariasPorId={secretariasPorId}
+              onDescartarDuplicata={
+                ent.possivel_duplicata_de && podeValidar(ent) ? () => void descartarDuplicata(ent) : undefined
+              }
+              ocupado={ocupado}
             />
           ))}
         </ul>
@@ -262,9 +280,21 @@ interface CartaoEntidadeProps {
   onAlternar: () => void;
   popisPorId: Map<string, { id: string; title: string; report_number: string }>;
   secretariasPorId: Map<string, string>;
+  onDescartarDuplicata?: () => void;
+  ocupado: boolean;
 }
 
-function CartaoEntidade({ entidade, aberta, marcada, onMarcar, onAlternar, popisPorId, secretariasPorId }: CartaoEntidadeProps) {
+function CartaoEntidade({
+  entidade,
+  aberta,
+  marcada,
+  onMarcar,
+  onAlternar,
+  popisPorId,
+  secretariasPorId,
+  onDescartarDuplicata,
+  ocupado,
+}: CartaoEntidadeProps) {
   const visual = STATUS_VISUAL[entidade.validacao?.status || "pendente"];
   const Icone = visual.Icone;
   const popisVisiveis = entidade.popi_ids.map((id) => popisPorId.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
@@ -301,6 +331,30 @@ function CartaoEntidade({ entidade, aberta, marcada, onMarcar, onAlternar, popis
           {visual.rotulo}
         </span>
       </div>
+
+      {entidade.possivel_duplicata_de && (
+        <div
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5"
+          data-testid={`catalogo-duplicata-${entidade.tipo}-${entidade.id}`}
+        >
+          <p className="text-[11px] text-amber-900">
+            <span className="font-bold">Possível duplicata.</span>{" "}
+            {entidade.possivel_duplicata_de.motivo ||
+              `Pode ser a mesma coisa que "${entidade.possivel_duplicata_de.nome || entidade.possivel_duplicata_de.id}".`}
+          </p>
+          {onDescartarDuplicata && (
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={onDescartarDuplicata}
+              data-testid={`catalogo-sao-diferentes-${entidade.tipo}-${entidade.id}`}
+              className="text-[11px] font-bold text-amber-900 underline cursor-pointer disabled:opacity-50"
+            >
+              São diferentes
+            </button>
+          )}
+        </div>
+      )}
 
       <BlocoDefinicaoEntidade entidade={entidade} className="mt-2" />
 

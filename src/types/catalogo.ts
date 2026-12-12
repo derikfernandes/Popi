@@ -29,7 +29,7 @@ export interface EntidadeCatalogo {
   validacao: ValidacaoEntidade;
   status_registro: StatusRegistroEntidade;
   mesclado_em: { tipo: TipoCatalogo; id: string } | null;
-  possivel_duplicata_de: { id: string; motivo: string } | null;
+  possivel_duplicata_de: { id: string; motivo: string; tipo?: TipoCatalogo; nome?: string } | null;
   /** Quando o admin muda o tipo: a entidade antiga fica arquivada apontando para a nova. */
   reclassificado_para?: { tipo: TipoCatalogo; id: string } | null;
   reclassificado_de?: { tipo: TipoCatalogo; id: string } | null;
