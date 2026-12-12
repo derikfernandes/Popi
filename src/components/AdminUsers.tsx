@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { Users, Save, RefreshCw, UserRound, Link2 } from "lucide-react";
+import {
+  Users,
+  Save,
+  RefreshCw,
+  UserRound,
+  Link2,
+  ShieldCheck,
+  ShieldOff,
+} from "lucide-react";
 import {
   MembroOrganizacao,
   Secretaria,
@@ -10,9 +18,11 @@ import {
   loadAllUserProfiles,
   loadMembrosOrganizacaoFromFirestore,
   saveMembroOrganizacaoToFirestore,
+  setUserGlobalRole,
   updateUserProfileAccess,
 } from "../firebaseSync";
 import { isGlobalAdmin, roleLabel } from "../permissions";
+import { validarMudancaAdminGlobal } from "../utils/adminGlobal";
 import SearchableSelect from "./SearchableSelect";
 import { usePopiData } from "../contexts/PopiDataContext";
 
@@ -29,10 +39,11 @@ type MemberDraft = {
 
 export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps) {
   const { organizacaoAtiva, userProfile, currentUser } = usePopiData();
-  const [tab, setTab] = useState<"membros" | "pendentes">("membros");
+  const [tab, setTab] = useState<"membros" | "pendentes" | "admins">("membros");
   const [membros, setMembros] = useState<MembroOrganizacao[]>([]);
   const [drafts, setDrafts] = useState<Record<string, MemberDraft>>({});
   const [pendentes, setPendentes] = useState<UserProfile[]>([]);
+  const [todosUsuarios, setTodosUsuarios] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingUid, setSavingUid] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -60,12 +71,14 @@ export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps)
 
       if (globalAdmin) {
         const allUsers = await loadAllUserProfiles();
+        setTodosUsuarios(allUsers);
         const memberUids = new Set(list.map((m) => m.uid));
         setPendentes(
           allUsers.filter((u) => !u.active || !memberUids.has(u.uid))
         );
       } else {
         setPendentes([]);
+        setTodosUsuarios([]);
       }
     } catch {
       setError("Não foi possível carregar membros/pendentes.");
@@ -126,9 +139,11 @@ export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps)
       };
       await saveMembroOrganizacaoToFirestore(updated);
       // Perfil global (active/role) só o admin global pode alterar nas rules fase A
-      if (globalAdmin) {
+      // Nunca mexe no papel global aqui, nem no perfil de quem já é admin global.
+      const perfilAlvo = todosUsuarios.find((u) => u.uid === uid);
+      if (globalAdmin && perfilAlvo && perfilAlvo.role !== "admin") {
         await updateUserProfileAccess(uid, {
-          role: "usuario",
+          role: perfilAlvo.role,
           secretaria_ids: d.secretaria_ids,
           active: d.active,
         }).catch(() => undefined);
@@ -137,6 +152,48 @@ export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps)
       setMessage("Alterações salvas.");
     } catch {
       setError("Falha ao salvar membro.");
+    } finally {
+      setSavingUid(null);
+    }
+  };
+
+  const handleToggleAdminGlobal = async (alvo: UserProfile) => {
+    const tornarAdmin = alvo.role !== "admin";
+    const motivo = validarMudancaAdminGlobal({
+      ator: userProfile,
+      alvo,
+      tornarAdmin,
+      usuarios: todosUsuarios,
+    });
+    if (motivo) {
+      setError(motivo);
+      setMessage(null);
+      return;
+    }
+    const pergunta = tornarAdmin
+      ? `Tornar ${alvo.display_name} admin global? Essa pessoa verá e poderá administrar todas as organizações.`
+      : `Remover o papel de admin global de ${alvo.display_name}?`;
+    if (!window.confirm(pergunta)) return;
+
+    setSavingUid(alvo.uid);
+    setError(null);
+    setMessage(null);
+    try {
+      await setUserGlobalRole(alvo.uid, tornarAdmin ? "admin" : "usuario");
+      setTodosUsuarios((prev) =>
+        prev.map((u) =>
+          u.uid === alvo.uid
+            ? { ...u, role: tornarAdmin ? "admin" : "usuario" }
+            : u
+        )
+      );
+      setMessage(
+        tornarAdmin
+          ? `${alvo.display_name} agora é admin global.`
+          : `${alvo.display_name} não é mais admin global.`
+      );
+    } catch {
+      setError("Não foi possível alterar o papel de admin global.");
     } finally {
       setSavingUid(null);
     }
@@ -235,6 +292,19 @@ export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps)
             Pendentes ({pendentes.length})
           </button>
         )}
+        {globalAdmin && (
+          <button
+            type="button"
+            onClick={() => setTab("admins")}
+            className={`text-xs font-bold px-3 py-1.5 rounded-lg border ${
+              tab === "admins"
+                ? "bg-indigo-600 text-white border-indigo-600"
+                : "bg-white text-slate-600 border-slate-200"
+            }`}
+          >
+            Admins globais
+          </button>
+        )}
       </div>
 
       {error && (
@@ -252,6 +322,75 @@ export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps)
         <div className="py-16 text-center text-sm text-slate-500 flex flex-col items-center gap-2">
           <RefreshCw className="w-5 h-5 animate-spin text-blue-600" />
           Carregando...
+        </div>
+      ) : tab === "admins" ? (
+        <div className="space-y-3">
+          <p className="text-xs text-slate-500">
+            Admin global vê e administra todas as organizações. Só admins
+            globais podem alterar este papel, e ninguém remove o próprio.
+          </p>
+          {todosUsuarios.map((u) => {
+            const ehAdmin = u.role === "admin";
+            const ehEu = u.uid === currentUid;
+            const bloqueio = validarMudancaAdminGlobal({
+              ator: userProfile,
+              alvo: u,
+              tornarAdmin: !ehAdmin,
+              usuarios: todosUsuarios,
+            });
+            return (
+              <div
+                key={u.uid}
+                className="rounded-xl border border-slate-100 bg-white p-4 flex flex-col sm:flex-row sm:items-center gap-3 justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-800 truncate">
+                    {u.display_name}
+                    {ehEu && (
+                      <span className="ml-1.5 text-[10px] uppercase text-blue-600 font-bold">
+                        você
+                      </span>
+                    )}
+                    {ehAdmin && (
+                      <span className="ml-1.5 text-[10px] uppercase text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-bold">
+                        Admin global
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">{u.email}</p>
+                  {!u.active && (
+                    <p className="text-[10px] font-bold uppercase text-amber-700 mt-0.5">
+                      Cadastro pendente
+                    </p>
+                  )}
+                  {bloqueio && (ehAdmin || !u.active) && (
+                    <p className="text-[11px] text-slate-400 mt-0.5">{bloqueio}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={!!bloqueio || savingUid === u.uid}
+                  onClick={() => void handleToggleAdminGlobal(u)}
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl disabled:opacity-50 ${
+                    ehAdmin
+                      ? "border border-red-200 text-red-700 hover:bg-red-50"
+                      : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                  }`}
+                >
+                  {ehAdmin ? (
+                    <ShieldOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  )}
+                  {savingUid === u.uid
+                    ? "Salvando..."
+                    : ehAdmin
+                    ? "Remover admin global"
+                    : "Tornar admin global"}
+                </button>
+              </div>
+            );
+          })}
         </div>
       ) : tab === "pendentes" ? (
         pendentes.length === 0 ? (
@@ -329,6 +468,13 @@ export default function AdminUsers({ secretarias, currentUid }: AdminUsersProps)
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-800 truncate">
                         {m.display_name}
+                        {todosUsuarios.some(
+                          (u) => u.uid === m.uid && u.role === "admin"
+                        ) && (
+                          <span className="ml-1.5 text-[10px] uppercase text-indigo-700 font-bold">
+                            admin global
+                          </span>
+                        )}
                         {m.uid === currentUid && (
                           <span className="ml-1.5 text-[10px] uppercase text-blue-600 font-bold">
                             você

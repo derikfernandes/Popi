@@ -251,13 +251,18 @@ service cloud.firestore {
         && isValidUserProfile(request.resource.data)
         && (isPendingSelfRegistration() || isBootstrapAdminRegistration());
 
-      // Dono: display + ultima_organizacao_id; admin global: role/secretaria/ativo
-      // secretaria_ids do perfil global: legado (congelado para o dono)
+      // Dono: display + ultima_organizacao_id; admin global: role/secretaria/ativo.
+      // Só admin global muda o papel global (role) de OUTRO usuário. Ninguém muda o
+      // próprio role/active (nem o admin global): evita autopromoção e garante que
+      // o último admin global não se remova. Para sair, outro admin global remove.
       allow update: if isValidUserProfile(request.resource.data)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.created_at == resource.data.created_at
         && (
-          isGlobalAdmin()
+          (isGlobalAdmin()
+            && (!isOwner(userId)
+                || (request.resource.data.role == resource.data.role
+                    && request.resource.data.active == resource.data.active)))
           || (
             isOwner(userId)
             && request.resource.data.role == resource.data.role
@@ -266,7 +271,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isGlobalAdmin();
+      allow delete: if isGlobalAdmin() && !isOwner(userId);
 
       // Prompts legados por usuário (somente leitura para migração)
       match /prompts/{promptId} {
@@ -288,12 +293,7 @@ service cloud.firestore {
         && request.resource.data.id == resource.data.id
         && request.resource.data.created_at == resource.data.created_at
         && request.resource.data.created_by == resource.data.created_by
-        && (
-          isGlobalAdmin()
-          || (isOrgAdmin(orgId)
-              && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['nome', 'nome_oficial', 'sigla', 'updated_at']))
-        );
+        && isGlobalAdmin();
 
       match /membros/{memberUid} {
         allow read: if isOwner(memberUid) || isOrgAdmin(orgId);
