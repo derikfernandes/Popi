@@ -13,7 +13,7 @@
     "test:rules:kamilla": "firebase emulators:exec --only firestore \"npx tsx scripts/repro-kamilla-firestore.mts\"",
     "test:organizacao-id": "tsx src/utils/organizacaoId.test.ts",
     "test:org-scope": "tsx src/utils/orgScope.test.ts",
-    "test:catalogo": "tsx src/utils/catalogoEntidades.test.ts && tsx src/utils/catalogoContexto.test.ts && tsx src/utils/relacoesCatalogo.test.ts && tsx src/utils/migracaoRelacoes.test.ts",
+    "test:catalogo": "tsx src/utils/catalogoEntidades.test.ts && tsx src/utils/catalogoContexto.test.ts && tsx src/utils/relacoesCatalogo.test.ts && tsx src/utils/migracaoRelacoes.test.ts && tsx src/utils/fusaoEntidades.test.ts",
     "test:migracao-relacoes": "firebase emulators:exec --only firestore \"npx tsx scripts/test-migracao-relacoes.mts\"",
     "catalogo:ensaio": "tsx scripts/migrate-catalogo-entidades.mts",
     "relacoes:ensaio": "tsx scripts/migrate-relacoes.mts",
