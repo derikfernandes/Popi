@@ -34,6 +34,7 @@ import {
   type ProjectedSubgraph,
 } from "../../types/intelligence";
 import { ENTITY_TYPE_SHORT_LABEL } from "../../constants/entityTypeDefinitions";
+import { useCatalogo } from "../../contexts/CatalogoContext";
 import EntityTypeHelp from "./EntityTypeHelp";
 
 interface CanvasNode extends GraphNode {
@@ -125,6 +126,7 @@ function KnowledgeGraphCanvas({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [legendExpanded, setLegendExpanded] = useState(true);
+  const { pendentes: pendentesNoCatalogo } = useCatalogo();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -811,6 +813,14 @@ function KnowledgeGraphCanvas({
                           style={{ backgroundColor: meta.color }}
                         />
                         <span>{ENTITY_TYPE_SHORT_LABEL[cat]}</span>
+                        {(pendentesNoCatalogo[cat] || 0) > 0 && (
+                          <span
+                            className="text-[10px] font-bold text-amber-700"
+                            data-testid={`legend-pendentes-${cat}`}
+                          >
+                            · {pendentesNoCatalogo[cat]} a validar
+                          </span>
+                        )}
                       </button>
                       <div
                         id={`legend-help-${cat}`}

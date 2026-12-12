@@ -5,17 +5,22 @@ import {
   query,
   runTransaction,
   where,
+  writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { KNOWLEDGE_ENTITY_TYPES, type PopiIntelligenceDoc } from "./types/intelligence";
-import type { CatalogoPorTipo, EntidadeCatalogo } from "./types/catalogo";
+import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo, ValidacaoEntidade } from "./types/catalogo";
 import type { MembroOrganizacao, UserProfile } from "./types";
 import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
 import {
   agruparCatalogoPorTipo,
   entradasDoPopi,
+  montarValidacao,
+  planejarEdicaoDefinicao,
   planejarGravacaoCatalogo,
+  planejarReclassificacao,
+  redirecionarEntradaReclassificada,
   tipoCatalogoRestrito,
   type EntradaCatalogo,
 } from "./utils/catalogoEntidades";
@@ -42,21 +47,100 @@ async function gravarEntrada(
   const ref = doc(db, caminhoCatalogo(organizacaoId, entrada.tipo), entrada.id);
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
-    const existente = snap.exists() ? (snap.data() as EntidadeCatalogo) : null;
-    const plano = planejarGravacaoCatalogo(existente, entrada, {
+    let alvoRef = ref;
+    let alvoEntrada = entrada;
+    let existente = snap.exists() ? (snap.data() as EntidadeCatalogo) : null;
+    const novoLugar = existente ? redirecionarEntradaReclassificada(existente, entrada) : null;
+    if (novoLugar) {
+      alvoEntrada = novoLugar;
+      alvoRef = doc(db, caminhoCatalogo(organizacaoId, novoLugar.tipo), novoLugar.id);
+      const snapNovo = await tx.get(alvoRef);
+      existente = snapNovo.exists() ? (snapNovo.data() as EntidadeCatalogo) : null;
+    }
+    const plano = planejarGravacaoCatalogo(existente, alvoEntrada, {
       organizacaoId,
       uid,
       agoraIso: new Date().toISOString(),
     });
     if (plano.acao === "criar") {
-      tx.set(ref, stripUndefinedDeep(plano.dados));
+      tx.set(alvoRef, stripUndefinedDeep(plano.dados));
       return "criada" as const;
     }
     if (plano.acao === "atualizar") {
-      tx.update(ref, stripUndefinedDeep(plano.campos));
+      tx.update(alvoRef, stripUndefinedDeep(plano.campos));
       return "atualizada" as const;
     }
     return "semMudanca" as const;
+  });
+}
+
+const DOCUMENTOS_POR_LOTE = 400;
+
+export interface AlvoCatalogo {
+  tipo: EntidadeCatalogo["tipo"];
+  id: string;
+}
+
+/** Validar, rejeitar ou voltar para "a validar" várias entidades de uma vez. */
+export async function atualizarValidacaoDeEntidades(
+  organizacaoId: string,
+  alvos: AlvoCatalogo[],
+  acao: AcaoValidacao,
+  quem: { uid: string; nome: string },
+  observacao?: string | null
+): Promise<{ validacao: ValidacaoEntidade; atualizado_em: string }> {
+  const agoraIso = new Date().toISOString();
+  const validacao = montarValidacao(acao, quem, agoraIso, observacao);
+  for (let i = 0; i < alvos.length; i += DOCUMENTOS_POR_LOTE) {
+    const lote = writeBatch(db);
+    for (const alvo of alvos.slice(i, i + DOCUMENTOS_POR_LOTE)) {
+      lote.update(doc(db, caminhoCatalogo(organizacaoId, alvo.tipo), alvo.id), {
+        validacao,
+        atualizado_em: agoraIso,
+        atualizado_por: quem.uid,
+      });
+    }
+    await lote.commit();
+  }
+  return { validacao, atualizado_em: agoraIso };
+}
+
+export async function salvarDefinicaoDaEntidade(
+  organizacaoId: string,
+  entidade: EntidadeCatalogo,
+  novaDefinicao: string,
+  validarJunto: boolean,
+  quem: { uid: string; nome: string }
+): Promise<Record<string, unknown>> {
+  const campos = planejarEdicaoDefinicao(entidade, novaDefinicao, validarJunto, quem, new Date().toISOString());
+  const ref = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
+  const lote = writeBatch(db);
+  lote.update(ref, stripUndefinedDeep(campos));
+  await lote.commit();
+  return campos;
+}
+
+/** Só admin: muda o tipo da entidade. A nova fica "a validar"; a antiga fica arquivada. */
+export async function reclassificarEntidade(
+  organizacaoId: string,
+  entidade: EntidadeCatalogo,
+  novoTipo: EntidadeCatalogo["tipo"],
+  uid: string
+): Promise<void> {
+  const plano = planejarReclassificacao(entidade, novoTipo, uid, new Date().toISOString());
+  if (plano.ok === false) throw new Error(plano.motivo);
+  const refAntiga = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
+  const refNova = doc(db, caminhoCatalogo(organizacaoId, plano.novoTipo), plano.nova.id);
+  await runTransaction(db, async (tx) => {
+    const [snapAntiga, snapNova] = await Promise.all([tx.get(refAntiga), tx.get(refNova)]);
+    if (!snapAntiga.exists() || (snapAntiga.data() as EntidadeCatalogo).status_registro !== "ativo") {
+      throw new Error("Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo.");
+    }
+    if (snapNova.exists()) {
+      throw new Error("Já existe uma entidade com este nome no tipo escolhido. Valide ou mescle por lá.");
+    }
+    tx.set(refNova, stripUndefinedDeep(plano.nova));
+    tx.update(refAntiga, stripUndefinedDeep(plano.camposDaAntiga));
   });
 }
 

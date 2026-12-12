@@ -1,65 +1,75 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, Clock, ExternalLink, RefreshCw, Search, XCircle } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { CheckCircle2, ChevronDown, ChevronRight, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { usePopiData } from "../../contexts/PopiDataContext";
-import { carregarCatalogoDaOrganizacao } from "../../firebaseCatalogo";
+import { useCatalogo } from "../../contexts/CatalogoContext";
+import { BlocoDefinicaoEntidade, BlocoValidacaoEntidade, MudarTipoEntidade, STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
 import { Link } from "../../router";
 import { ROUTES } from "../../constants/routes";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
-import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/catalogo";
-import { contarPendentes, emptyCatalogoPorTipo } from "../../utils/catalogoEntidades";
+import type { EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/catalogo";
+import { contarPendentes } from "../../utils/catalogoEntidades";
 import { normalizePlainText } from "../../utils/entityNormalization";
 
-const STATUS_VISUAL: Record<
-  StatusValidacaoEntidade,
-  { rotulo: string; classes: string; Icone: React.ComponentType<{ className?: string }> }
-> = {
-  pendente: { rotulo: "A validar", classes: "bg-amber-50 text-amber-800 border-amber-200", Icone: Clock },
-  validada: { rotulo: "Validada", classes: "bg-emerald-50 text-emerald-800 border-emerald-200", Icone: CheckCircle2 },
-  rejeitada: { rotulo: "Rejeitada", classes: "bg-rose-50 text-rose-800 border-rose-200", Icone: XCircle },
-};
+type FiltroStatus = "todas" | StatusValidacaoEntidade;
+
+const FILTROS: Array<{ id: FiltroStatus; rotulo: string }> = [
+  { id: "todas", rotulo: "Todas" },
+  { id: "pendente", rotulo: "A validar" },
+  { id: "validada", rotulo: "Validadas" },
+  { id: "rejeitada", rotulo: "Rejeitadas" },
+];
 
 function textoDoTipo(tipo: KnowledgeEntityType): string {
   return tipo === "entrada_saida" ? "Entradas e saídas" : ENTITY_TYPE_META[tipo].pluralLabel;
 }
 
 export default function CatalogoEntidadesPanel() {
-  const { organizacaoAtiva, userProfile, membroAtivo, visiblePopis, formSecretarias } = usePopiData();
-  const organizacaoId = organizacaoAtiva?.id || null;
+  const { visiblePopis, formSecretarias } = usePopiData();
+  const { catalogo, carregando, tiposComFalha, recarregar, podeValidar, validar, ocupado, erro, limparErro } =
+    useCatalogo();
 
-  const [catalogo, setCatalogo] = useState<CatalogoPorTipo>(emptyCatalogoPorTipo);
-  const [carregando, setCarregando] = useState(true);
-  const [tiposComFalha, setTiposComFalha] = useState<string[]>([]);
   const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>("procedimento");
   const [busca, setBusca] = useState("");
+  const [filtro, setFiltro] = useState<FiltroStatus>("todas");
   const [abertas, setAbertas] = useState<Record<string, boolean>>({});
-
-  const recarregar = useCallback(async () => {
-    if (!organizacaoId) return;
-    setCarregando(true);
-    try {
-      const resultado = await carregarCatalogoDaOrganizacao(organizacaoId, userProfile, membroAtivo);
-      setCatalogo(resultado.catalogo);
-      setTiposComFalha(resultado.tiposComFalha);
-    } finally {
-      setCarregando(false);
-    }
-  }, [organizacaoId, userProfile, membroAtivo]);
-
-  useEffect(() => {
-    void recarregar();
-  }, [recarregar]);
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
 
   const popisPorId = useMemo(() => new Map(visiblePopis.map((p) => [p.id, p])), [visiblePopis]);
   const secretariasPorId = useMemo(() => new Map(formSecretarias.map((s) => [s.id, s.name])), [formSecretarias]);
 
   const filtradas = useMemo(() => {
     const termo = normalizePlainText(busca);
-    const lista = catalogo[tipoAtivo].filter((e) => e.status_registro === "ativo");
+    const lista = catalogo[tipoAtivo].filter(
+      (e) => e.status_registro === "ativo" && (filtro === "todas" || (e.validacao?.status || "pendente") === filtro)
+    );
     if (!termo) return lista;
     return lista.filter((e) =>
       [e.nome, e.definicao, ...(e.sinonimos || [])].some((t) => normalizePlainText(t).includes(termo))
     );
-  }, [catalogo, tipoAtivo, busca]);
+  }, [catalogo, tipoAtivo, busca, filtro]);
+
+  const chave = (e: EntidadeCatalogo) => `${e.tipo}:${e.id}`;
+  const validaveisNaLista = useMemo(
+    () => filtradas.filter((e) => podeValidar(e) && (e.validacao?.status || "pendente") !== "validada"),
+    [filtradas, podeValidar]
+  );
+  const escolhidas = useMemo(
+    () => filtradas.filter((e) => marcadas.has(chave(e)) && podeValidar(e)),
+    [filtradas, marcadas, podeValidar]
+  );
+
+  const alternarMarca = (e: EntidadeCatalogo) =>
+    setMarcadas((prev) => {
+      const proximo = new Set(prev);
+      if (proximo.has(chave(e))) proximo.delete(chave(e));
+      else proximo.add(chave(e));
+      return proximo;
+    });
+
+  const validarEscolhidas = async () => {
+    const ok = await validar(escolhidas, "validar");
+    if (ok) setMarcadas(new Set());
+  };
 
   const total = useMemo(
     () => KNOWLEDGE_ENTITY_TYPES.reduce((acc, t) => acc + catalogo[t].length, 0),
@@ -81,7 +91,10 @@ export default function CatalogoEntidadesPanel() {
                   type="button"
                   data-testid={`catalogo-tipo-${tipo}`}
                   title={ENTITY_TYPE_META[tipo].description}
-                  onClick={() => setTipoAtivo(tipo)}
+                  onClick={() => {
+                    setTipoAtivo(tipo);
+                    setMarcadas(new Set());
+                  }}
                   className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition ${
                     ativo ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"
                   }`}
@@ -129,6 +142,75 @@ export default function CatalogoEntidadesPanel() {
           </div>
         </header>
 
+        <div className="flex flex-wrap items-center gap-2" data-testid="catalogo-filtros">
+          {FILTROS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              data-testid={`catalogo-filtro-${f.id}`}
+              aria-pressed={filtro === f.id}
+              onClick={() => {
+                setFiltro(f.id);
+                setMarcadas(new Set());
+              }}
+              className={`h-7 px-3 rounded-full text-[11px] font-bold border cursor-pointer transition ${
+                filtro === f.id
+                  ? "bg-slate-900 border-slate-900 text-white"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              {f.rotulo}
+            </button>
+          ))}
+          {validaveisNaLista.length > 0 && (
+            <button
+              type="button"
+              data-testid="catalogo-marcar-todas"
+              onClick={() => setMarcadas(new Set(validaveisNaLista.map(chave)))}
+              className="ml-auto text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+            >
+              Marcar as {validaveisNaLista.length} que ainda não estão validadas
+            </button>
+          )}
+        </div>
+
+        {escolhidas.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2"
+            data-testid="catalogo-lote"
+          >
+            <span className="text-xs font-bold text-emerald-900">
+              {escolhidas.length} {escolhidas.length === 1 ? "marcada" : "marcadas"}
+            </span>
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => void validarEscolhidas()}
+              data-testid="catalogo-validar-lote"
+              className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Validar selecionadas
+            </button>
+            <button
+              type="button"
+              onClick={() => setMarcadas(new Set())}
+              className="text-[11px] font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              Limpar seleção
+            </button>
+          </div>
+        )}
+
+        {erro && !escolhidas.length && (
+          <p className="text-xs rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2" role="alert">
+            {erro}{" "}
+            <button type="button" onClick={limparErro} className="font-bold underline cursor-pointer">
+              Fechar
+            </button>
+          </p>
+        )}
+
         {tiposComFalha.length > 0 && (
           <p className="text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2">
             Alguns tipos não puderam ser carregados agora. Tente atualizar daqui a pouco.
@@ -154,11 +236,13 @@ export default function CatalogoEntidadesPanel() {
         <ul className="space-y-2">
           {filtradas.map((ent) => (
             <CartaoEntidade
-              key={`${ent.tipo}:${ent.id}`}
+              key={chave(ent)}
               entidade={ent}
-              aberta={!!abertas[`${ent.tipo}:${ent.id}`]}
+              marcada={marcadas.has(chave(ent))}
+              onMarcar={podeValidar(ent) ? () => alternarMarca(ent) : undefined}
+              aberta={!!abertas[chave(ent)]}
               onAlternar={() =>
-                setAbertas((prev) => ({ ...prev, [`${ent.tipo}:${ent.id}`]: !prev[`${ent.tipo}:${ent.id}`] }))
+                setAbertas((prev) => ({ ...prev, [chave(ent)]: !prev[chave(ent)] }))
               }
               popisPorId={popisPorId}
               secretariasPorId={secretariasPorId}
@@ -173,16 +257,17 @@ export default function CatalogoEntidadesPanel() {
 interface CartaoEntidadeProps {
   entidade: EntidadeCatalogo;
   aberta: boolean;
+  marcada: boolean;
+  onMarcar?: () => void;
   onAlternar: () => void;
   popisPorId: Map<string, { id: string; title: string; report_number: string }>;
   secretariasPorId: Map<string, string>;
 }
 
-function CartaoEntidade({ entidade, aberta, onAlternar, popisPorId, secretariasPorId }: CartaoEntidadeProps) {
+function CartaoEntidade({ entidade, aberta, marcada, onMarcar, onAlternar, popisPorId, secretariasPorId }: CartaoEntidadeProps) {
   const visual = STATUS_VISUAL[entidade.validacao?.status || "pendente"];
   const Icone = visual.Icone;
   const popisVisiveis = entidade.popi_ids.map((id) => popisPorId.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
-  const definicao = entidade.tipo === "procedimento" ? entidade.resumo : entidade.definicao;
   const secretarias = entidade.secretaria_ids.map((id) => secretariasPorId.get(id) || null).filter(Boolean) as string[];
 
   return (
@@ -191,11 +276,23 @@ function CartaoEntidade({ entidade, aberta, onAlternar, popisPorId, secretariasP
       data-testid={`catalogo-entidade-${entidade.tipo}-${entidade.id}`}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-bold text-slate-900 break-words">{entidade.nome}</p>
-          {entidade.sinonimos.length > 0 && (
-            <p className="text-[11px] text-slate-500 mt-0.5">Também aparece como: {entidade.sinonimos.join(", ")}</p>
+        <div className="min-w-0 flex items-start gap-2.5">
+          {onMarcar && (
+            <input
+              type="checkbox"
+              checked={marcada}
+              onChange={onMarcar}
+              aria-label={`Marcar ${entidade.nome}`}
+              data-testid={`catalogo-marcar-${entidade.tipo}-${entidade.id}`}
+              className="mt-1 h-3.5 w-3.5 cursor-pointer"
+            />
           )}
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-slate-900 break-words">{entidade.nome}</p>
+            {entidade.sinonimos.length > 0 && (
+              <p className="text-[11px] text-slate-500 mt-0.5">Também aparece como: {entidade.sinonimos.join(", ")}</p>
+            )}
+          </div>
         </div>
         <span
           className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${visual.classes}`}
@@ -205,31 +302,28 @@ function CartaoEntidade({ entidade, aberta, onAlternar, popisPorId, secretariasP
         </span>
       </div>
 
-      {definicao ? (
-        <p className="text-xs text-slate-700 mt-2 leading-relaxed">
-          {definicao}
-          {entidade.definicao_origem === "ia" && (
-            <span className="ml-1.5 text-[10px] font-bold text-slate-500">(sugerida pela IA)</span>
-          )}
-        </p>
-      ) : (
-        <p className="text-xs text-slate-400 mt-2 italic">Ainda sem definição.</p>
-      )}
+      <BlocoDefinicaoEntidade entidade={entidade} className="mt-2" />
 
       <button
         type="button"
         onClick={onAlternar}
+        data-testid={`catalogo-detalhes-${entidade.tipo}-${entidade.id}`}
         className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
       >
         {aberta ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        Aparece em {entidade.total_popis} {entidade.total_popis === 1 ? "POPI" : "POPIs"}
+        Validação e POPIs ({entidade.total_popis})
       </button>
 
       {aberta && (
-        <div className="mt-2 space-y-1.5">
+        <div className="mt-2 space-y-3">
+          <BlocoValidacaoEntidade entidade={entidade} />
+          <MudarTipoEntidade entidade={entidade} />
           {secretarias.length > 0 && (
             <p className="text-[11px] text-slate-500">Secretarias: {secretarias.join(", ")}</p>
           )}
+          <p className="text-[11px] font-bold text-slate-600">
+            Aparece em {entidade.total_popis} {entidade.total_popis === 1 ? "POPI" : "POPIs"}
+          </p>
           {popisVisiveis.length === 0 ? (
             <p className="text-[11px] text-slate-500">Nenhum dos POPIs que citam esta entidade está disponível para você.</p>
           ) : (

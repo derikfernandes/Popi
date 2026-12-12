@@ -112,12 +112,24 @@ service cloud.firestore {
           && data.sinonimos is list && data.sinonimos.size() <= 100
           && data.sinonimos_normalizados is list && data.sinonimos_normalizados.size() <= 100
           && data.definicao is string && data.definicao.size() <= 1000
-          && data.validacao is map
-          && data.validacao.status in ['pendente', 'validada', 'rejeitada']
+          && validacaoEntidadeBemFormada(data.validacao)
           && data.status_registro in ['ativo', 'arquivado', 'mesclado']
           && data.popi_ids is list && data.popi_ids.size() <= 2000
           && data.secretaria_ids is list
           && data.secretaria_ids.size() > 0 && data.secretaria_ids.size() <= 50;
+    }
+
+    // Quem validou, quando e o motivo ficam no próprio documento. Tamanhos limitados.
+    function validacaoEntidadeBemFormada(v) {
+      return v is map
+          && v.keys().hasOnly(['status', 'validado_por_uid', 'validado_por_nome', 'validado_em', 'observacao', 'origem'])
+          && v.status in ['pendente', 'validada', 'rejeitada']
+          && (v.get('observacao', null) == null
+              || (v.observacao is string && v.observacao.size() <= 500))
+          && (v.get('validado_por_nome', null) == null
+              || (v.validado_por_nome is string && v.validado_por_nome.size() <= 256))
+          && (v.status == 'pendente' || v.get('validado_em', null) is string)
+          && (v.get('origem', null) == null || v.origem in ['humano', 'aprovacao_popi']);
     }
 
     // Procedimento: POPI aprovado já conta como validado (derivado, não editado à mão).
@@ -138,9 +150,10 @@ service cloud.firestore {
       let podeLer = naEntidade || !tipoCatalogoRestrito(tipo);
       return (tipo != 'procedimento'
               && naEntidade
+              && resource.data.status_registro == 'ativo'
               && !alteradas.hasAny([
                 'id', 'organizacao_id', 'tipo', 'nome', 'nome_normalizado', 'status_registro',
-                'mesclado_em', 'reclassificado_para', 'origem', 'criado_em', 'versao_schema',
+                'mesclado_em', 'reclassificado_para', 'reclassificado_de', 'origem', 'criado_em', 'versao_schema',
                 'secretaria_ids', 'popi_ids', 'total_popis', 'sinonimos', 'sinonimos_normalizados'
               ]))
           || (!validacaoMudou

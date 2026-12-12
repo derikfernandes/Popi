@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { usePopiData } from "../contexts/PopiDataContext";
 import {
@@ -16,6 +16,7 @@ import IntelligencePerspectiveBar, {
   type IntelligenceMainView,
 } from "../components/intelligence/IntelligencePerspectiveBar";
 import IntelligenceDiagnosticsPanel from "../components/intelligence/IntelligenceDiagnosticsPanel";
+import { CatalogoProvider, useCatalogo } from "../contexts/CatalogoContext";
 import CatalogoEntidadesPanel from "../components/intelligence/CatalogoEntidadesPanel";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
 import {
@@ -27,6 +28,7 @@ import { computePerspectiveInsights } from "../utils/perspectiveInsights";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
+  const { recarregar: recarregarCatalogo } = useCatalogo();
   const {
     loading,
     graph,
@@ -63,6 +65,18 @@ function PopIntelligenceWorkspace() {
     diagnosticScopeOptions,
     setDiagnosticScope,
   } = usePopIntelligence();
+
+  const estavaAnalisando = useRef(false);
+  useEffect(() => {
+    if (progress.running) {
+      estavaAnalisando.current = true;
+      return;
+    }
+    if (!estavaAnalisando.current) return;
+    estavaAnalisando.current = false;
+    const timer = window.setTimeout(() => void recarregarCatalogo({ silencioso: true }), 1500);
+    return () => window.clearTimeout(timer);
+  }, [progress.running, recarregarCatalogo]);
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -328,7 +342,9 @@ function PopIntelligenceWorkspace() {
 export default function PopIntelligencePage() {
   return (
     <PopIntelligenceProvider>
-      <PopIntelligenceWorkspace />
+      <CatalogoProvider>
+        <PopIntelligenceWorkspace />
+      </CatalogoProvider>
     </PopIntelligenceProvider>
   );
 }

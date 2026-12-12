@@ -30,6 +30,9 @@ export interface EntidadeCatalogo {
   status_registro: StatusRegistroEntidade;
   mesclado_em: { tipo: TipoCatalogo; id: string } | null;
   possivel_duplicata_de: { id: string; motivo: string } | null;
+  /** Quando o admin muda o tipo: a entidade antiga fica arquivada apontando para a nova. */
+  reclassificado_para?: { tipo: TipoCatalogo; id: string } | null;
+  reclassificado_de?: { tipo: TipoCatalogo; id: string } | null;
   /** Onde aparece: POPIs que citam a entidade. */
   popi_ids: string[];
   total_popis: number;
@@ -52,6 +55,8 @@ export interface EntidadeCatalogo {
   analisado_em?: string;
   hash_conteudo?: string;
 }
+
+export type AcaoValidacao = "validar" | "rejeitar" | "pendente";
 
 export type CatalogoPorTipo = Record<TipoCatalogo, EntidadeCatalogo[]>;
 
