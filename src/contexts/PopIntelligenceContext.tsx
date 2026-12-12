@@ -24,6 +24,7 @@ import {
   saveValidationToFirestore,
   writeLocalIntelligenceCache,
 } from "../firebaseIntelligenceSync";
+import { sincronizarCatalogoDoPopi } from "../firebaseCatalogo";
 import {
   extractPopiIntelligence,
   generateOrganizationalDiagnostics,
@@ -701,6 +702,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
             setExtractions((prev) => ({ ...prev, [popi.id]: intelDoc }));
             await savePopiIntelligenceToFirestore(intelDoc);
+            void sincronizarCatalogoDoPopi(intelDoc, intelOrgId, userProfile.uid).catch((err) => {
+              console.warn("Catálogo: a análise foi salva, mas o catálogo não foi atualizado.", err);
+            });
 
             completed++;
             setProgress((prev) => ({ ...prev, completedCount: completed }));

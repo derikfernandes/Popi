@@ -16,6 +16,7 @@ import IntelligencePerspectiveBar, {
   type IntelligenceMainView,
 } from "../components/intelligence/IntelligencePerspectiveBar";
 import IntelligenceDiagnosticsPanel from "../components/intelligence/IntelligenceDiagnosticsPanel";
+import CatalogoEntidadesPanel from "../components/intelligence/CatalogoEntidadesPanel";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
 import {
   KNOWLEDGE_ENTITY_TYPES,
@@ -234,7 +235,9 @@ function PopIntelligenceWorkspace() {
         </div>
       )}
 
-      {mainView === "diagnosticos" ? (
+      {mainView === "catalogo" ? (
+        <CatalogoEntidadesPanel />
+      ) : mainView === "diagnosticos" ? (
         <IntelligenceDiagnosticsPanel
           views={diagnosticViews}
           perspective={perspective}

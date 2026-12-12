@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { ClipboardList, Network, Sparkles } from "lucide-react";
+import { BookOpen, ClipboardList, Network, Sparkles } from "lucide-react";
 import {
   PERSPECTIVE_META,
   PERSPECTIVE_ORDER,
@@ -7,7 +7,7 @@ import {
 import type { PerspectiveId } from "../../types/intelligence";
 import type { PerspectiveInsight } from "../../utils/perspectiveInsights";
 
-export type IntelligenceMainView = "grafo" | "diagnosticos";
+export type IntelligenceMainView = "grafo" | "diagnosticos" | "catalogo";
 
 interface IntelligencePerspectiveBarProps {
   perspective: PerspectiveId;
@@ -105,6 +105,19 @@ function IntelligencePerspectiveBar({
                   {openDiagnosticsCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              data-testid="main-view-catalogo"
+              onClick={() => onChangeMainView("catalogo")}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                mainView === "catalogo"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Catálogo
             </button>
           </div>
 
