@@ -282,6 +282,10 @@ export interface PopiIntelligenceDoc {
   improvement_signals: ImprovementSignal[];
 }
 
+/**
+ * Formato antigo das equivalências entre entidades. O app não lê nem grava mais esta coleção;
+ * o tipo fica só para o script de migração e para ler backups.
+ */
 export interface KgEntityResolutionDoc {
   id: string;
   canonical_key: string;
@@ -325,7 +329,7 @@ export interface KgCrossRelationDoc {
 
 export interface KgValidationDoc {
   id: string;
-  target_kind: "relation" | "entity_resolution" | "diagnostic";
+  target_kind: "relation" | "diagnostic";
   target_id: string;
   status: "validated" | "rejected";
   note: string | null;
@@ -433,16 +437,23 @@ export interface GraphNode {
   confidence_level: ConfidenceLevel;
   degree: number;
   shared_across_popis: boolean;
-  resolution_id: string | null;
+  /** Entidade do catálogo que este nó representa (null enquanto o catálogo não a registrou). */
+  catalogo_ref: CatalogoRefLeve | null;
+  /** Aviso de possível duplicata no catálogo, ainda sem decisão. */
   needs_human_review: boolean;
-  resolution_validation_status: HumanValidationStatus;
-  resolution_justification: string | null;
   analyzed_at: string;
+}
+
+export interface CatalogoRefLeve {
+  tipo: KnowledgeEntityType;
+  id: string;
 }
 
 export interface GraphEdge {
   id: string;
   validation_target_id: string;
+  /** Documento da relação no catálogo (organizacoes/{org}/relacao/{id}), quando já existe. */
+  relacao_id: string | null;
   source: string;
   target: string;
   source_name: string;

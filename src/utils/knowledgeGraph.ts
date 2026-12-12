@@ -10,7 +10,6 @@ import {
   type HumanValidationStatus,
   type KgCrossRelationDoc,
   type KgDiagnosticDoc,
-  type KgEntityResolutionDoc,
   type KgValidationDoc,
   type KnowledgeEntityType,
   type KnowledgeRelationType,
@@ -18,6 +17,15 @@ import {
   type ProjectedSubgraph,
   type RelatedPopiSummary,
 } from "../types/intelligence";
+import type { CatalogoPorTipo } from "../types/catalogo";
+import { agruparCatalogoPorTipo } from "./catalogoEntidades";
+import type { RelacaoCatalogo } from "../types/relacao";
+import {
+  chaveDoGrafoDaRef,
+  indexarCatalogo,
+  montarEquivalencias,
+  type EquivalenciaCatalogo,
+} from "./relacoesCatalogo";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
 import {
   effectiveOrganizacaoId,
@@ -91,7 +99,11 @@ export interface AssembleGraphParams {
   /** Lista de POPIs já filtrada pelas permissões do usuário (`visiblePopis`). */
   visiblePopis: POPI[];
   extractions: Record<string, PopiIntelligenceDoc>;
-  resolutions?: KgEntityResolutionDoc[];
+  /** Catálogo da organização: dele vêm os nomes únicos e as equivalências entre grafias. */
+  catalogo?: CatalogoPorTipo;
+  /** Relações do catálogo (coleção `relacao`): as entre procedimentos entram no grafo e todas guardam a validação. */
+  relacoes?: RelacaoCatalogo[];
+  /** Formato antigo, só leitura: usado enquanto a migração para `relacoes` não foi feita. */
   crossRelations?: KgCrossRelationDoc[];
   validations?: Record<string, KgValidationDoc>;
   diagnostics?: KgDiagnosticDoc[];
@@ -102,17 +114,6 @@ export interface AssembleGraphParams {
    * organizações são descartados antes de montar o grafo.
    */
   organizacaoId?: string | null;
-}
-
-interface CanonicalResolutionTarget {
-  canonicalKey: string;
-  canonicalName: string;
-  entityType: KnowledgeEntityType;
-  resolutionId: string;
-  needsHumanReview: boolean;
-  validationStatus: HumanValidationStatus;
-  justification: string;
-  aliases: string[];
 }
 
 /**
@@ -126,7 +127,8 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
   const {
     visiblePopis,
     extractions,
-    resolutions = [],
+    catalogo,
+    relacoes = [],
     crossRelations = [],
     validations = {},
     diagnostics = [],
@@ -172,44 +174,19 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     safeExtractions.push(ext);
   }
 
-  // 2. Filtra resoluções semânticas onde TODOS os source_popi_ids são visíveis
-  //    e pertencem à mesma organização.
-  const resolutionByMemberKey = new Map<string, CanonicalResolutionTarget>();
-  for (const res of resolutions) {
-    if (
-      !res.source_popi_ids?.length ||
-      !res.source_popi_ids.every((id) => visiblePopiMap.has(id)) ||
-      !sourcesInSingleOrg(res.source_popi_ids) ||
-      !docInGraphOrg(res.organizacao_id ?? graphOrgId ?? undefined)
-    ) {
-      continue;
-    }
-    const valDoc = validations[res.id];
-    const valStatus: HumanValidationStatus = valDoc ? valDoc.status : "pending";
-    if (valStatus === "rejected") continue;
-    if (res.confidence < 0.55 && valStatus !== "validated") continue;
+  // 2. Equivalências vindas do catálogo da organização (uma entidade, um nome; sinônimos juntam).
+  //    Entidades de outra organização nunca entram.
+  const catalogoDaOrg = agruparCatalogoPorTipo(
+    catalogo
+      ? Object.values(catalogo)
+          .flat()
+          .filter((e) => docInGraphOrg(e.organizacao_id))
+      : []
+  );
+  const indiceCatalogo = indexarCatalogo(catalogoDaOrg);
+  const equivalencias = montarEquivalencias(catalogoDaOrg);
 
-    const target: CanonicalResolutionTarget = {
-      canonicalKey: res.canonical_key,
-      canonicalName: res.canonical_name,
-      entityType: res.entity_type,
-      resolutionId: res.id,
-      needsHumanReview: valStatus === "validated" ? false : Boolean(res.needs_human_review || res.confidence < 0.78),
-      validationStatus: valStatus,
-      justification: res.justification || "",
-      aliases: res.aliases || [],
-    };
-
-    resolutionByMemberKey.set(res.canonical_key, target);
-    for (const memberKey of res.member_normalized_keys || []) {
-      resolutionByMemberKey.set(memberKey, target);
-    }
-  }
-
-  const resolveKey = (rawKey: string): string => {
-    const mapped = resolutionByMemberKey.get(rawKey);
-    return mapped ? mapped.canonicalKey : rawKey;
-  };
+  const resolveKey = (rawKey: string): string => equivalencias.get(rawKey)?.chave ?? rawKey;
 
   // 3. Constrói nós canônicos agregando menções apenas de POPIs visíveis
   interface MutableNode {
@@ -228,7 +205,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     evidences: EvidenceItem[];
     maxConfidence: number;
     latestAnalyzedAt: string;
-    resolution: CanonicalResolutionTarget | null;
+    resolution: EquivalenciaCatalogo | null;
   }
 
   const nodeAccumulator = new Map<string, MutableNode>();
@@ -245,7 +222,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     confidence: number;
     analyzedAt: string;
     isProcedureSelf?: boolean;
-    resolution?: CanonicalResolutionTarget | null;
+    resolution?: EquivalenciaCatalogo | null;
   }) => {
     const existing = nodeAccumulator.get(args.canonicalId);
     const cleanName = String(args.name || "").trim() || args.canonicalId;
@@ -254,15 +231,15 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     if (!existing) {
       const aliases = new Set<string>([cleanName]);
       if (args.resolution) {
-        for (const a of args.resolution.aliases) {
+        for (const a of args.resolution.apelidos) {
           if (a.trim()) aliases.add(a.trim());
         }
       }
       nodeAccumulator.set(args.canonicalId, {
         id: args.canonicalId,
-        name: args.resolution?.canonicalName || cleanName,
+        name: args.resolution?.nome || cleanName,
         nameScore: args.resolution ? 100 : priority,
-        entity_type: args.resolution?.entityType || args.entityType,
+        entity_type: args.resolution?.tipo || args.entityType,
         subtype: args.subtype ?? null,
         descriptions: args.description?.trim() ? [args.description.trim()] : [],
         aliases,
@@ -282,9 +259,9 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     existing.aliases.add(cleanName);
     if (args.resolution && !existing.resolution) {
       existing.resolution = args.resolution;
-      existing.name = args.resolution.canonicalName;
+      existing.name = args.resolution.nome;
       existing.nameScore = 100;
-      for (const a of args.resolution.aliases) {
+      for (const a of args.resolution.apelidos) {
         if (a.trim()) existing.aliases.add(a.trim());
       }
     } else if (!existing.resolution && priority > existing.nameScore) {
@@ -450,7 +427,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       ],
       confidence: 1,
       analyzedAt: ext.analyzed_at,
-      resolution: resolutionByMemberKey.get(rawSectorKey) || null,
+      resolution: equivalencias.get(rawSectorKey) || null,
     });
 
     upsertEdge({
@@ -493,7 +470,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       const baseNormKey =
         ent.normalized_key || buildNormalizedEntityKey(ent.entity_type, ent.name);
       const canonicalKey = resolveKey(baseNormKey);
-      const resolution = resolutionByMemberKey.get(baseNormKey) || null;
+      const resolution = equivalencias.get(baseNormKey) || null;
 
       localKeyMap.set(ent.local_id, canonicalKey);
       localKeyMap.set(baseNormKey, canonicalKey);
@@ -591,7 +568,44 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     }
   }
 
-  // 5. Incorpora relações transversais onde TODOS os POPIs fundamentadores são visíveis
+  // 5. Relações do catálogo. Ficam "por aresta" para trazer a validação humana; as que ligam
+  //    procedimentos diferentes também entram no grafo, desde que TODOS os POPIs citados sejam visíveis.
+  const relacaoPorAresta = new Map<string, RelacaoCatalogo>();
+  const prioridadeValidacao = (r: RelacaoCatalogo) =>
+    r.validacao?.status === "pendente" || !r.validacao?.status ? 0 : 1;
+  for (const rel of relacoes) {
+    if (rel.status_registro !== "ativo" || rel.mesclado_em) continue;
+    if (!docInGraphOrg(rel.organizacao_id)) continue;
+    const popisVisiveis = (rel.popi_ids || []).filter((id) => visiblePopiMap.has(id));
+    if (popisVisiveis.length === 0) continue;
+    const srcKey = chaveDoGrafoDaRef(indiceCatalogo, rel.de);
+    const tgtKey = chaveDoGrafoDaRef(indiceCatalogo, rel.para);
+    if (!srcKey || !tgtKey || srcKey === tgtKey) continue;
+    const edgeKey = `${srcKey}__${rel.tipo_relacao}__${tgtKey}`;
+    const anterior = relacaoPorAresta.get(edgeKey);
+    if (!anterior || prioridadeValidacao(rel) > prioridadeValidacao(anterior)) {
+      relacaoPorAresta.set(edgeKey, rel);
+    }
+
+    if (!rel.entre_popis) continue;
+    if (popisVisiveis.length !== rel.popi_ids.length || !sourcesInSingleOrg(rel.popi_ids)) continue;
+    if (!nodeAccumulator.has(srcKey) || !nodeAccumulator.has(tgtKey)) continue;
+    upsertEdge({
+      source: srcKey,
+      target: tgtKey,
+      relationType: rel.tipo_relacao,
+      originKind: rel.natureza === "documentada" ? "documented" : "inferred",
+      description: rel.descricao,
+      justification: rel.justificativa,
+      popiIds: rel.popi_ids,
+      evidences: rel.evidencias || [],
+      confidence: rel.confianca,
+      analyzedAt: rel.ultima_analise_em || rel.atualizado_em,
+      explicitCrossPopi: true,
+    });
+  }
+
+  // Formato antigo (`kg_cross_relations`), somente leitura até a migração das relações.
   for (const crel of crossRelations) {
     if (
       !crel.source_popi_ids?.length ||
@@ -607,6 +621,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     if (!nodeAccumulator.has(srcKey) || !nodeAccumulator.has(tgtKey)) {
       continue;
     }
+    if (relacaoPorAresta.has(`${srcKey}__${crel.relation_type}__${tgtKey}`)) continue;
 
     upsertEdge({
       source: srcKey,
@@ -633,8 +648,18 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     if (!srcNode || !tgtNode) continue;
 
     const validationTargetId = buildDeterministicFirestoreId("rel", edgeKey);
+    const relacaoDoc = relacaoPorAresta.get(edgeKey) || null;
     const valDoc = validations[validationTargetId] || validations[edgeKey];
-    const validationStatus: HumanValidationStatus = valDoc ? valDoc.status : "pending";
+    const valRelacao = relacaoDoc?.validacao;
+    const validationStatus: HumanValidationStatus =
+      valRelacao && valRelacao.status !== "pendente"
+        ? valRelacao.status === "validada"
+          ? "validated"
+          : "rejected"
+        : valDoc
+          ? valDoc.status
+          : "pending";
+    const validadaNaRelacao = Boolean(valRelacao && valRelacao.status !== "pendente");
 
     const popiIds = Array.from(rawEdge.popiIds);
     const relatedPopis = popiIds
@@ -654,6 +679,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     const edge: GraphEdge = {
       id: validationTargetId,
       validation_target_id: validationTargetId,
+      relacao_id: relacaoDoc?.id ?? null,
       source: rawEdge.source,
       target: rawEdge.target,
       source_name: srcNode.name,
@@ -676,9 +702,11 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       confidence: rawEdge.maxConfidence,
       confidence_level: confidenceToLevel(rawEdge.maxConfidence),
       validation_status: validationStatus,
-      validated_by_name: valDoc?.validated_by_name || null,
-      validated_at: valDoc?.validated_at || null,
-      validation_note: valDoc?.note || null,
+      validated_by_name: validadaNaRelacao
+        ? valRelacao?.validado_por_nome || null
+        : valDoc?.validated_by_name || null,
+      validated_at: validadaNaRelacao ? valRelacao?.validado_em || null : valDoc?.validated_at || null,
+      validation_note: validadaNaRelacao ? valRelacao?.observacao || null : valDoc?.note || null,
       analyzed_at: rawEdge.latestAnalyzedAt,
       curvature: 0,
     };
@@ -766,10 +794,12 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       confidence_level: confidenceToLevel(rawNode.maxConfidence),
       degree: activeDegreeByNode.get(rawNode.id) || 0,
       shared_across_popis: popiIds.length >= 2,
-      resolution_id: rawNode.resolution?.resolutionId || null,
-      needs_human_review: rawNode.resolution?.needsHumanReview || false,
-      resolution_validation_status: rawNode.resolution?.validationStatus || "pending",
-      resolution_justification: rawNode.resolution?.justification || null,
+      catalogo_ref: rawNode.popi_id
+        ? { tipo: "procedimento", id: rawNode.popi_id }
+        : rawNode.resolution
+          ? { tipo: rawNode.resolution.entidade.tipo, id: rawNode.resolution.entidade.id }
+          : null,
+      needs_human_review: rawNode.resolution?.revisarDuplicata || false,
       analyzed_at: rawNode.latestAnalyzedAt,
     };
 

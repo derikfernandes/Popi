@@ -41,11 +41,6 @@ interface IntelligenceDetailPanelProps {
     status: "validated" | "rejected",
     note?: string
   ) => Promise<void>;
-  onValidateResolution: (
-    node: GraphNode,
-    status: "validated" | "rejected",
-    note?: string
-  ) => Promise<void>;
   onClearValidation: (targetId: string) => Promise<void>;
   diagnosticViews: DiagnosticView[];
   diagnosticsRunning: boolean;
@@ -85,7 +80,6 @@ function IntelligenceDetailPanel({
   onSelectNode,
   onSelectEdge,
   onValidateRelation,
-  onValidateResolution,
   onClearValidation,
   diagnosticViews,
   diagnosticsRunning,
@@ -274,45 +268,9 @@ function IntelligenceDetailPanel({
               )}
             </section>
 
-            {/* Revisão de equivalência semântica quando aplicável */}
-            {selectedNode.resolution_id && (
-              <section className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold text-indigo-900 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                    Resolução de Entidades Equivalentes
-                  </span>
-                  {selectedNode.resolution_validation_status === "validated" && (
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                      Validada
-                    </span>
-                  )}
-                </div>
-                {selectedNode.resolution_justification && (
-                  <p className="text-xs text-indigo-900/80 leading-relaxed">
-                    {selectedNode.resolution_justification}
-                  </p>
-                )}
-                <div className="flex items-center gap-2 pt-1">
-                  {selectedNode.resolution_validation_status !== "validated" && (
-                    <button
-                      type="button"
-                      onClick={() => onValidateResolution(selectedNode, "validated")}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Confirmar Equivalência
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onValidateResolution(selectedNode, "rejected")}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Separar Entidades
-                  </button>
-                </div>
+            {selectedNode.needs_human_review && (
+              <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 leading-relaxed">
+                Esta entidade pode ser igual a outra do catálogo. Elas continuam separadas até alguém decidir.
               </section>
             )}
 

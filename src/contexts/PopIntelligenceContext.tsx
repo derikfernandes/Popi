@@ -9,6 +9,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { usePopiData } from "./PopiDataContext";
+import { useCatalogo } from "./CatalogoContext";
 import {
   loadPOPIDocumentFromFirestore,
   loadPOPIInputFromFirestore,
@@ -24,7 +25,17 @@ import {
   saveValidationToFirestore,
   writeLocalIntelligenceCache,
 } from "../firebaseIntelligenceSync";
-import { montarContextoCatalogoParaIA, sincronizarCatalogoDoPopi } from "../firebaseCatalogo";
+import {
+  carregarCatalogoDaOrganizacao,
+  montarContextoCatalogoParaIA,
+  sincronizarCatalogoDoPopi,
+} from "../firebaseCatalogo";
+import {
+  carregarRelacoesDaOrganizacao,
+  sincronizarRelacoesCruzadas,
+  validarRelacaoDoGrafo,
+} from "../firebaseRelacoes";
+import type { RelacaoCatalogo } from "../types/relacao";
 import {
   extractPopiIntelligence,
   generateOrganizationalDiagnostics,
@@ -38,7 +49,6 @@ import type {
   GraphNode,
   KgCrossRelationDoc,
   KgDiagnosticDoc,
-  KgEntityResolutionDoc,
   KgRunDoc,
   KgValidationDoc,
   DiagnosticView,
@@ -135,11 +145,6 @@ interface PopIntelligenceContextValue {
     status: "validated" | "rejected",
     note?: string
   ) => Promise<void>;
-  validateEntityResolution: (
-    node: GraphNode,
-    status: "validated" | "rejected",
-    note?: string
-  ) => Promise<void>;
   clearValidation: (targetId: string) => Promise<void>;
 }
 
@@ -167,9 +172,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   const [extractions, setExtractions] = useState<Record<string, PopiIntelligenceDoc>>(
     () => readLocalIntelligenceCache(uid, orgId).extractions
   );
-  const [resolutions, setResolutions] = useState<KgEntityResolutionDoc[]>(
-    () => readLocalIntelligenceCache(uid, orgId).resolutions
-  );
+  const [relacoes, setRelacoes] = useState<RelacaoCatalogo[]>([]);
+  const { catalogo, recarregar: recarregarCatalogo } = useCatalogo();
+  const sincronizacoesPendentesRef = useRef<Promise<unknown>[]>([]);
   const [crossRelations, setCrossRelations] = useState<KgCrossRelationDoc[]>(
     () => readLocalIntelligenceCache(uid, orgId).crossRelations
   );
@@ -206,7 +211,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   const documentsRef = useRef(documents);
   const versionsRef = useRef(versions);
   const extractionsRef = useRef(extractions);
-  const resolutionsRef = useRef(resolutions);
+  const relacoesRef = useRef(relacoes);
   const crossRelationsRef = useRef(crossRelations);
   const validationsRef = useRef(validations);
   const diagnosticsRef = useRef(diagnostics);
@@ -217,7 +222,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   documentsRef.current = documents;
   versionsRef.current = versions;
   extractionsRef.current = extractions;
-  resolutionsRef.current = resolutions;
+  relacoesRef.current = relacoes;
   crossRelationsRef.current = crossRelations;
   validationsRef.current = validations;
   diagnosticsRef.current = diagnostics;
@@ -256,7 +261,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     });
     const local = readLocalIntelligenceCache(uid, orgId);
     setExtractions(local.extractions);
-    setResolutions(local.resolutions);
+    setRelacoes([]);
     setCrossRelations(local.crossRelations);
     setValidations(local.validations);
     setDiagnostics(local.diagnostics);
@@ -270,7 +275,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
     if (!userProfile || !orgId) {
       setExtractions({});
-      setResolutions([]);
+      setRelacoes([]);
       setCrossRelations([]);
       setValidations({});
       setDiagnostics([]);
@@ -289,7 +294,6 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       .then((snap) => {
         if (cancelled) return;
         setExtractions(snap.extractions);
-        setResolutions(snap.resolutions);
         setCrossRelations(snap.crossRelations);
         setValidations(snap.validations);
         setDiagnostics(snap.diagnostics);
@@ -304,6 +308,20 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     };
   }, [userProfile, visiblePopiIdsKey, ensurePromptsLoaded, orgId, membroAtivo]);
 
+  const recarregarRelacoes = useCallback(async () => {
+    if (!userProfile || !orgId) return;
+    try {
+      const lista = await carregarRelacoesDaOrganizacao(orgId, userProfile, membroAtivo);
+      setRelacoes(lista);
+    } catch (err) {
+      console.warn("Relações: não foi possível carregar.", err);
+    }
+  }, [userProfile, orgId, membroAtivo]);
+
+  useEffect(() => {
+    void recarregarRelacoes();
+  }, [recarregarRelacoes]);
+
   // Mantém cache local sincronizado por UID + organização
   useEffect(() => {
     if (!uid || !orgId) return;
@@ -311,7 +329,6 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       uid,
       {
         extractions,
-        resolutions,
         crossRelations,
         validations,
         diagnostics,
@@ -319,7 +336,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       },
       orgId
     );
-  }, [uid, orgId, extractions, resolutions, crossRelations, validations, diagnostics, runs]);
+  }, [uid, orgId, extractions, crossRelations, validations, diagnostics, runs]);
 
   const popiStatuses = useMemo<PopiIndexStatus[]>(
     () =>
@@ -339,7 +356,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       assembleKnowledgeGraph({
         visiblePopis,
         extractions,
-        resolutions,
+        catalogo,
+        relacoes,
         crossRelations,
         validations,
         diagnostics,
@@ -351,7 +369,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       orgId,
       visiblePopis,
       extractions,
-      resolutions,
+      catalogo,
+      relacoes,
       crossRelations,
       validations,
       diagnostics,
@@ -538,6 +557,11 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         currentLabel: `Cruzando entidades equivalentes e relações entre ${allVisibleExtractions.length} procedimentos...`,
       }));
 
+      // O catálogo de cada procedimento precisa estar gravado antes de registrar as relações.
+      const pendentes = sincronizacoesPendentesRef.current;
+      sincronizacoesPendentesRef.current = [];
+      await Promise.allSettled(pendentes);
+
       const linked = await resolveAndLinkKnowledge({
         extractions: allVisibleExtractions,
         customPrompt: customPromptsRef.current["intelligence-resolve-and-link"],
@@ -546,19 +570,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
       const analyzedPopiSet = new Set(allVisibleExtractions.map((e) => e.popi_id));
 
-      // Preserva itens transversais de outros subconjuntos não envolvidos e atualiza os novos
-      const nextResolutions = [
-        ...resolutionsRef.current.filter(
-          (r) => !r.source_popi_ids.every((id) => analyzedPopiSet.has(id))
-        ),
-        ...linked.entity_resolutions,
-      ];
-      const nextCrossRelations = [
-        ...crossRelationsRef.current.filter(
-          (r) => !r.source_popi_ids.every((id) => analyzedPopiSet.has(id))
-        ),
-        ...linked.cross_relations,
-      ];
+      // As relações novas vão para o catálogo; o formato antigo fica só para leitura.
+      const nextCrossRelations = crossRelationsRef.current.filter(
+        (r) => !r.source_popi_ids.every((id) => analyzedPopiSet.has(id))
+      );
       const nextDiagnostics = [
         ...diagnosticsRef.current.filter(
           (d) =>
@@ -568,18 +583,32 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         ...linked.diagnostics,
       ];
 
-      setResolutions(nextResolutions);
       setCrossRelations(nextCrossRelations);
       setDiagnostics(nextDiagnostics);
 
       await saveTransversalKnowledgeToFirestore({
-        resolutions: linked.entity_resolutions,
-        crossRelations: linked.cross_relations,
         diagnostics: linked.diagnostics,
         organizacaoId: orgId,
       });
+
+      if (userProfile && linked.cross_relations.length > 0) {
+        try {
+          const { catalogo: catalogoAtual } = await carregarCatalogoDaOrganizacao(orgId, userProfile, membroAtivo);
+          const popiPorId = new Map(visiblePopis.map((p) => [p.id, p]));
+          await sincronizarRelacoesCruzadas(linked.cross_relations, {
+            organizacaoId: orgId,
+            uid: userProfile.uid,
+            catalogo: catalogoAtual,
+            procedimentos: new Map(visiblePopis.map((p) => [p.id, { titulo: p.title }])),
+            secretariaDoPopi: (popiId) => popiPorId.get(popiId)?.secretaria_id,
+          });
+        } catch (err) {
+          console.warn("Relações: a análise foi concluída, mas as relações entre procedimentos não foram gravadas.", err);
+        }
+      }
+      await recarregarRelacoes();
     },
-    [visiblePopis, orgId]
+    [visiblePopis, orgId, userProfile, membroAtivo, recarregarRelacoes]
   );
 
   const analyzePopisByIds = useCallback(
@@ -719,12 +748,14 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
             setExtractions((prev) => ({ ...prev, [popi.id]: intelDoc }));
             await savePopiIntelligenceToFirestore(intelDoc);
-            void sincronizarCatalogoDoPopi(intelDoc, intelOrgId, userProfile.uid, {
-              perfil: userProfile,
-              membro: membroAtivo,
-            }).catch((err) => {
-              console.warn("Catálogo: a análise foi salva, mas o catálogo não foi atualizado.", err);
-            });
+            sincronizacoesPendentesRef.current.push(
+              sincronizarCatalogoDoPopi(intelDoc, intelOrgId, userProfile.uid, {
+                perfil: userProfile,
+                membro: membroAtivo,
+              }).catch((err) => {
+                console.warn("Catálogo: a análise foi salva, mas o catálogo não foi atualizado.", err);
+              })
+            );
 
             completed++;
             setProgress((prev) => ({ ...prev, completedCount: completed }));
@@ -747,6 +778,11 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       } finally {
         abortRef.current = null;
         const finishedAt = new Date().toISOString();
+        const pendentesFinais = sincronizacoesPendentesRef.current;
+        sincronizacoesPendentesRef.current = [];
+        await Promise.allSettled(pendentesFinais);
+        void recarregarCatalogo({ silencioso: true });
+        void recarregarRelacoes();
 
         if (processedIds.length > 0 && userProfile) {
           const { secretariaIds, scopeKey } = buildScopeKey(
@@ -798,6 +834,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       executeTransversalStage,
       orgId,
       membroAtivo,
+      recarregarCatalogo,
+      recarregarRelacoes,
     ]
   );
 
@@ -896,7 +934,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         fullGraph: graph,
         visiblePopis,
         extractions: extractionsRef.current,
-        resolutions: resolutionsRef.current,
+        catalogo,
+        relacoes: relacoesRef.current,
         crossRelations: crossRelationsRef.current,
         validations: validationsRef.current,
         scope: effectiveScope,
@@ -981,8 +1020,6 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
         setDiagnostics([...kept, ...fresh]);
         await saveTransversalKnowledgeToFirestore({
-          resolutions: [],
-          crossRelations: [],
           diagnostics: fresh,
           organizacaoId: orgId,
         });
@@ -1049,7 +1086,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded, orgId, membroAtivo]
+    [userProfile, progress.running, graph, visiblePopis, effectiveScope, ensurePromptsLoaded, orgId, membroAtivo, catalogo]
   );
 
   const validateDiagnostic = useCallback(
@@ -1088,6 +1125,35 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       const { secretariaIds, scopeKey } = buildScopeKey(edge.secretaria_ids);
       if (secretariaIds.length === 0) return;
 
+      if (orgId) {
+        const popiPorId = new Map(visiblePopis.map((p) => [p.id, p]));
+        const relacaoExistente = edge.relacao_id
+          ? relacoesRef.current.find((r) => r.id === edge.relacao_id) || null
+          : null;
+        const nodes = graph.nodes;
+        try {
+          const resultado = await validarRelacaoDoGrafo({
+            organizacaoId: orgId,
+            aresta: edge,
+            origem: nodes.find((n) => n.id === edge.source),
+            destino: nodes.find((n) => n.id === edge.target),
+            relacaoExistente,
+            acao: status === "validated" ? "validar" : "rejeitar",
+            quem: { uid: userProfile.uid, nome: userProfile.display_name || userProfile.email },
+            observacao: note?.trim() || null,
+            catalogo,
+            secretariaDoPopi: (popiId) => popiPorId.get(popiId)?.secretaria_id,
+          });
+          if (resultado.ok) {
+            setRelacoes((prev) => [...prev.filter((r) => r.id !== resultado.relacao.id), resultado.relacao]);
+            return;
+          }
+        } catch (err) {
+          console.warn("Relações: não foi possível gravar a validação no catálogo.", err);
+        }
+      }
+
+      // Relação antiga, ainda fora do catálogo: mantém o registro no formato anterior.
       const valDoc: KgValidationDoc = {
         id: edge.validation_target_id,
         target_kind: "relation",
@@ -1109,47 +1175,43 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       }));
       await saveValidationToFirestore(valDoc);
     },
-    [userProfile, orgId]
+    [userProfile, orgId, visiblePopis, catalogo, graph]
   );
 
-  const validateEntityResolution = useCallback(
-    async (node: GraphNode, status: "validated" | "rejected", note?: string) => {
-      if (!userProfile || !node.resolution_id) return;
-      const { secretariaIds, scopeKey } = buildScopeKey(node.secretaria_ids);
-      if (secretariaIds.length === 0) return;
-
-      const valDoc: KgValidationDoc = {
-        id: node.resolution_id,
-        target_kind: "entity_resolution",
-        target_id: node.resolution_id,
-        status,
-        note: note?.trim() || null,
-        source_popi_ids: node.source_popi_ids,
-        secretaria_ids: secretariaIds,
-        ...(orgId ? { organizacao_id: orgId } : {}),
-        scope_key: scopeKey,
-        validated_by: userProfile.uid,
-        validated_by_name: userProfile.display_name || userProfile.email,
-        validated_at: new Date().toISOString(),
-      };
-
-      setValidations((prev) => ({
-        ...prev,
-        [valDoc.target_id]: valDoc,
-      }));
-      await saveValidationToFirestore(valDoc);
+  const clearValidation = useCallback(
+    async (targetId: string) => {
+      const aresta = graph.edges.find((e) => e.validation_target_id === targetId);
+      const relacao = aresta?.relacao_id ? relacoesRef.current.find((r) => r.id === aresta.relacao_id) : null;
+      if (aresta && relacao && orgId && userProfile) {
+        try {
+          const resultado = await validarRelacaoDoGrafo({
+            organizacaoId: orgId,
+            aresta,
+            origem: undefined,
+            destino: undefined,
+            relacaoExistente: relacao,
+            acao: "pendente",
+            quem: { uid: userProfile.uid, nome: userProfile.display_name || userProfile.email },
+            catalogo,
+            secretariaDoPopi: () => undefined,
+          });
+          if (resultado.ok) {
+            setRelacoes((prev) => [...prev.filter((r) => r.id !== resultado.relacao.id), resultado.relacao]);
+          }
+        } catch (err) {
+          console.warn("Relações: não foi possível limpar a validação.", err);
+        }
+      }
+      setValidations((prev) => {
+        if (!prev[targetId]) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      await deleteValidationFromFirestore(targetId);
     },
-    [userProfile, orgId]
+    [graph, orgId, userProfile, catalogo]
   );
-
-  const clearValidation = useCallback(async (targetId: string) => {
-    setValidations((prev) => {
-      const next = { ...prev };
-      delete next[targetId];
-      return next;
-    });
-    await deleteValidationFromFirestore(targetId);
-  }, []);
 
   const value = useMemo<PopIntelligenceContextValue>(
     () => ({
@@ -1187,7 +1249,6 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       reprocessAllVisiblePopis,
       runTransversalLinkingOnly,
       validateRelation,
-      validateEntityResolution,
       clearValidation,
     }),
     [
@@ -1224,7 +1285,6 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       reprocessAllVisiblePopis,
       runTransversalLinkingOnly,
       validateRelation,
-      validateEntityResolution,
       clearValidation,
     ]
   );

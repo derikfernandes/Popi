@@ -17,7 +17,6 @@ import type { MembroOrganizacao, UserProfile } from "./types";
 import type {
   KgCrossRelationDoc,
   KgDiagnosticDoc,
-  KgEntityResolutionDoc,
   KgRunDoc,
   KgValidationDoc,
   PopiIntelligenceDoc,
@@ -37,7 +36,6 @@ let topLevelCollectionsBlocked = false;
 
 export interface LocalIntelligenceSnapshot {
   extractions: Record<string, PopiIntelligenceDoc>;
-  resolutions: KgEntityResolutionDoc[];
   crossRelations: KgCrossRelationDoc[];
   validations: Record<string, KgValidationDoc>;
   diagnostics: KgDiagnosticDoc[];
@@ -52,7 +50,6 @@ export interface IntelligenceLoadScope {
 function emptySnapshot(): LocalIntelligenceSnapshot {
   return {
     extractions: {},
-    resolutions: [],
     crossRelations: [],
     validations: {},
     diagnostics: [],
@@ -112,7 +109,6 @@ export function readLocalIntelligenceCache(
     const parsed = JSON.parse(raw) as Partial<LocalIntelligenceSnapshot>;
     return {
       extractions: parsed.extractions || {},
-      resolutions: Array.isArray(parsed.resolutions) ? parsed.resolutions : [],
       crossRelations: Array.isArray(parsed.crossRelations) ? parsed.crossRelations : [],
       validations: parsed.validations || {},
       diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [],
@@ -256,11 +252,6 @@ export async function loadIntelligenceStateFromFirestore(
     }
     return {
       extractions: filteredExtractions,
-      resolutions: snap.resolutions.filter(
-        (r) =>
-          sameOrg(r.organizacao_id) &&
-          r.source_popi_ids?.every((id) => visibleSet.has(id))
-      ),
       crossRelations: snap.crossRelations.filter(
         (r) =>
           sameOrg(r.organizacao_id) &&
@@ -323,13 +314,10 @@ export async function loadIntelligenceStateFromFirestore(
         }
       }
 
-      const [resolutions, crossRelations, validationList, diagnostics, runs] =
+      // Formato antigo das relações entre procedimentos: só leitura, até a migração para
+      // `organizacoes/{org}/relacao`. As equivalências antigas (`kg_entity_resolutions`) não são mais lidas.
+      const [crossRelations, validationList, diagnostics, runs] =
         await Promise.all([
-          queryByOrgAndScopeKeys<KgEntityResolutionDoc>(
-            "kg_entity_resolutions",
-            profile,
-            scope
-          ),
           queryByOrgAndScopeKeys<KgCrossRelationDoc>(
             "kg_cross_relations",
             profile,
@@ -364,12 +352,6 @@ export async function loadIntelligenceStateFromFirestore(
 
       const snapshot: LocalIntelligenceSnapshot = {
         extractions: extractionsMap,
-        resolutions: resolutions.filter(
-          (r) =>
-            belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
-            r.source_popi_ids?.every((id) => visibleSet.has(id)) &&
-            singleOrgSources(r.source_popi_ids)
-        ),
         crossRelations: crossRelations.filter(
           (r) =>
             belongsToOrganizacao(r.organizacao_id, organizacaoId) &&
@@ -451,9 +433,12 @@ export async function savePopiIntelligenceToFirestore(
   }
 }
 
+/**
+ * Grava os diagnósticos. As relações entre procedimentos vão para o catálogo
+ * (`organizacoes/{org}/relacao`, ver `firebaseRelacoes.ts`) e as equivalências entre nomes
+ * viraram sinônimos das entidades do catálogo; nada disso é gravado aqui.
+ */
 export async function saveTransversalKnowledgeToFirestore(params: {
-  resolutions: KgEntityResolutionDoc[];
-  crossRelations: KgCrossRelationDoc[];
   diagnostics: KgDiagnosticDoc[];
   /** Quando informado, documentos de outra organização são recusados. */
   organizacaoId?: string | null;
@@ -461,19 +446,13 @@ export async function saveTransversalKnowledgeToFirestore(params: {
   if (topLevelCollectionsBlocked) return;
   if (params.organizacaoId) {
     const orgId = params.organizacaoId;
-    const foreign = [
-      ...params.resolutions,
-      ...params.crossRelations,
-      ...params.diagnostics,
-    ].filter((d) => !belongsToOrganizacao(d.organizacao_id, orgId));
+    const foreign = params.diagnostics.filter((d) => !belongsToOrganizacao(d.organizacao_id, orgId));
     if (foreign.length > 0) {
       console.warn(
         `POP Intelligence: ${foreign.length} documento(s) de outra organização recusado(s).`
       );
       params = {
         ...params,
-        resolutions: params.resolutions.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
-        crossRelations: params.crossRelations.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
         diagnostics: params.diagnostics.filter((d) => belongsToOrganizacao(d.organizacao_id, orgId)),
       };
     }
@@ -491,16 +470,6 @@ export async function saveTransversalKnowledgeToFirestore(params: {
       }
     };
 
-    for (const r of params.resolutions) {
-      batch.set(doc(db, "kg_entity_resolutions", r.id), stripUndefinedDeep(r));
-      ops++;
-      await flushIfNeeded();
-    }
-    for (const rel of params.crossRelations) {
-      batch.set(doc(db, "kg_cross_relations", rel.id), stripUndefinedDeep(rel));
-      ops++;
-      await flushIfNeeded();
-    }
     for (const diag of params.diagnostics) {
       batch.set(doc(db, "kg_diagnostics", diag.id), stripUndefinedDeep(diag));
       ops++;
