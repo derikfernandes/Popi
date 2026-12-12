@@ -852,6 +852,92 @@ async function main() {
     await assertSucceeds(getDocs(collection(db, "organizacoes")));
   });
 
+  console.log("\n== Editar organização / papel de admin global ==");
+
+  const ED = "org-edit";
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "users/ag-1"), profile("ag-1", "admin"));
+    await setDoc(doc(db, "users/ag-2"), profile("ag-2", "admin"));
+    await setDoc(doc(db, "users/ag-pendente"), profile("ag-pendente", "usuario", { active: false }));
+    await setDoc(doc(db, "users/org-admin-e"), profile("org-admin-e", "usuario"));
+    await setDoc(doc(db, "users/comum-e"), profile("comum-e", "usuario"));
+    await setDoc(doc(db, "organizacoes/" + ED), org(ED, "ag-1"));
+    await setDoc(doc(db, "organizacoes/" + ED + "/membros/org-admin-e"), membro("org-admin-e", ED, "admin"));
+    await setDoc(doc(db, "organizacoes/" + ED + "/membros/comum-e"), membro("comum-e", ED, "usuario"));
+  });
+
+  await check("E01 admin global edita nome, nome oficial, sigla e tipo da organização", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertSucceeds(
+      setDoc(doc(db, "organizacoes/" + ED), {
+        ...org(ED, "ag-1"),
+        nome: "Nome novo",
+        nome_oficial: "Nome oficial novo",
+        sigla: "NN",
+        tipo: "empresa",
+        updated_at: "2026-02-01T00:00:00.000Z",
+      })
+    );
+    const snap = await getDoc(doc(db, "organizacoes/" + ED));
+    if (snap.data()?.nome !== "Nome novo" || snap.data()?.id !== ED) throw new Error("edição não gravou");
+  });
+  await check("E02 admin global NÃO muda o id da organização", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertFails(updateDoc(doc(db, "organizacoes/" + ED), { id: "outro-id", updated_at: now }));
+  });
+  await check("E03 admin da organização NÃO edita a organização", async () => {
+    const db = env.authenticatedContext("org-admin-e").firestore();
+    await assertFails(updateDoc(doc(db, "organizacoes/" + ED), { nome: "Hack", updated_at: now }));
+    await assertFails(updateDoc(doc(db, "organizacoes/" + ED), { active: false, updated_at: now }));
+  });
+  await check("E04 usuário comum NÃO edita a organização", async () => {
+    const db = env.authenticatedContext("comum-e").firestore();
+    await assertFails(updateDoc(doc(db, "organizacoes/" + ED), { nome: "Hack", updated_at: now }));
+  });
+  await check("E05 admin global torna outro usuário admin global", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertSucceeds(updateDoc(doc(db, "users/comum-e"), { role: "admin", updated_at: now }));
+  });
+  await check("E06 admin global remove o papel de outro admin global", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertSucceeds(updateDoc(doc(db, "users/comum-e"), { role: "usuario", updated_at: now }));
+  });
+  await check("E07 usuário comum NÃO se autopromove a admin global", async () => {
+    const db = env.authenticatedContext("comum-e").firestore();
+    await assertFails(updateDoc(doc(db, "users/comum-e"), { role: "admin", updated_at: now }));
+  });
+  await check("E08 admin da organização NÃO se autopromove nem promove outros", async () => {
+    const db = env.authenticatedContext("org-admin-e").firestore();
+    await assertFails(updateDoc(doc(db, "users/org-admin-e"), { role: "admin", updated_at: now }));
+    await assertFails(updateDoc(doc(db, "users/comum-e"), { role: "admin", updated_at: now }));
+  });
+  await check("E09 usuário pendente NÃO se autopromove", async () => {
+    const db = env.authenticatedContext("ag-pendente").firestore();
+    await assertFails(updateDoc(doc(db, "users/ag-pendente"), { role: "admin", active: true, updated_at: now }));
+  });
+  await check("E10 admin global NÃO remove o próprio papel (protege o último admin global)", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertFails(updateDoc(doc(db, "users/ag-1"), { role: "usuario", updated_at: now }));
+    await assertFails(updateDoc(doc(db, "users/ag-1"), { active: false, updated_at: now }));
+  });
+  await check("E11 admin global NÃO apaga o próprio perfil; apaga o de outro", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertFails(deleteDoc(doc(db, "users/ag-1")));
+    await assertSucceeds(deleteDoc(doc(db, "users/ag-pendente")));
+  });
+  await check("E12 com dois admins globais, um remove o outro; o restante não se remove", async () => {
+    const db1 = env.authenticatedContext("ag-1").firestore();
+    await assertSucceeds(updateDoc(doc(db1, "users/ag-2"), { role: "usuario", updated_at: now }));
+    await assertFails(updateDoc(doc(db1, "users/ag-1"), { role: "usuario", updated_at: now }));
+    const db2 = env.authenticatedContext("ag-2").firestore();
+    await assertFails(updateDoc(doc(db2, "users/ag-1"), { role: "usuario", updated_at: now }));
+  });
+  await check("E13 admin global ainda edita dados de outros usuários (secretarias, ativo)", async () => {
+    const db = env.authenticatedContext("ag-1").firestore();
+    await assertSucceeds(updateDoc(doc(db, "users/comum-e"), { active: false, secretaria_ids: [], updated_at: now }));
+  });
+
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

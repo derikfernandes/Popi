@@ -543,6 +543,22 @@ export async function updateUserProfileAccess(
   }
 }
 
+export async function setUserGlobalRole(
+  uid: string,
+  role: 'admin' | 'usuario'
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      role,
+      updated_at: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
 // --- GLOBAL PROMPTS (admin define; todos os usuários consomem) ---
 export async function saveGlobalPromptsToFirestore(
   prompts: Record<string, string>,
