@@ -16,6 +16,16 @@ import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
 import { sincronizarRelacoesDoPopi, type ResultadoGravacaoRelacoes } from "./firebaseRelacoes";
 import {
+  desfazerFusaoNoBanco,
+  fundirEntidadesNoBanco,
+  previaDaFusao,
+  type PedidoDeDesfazer,
+  type PedidoDeFusao,
+  type ResultadoDesfazer,
+  type ResultadoFusao,
+  type ResultadoPrevia,
+} from "./firebaseFusaoCore";
+import {
   agruparCatalogoPorTipo,
   entradasDoPopi,
   montarValidacao,
@@ -211,6 +221,27 @@ function atualizarEntidadeNoCache(organizacaoId: string, perfil: UserProfile | n
       [entidade.tipo]: existe ? lista.map((e) => (e.id === entidade.id ? entidade : e)) : [...lista, entidade],
     },
   };
+}
+
+/** Depois de fundir ou desfazer, a IA precisa enxergar o catálogo novo na próxima análise. */
+export function invalidarCacheCatalogo(): void {
+  cacheCatalogo = null;
+}
+
+export function previaFusao(pedido: PedidoDeFusao): Promise<ResultadoPrevia> {
+  return previaDaFusao(db, pedido);
+}
+
+export async function fundirEntidades(pedido: PedidoDeFusao): Promise<ResultadoFusao> {
+  const resultado = await fundirEntidadesNoBanco(db, pedido);
+  if (resultado.ok) invalidarCacheCatalogo();
+  return resultado;
+}
+
+export async function desfazerFusao(pedido: PedidoDeDesfazer): Promise<ResultadoDesfazer> {
+  const resultado = await desfazerFusaoNoBanco(db, pedido);
+  if (resultado.ok) invalidarCacheCatalogo();
+  return resultado;
 }
 
 /** Catálogo para a IA. Nunca bloqueia o fluxo: se não der para ler, devolve null e a IA segue sem ele. */
