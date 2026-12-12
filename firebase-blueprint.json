@@ -117,6 +117,28 @@
         "created_at": { "type": "string", "format": "date-time" }
       }
     },
+    "EntidadeCatalogo": {
+      "title": "EntidadeCatalogo",
+      "description": "Uma entidade do catálogo da organização (sistema, setor, risco...). Cada tipo tem a sua coleção.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "organizacao_id": { "type": "string" },
+        "tipo": { "type": "string" },
+        "nome": { "type": "string" },
+        "nome_normalizado": { "type": "string" },
+        "sinonimos": { "type": "array", "items": { "type": "string" } },
+        "definicao": { "type": "string" },
+        "validacao": { "type": "object" },
+        "status_registro": { "type": "string", "enum": ["ativo", "arquivado", "mesclado"] },
+        "popi_ids": { "type": "array", "items": { "type": "string" } },
+        "total_popis": { "type": "integer" },
+        "secretaria_ids": { "type": "array", "items": { "type": "string" } },
+        "criado_em": { "type": "string", "format": "date-time" },
+        "atualizado_em": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizacao_id", "tipo", "nome", "nome_normalizado", "validacao", "popi_ids", "secretaria_ids"]
+    },
     "CustomPrompts": {
       "title": "CustomPrompts",
       "description": "Prompts customizados de IA por tipo.",
@@ -156,6 +178,62 @@
     "/users/{userId}/prompts/current": {
       "schema": "CustomPrompts",
       "description": "Prompts customizados vinculados a cada usuário."
+    },
+    "/organizacoes/{orgId}/procedimento/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: procedimento. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/processo/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: processo. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/atividade/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: atividade. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/setor/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: setor. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/cargo/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: cargo. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/responsabilidade/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: responsabilidade. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/sistema/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: sistema. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/documento/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: documento. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/legislacao/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: legislacao. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/dado/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: dado. Visível só para o admin da organização e para as secretarias em que aparece."
+    },
+    "/organizacoes/{orgId}/risco/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: risco. Visível só para o admin da organização e para as secretarias em que aparece."
+    },
+    "/organizacoes/{orgId}/controle/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: controle. Visível só para o admin da organização e para as secretarias em que aparece."
+    },
+    "/organizacoes/{orgId}/indicador/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: indicador. Visível para toda a organização."
+    },
+    "/organizacoes/{orgId}/entrada_saida/{entidadeId}": {
+      "schema": "EntidadeCatalogo",
+      "description": "Catálogo da organização: entrada_saida. Visível para toda a organização."
     },
     "/popi_intelligence/{popiId}": {
       "schema": "PopiIntelligenceDoc",

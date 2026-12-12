@@ -20,11 +20,13 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
 } from "firebase/firestore";
 
+import { entradasDoPopi, planejarGravacaoCatalogo } from "../src/utils/catalogoEntidades";
 import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
 
 const PROJECT_ID = "popi-rules-test";
@@ -1213,6 +1215,14 @@ async function main() {
       })
     );
   });
+  await check("CAT20b membro de outra secretaria NÃO mexe no espelho do POPI alheio", async () => {
+    await assertFails(
+      updateDoc(doc(catDb("cat-u2"), caminho("org-cat", "procedimento", "popi-aprovado")), {
+        titulo: "Título alterado",
+        atualizado_em: now,
+      })
+    );
+  });
   await check("CAT21 só admin da organização apaga", async () => {
     await assertFails(deleteDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "sei"))));
     await assertSucceeds(deleteDoc(doc(catDb("cat-admin"), caminho("org-cat", "sistema", "sei"))));
@@ -1231,6 +1241,79 @@ async function main() {
     await assertFails(getDoc(doc(catDb("cat-u1"), "organizacoes/org-cat/membros/cat-u2")));
   });
 
+  // Gravações reais da análise (mesmo plano usado pelo app) contra as regras.
+  const intelCat = (popiId: string, secretariaId: string, status = "aprovado", hash = "h1") => ({
+    popi_id: popiId,
+    secretaria_id: secretariaId,
+    secretaria_name: secretariaId,
+    organizacao_id: "org-cat",
+    department: "Compras",
+    division: "",
+    report_number: `${popiId}/2026`,
+    popi_title: `Procedimento ${popiId}`,
+    popi_status: status,
+    source_hash: hash,
+    popi_updated_at: now,
+    popi_version_count: 1,
+    analyzed_at: now,
+    analyzed_by: "x",
+    model_used: "m",
+    summary_digest: "Resumo",
+    entities: [
+      { local_id: "1", normalized_key: "k1", name: "Sistema SEI", entity_type: "sistema", description: "Sistema de processos.", confidence: 0.9, evidences: [] },
+      { local_id: "2", normalized_key: "k2", name: "Financeiro", entity_type: "setor", description: "Setor de contas.", confidence: 0.9, evidences: [] },
+      { local_id: "3", normalized_key: "k3", name: "Atraso de prazo", entity_type: "risco", description: "Perder o prazo.", confidence: 0.9, evidences: [] },
+      { local_id: "4", normalized_key: "k4", name: "Protocolo", entity_type: "entrada_saida", subtype: "entrada", description: "Protocolo recebido.", confidence: 0.9, evidences: [] },
+    ],
+    relations: [],
+    improvement_signals: [],
+  });
+  const sincronizar = async (uid: string, intel: ReturnType<typeof intelCat>) => {
+    const dbU = catDb(uid);
+    for (const entrada of entradasDoPopi(intel as never)) {
+      const ref = doc(dbU, caminho("org-cat", entrada.tipo, entrada.id));
+      await runTransaction(dbU, async (tx) => {
+        const snap = await tx.get(ref);
+        const plano = planejarGravacaoCatalogo(snap.exists() ? (snap.data() as never) : null, entrada, {
+          organizacaoId: "org-cat",
+          uid,
+          agoraIso: now,
+        });
+        if (plano.acao === "criar") tx.set(ref, plano.dados as never);
+        else if (plano.acao === "atualizar") tx.update(ref, plano.campos);
+      });
+    }
+  };
+
+  await check("CAT25 análise de um POPI grava o catálogo inteiro com o que o app monta", async () => {
+    await sincronizar("cat-u1", intelCat("analise-1", "cs-1"));
+    const snap = await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "sei"))));
+    if (!snap.exists() || snap.data().validacao.status !== "pendente") throw new Error("sistema não criado como pendente");
+    const proc = await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "procedimento", "analise-1"))));
+    if (!proc.exists() || proc.data().validacao.status !== "validada") throw new Error("POPI aprovado deveria ser validado");
+  });
+  await check("CAT26 reanálise e análise por outra secretaria somam POPI e secretaria; setor e risco ficam separados", async () => {
+    await sincronizar("cat-u1", intelCat("analise-1", "cs-1", "rascunho", "h2"));
+    await sincronizar("cat-u2", intelCat("analise-2", "cs-2"));
+    const sistema = await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "sistema", "sei"))));
+    const dados = sistema.data()!;
+    if (dados.total_popis !== 2 || dados.secretaria_ids.length !== 2) throw new Error("uso não somado");
+    await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "setor", "financeiro--cs-2"))));
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "setor", "financeiro--cs-1"))));
+    await assertFails(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "risco", "atraso-de-prazo--cs-1"))));
+    await assertSucceeds(getDoc(doc(catDb("cat-u2"), caminho("org-cat", "risco", "atraso-de-prazo--cs-2"))));
+    const proc = await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "procedimento", "analise-1"))));
+    if (proc.data()!.validacao.status !== "pendente") throw new Error("POPI em rascunho deveria voltar a pendente");
+  });
+  await check("CAT27 a análise de uma secretaria não grava entidade em nome de outra", async () => {
+    await assertFails(sincronizar("cat-u2", intelCat("analise-3", "cs-1")));
+  });
+
+  await check("CAT28 consultar entidade inexistente: membro pode; outra organização e anônimo não", async () => {
+    await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "nao-existe"))));
+    await assertFails(getDoc(doc(catDb("cat-ext"), caminho("org-cat", "sistema", "nao-existe"))));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), caminho("org-cat", "sistema", "nao-existe"))));
+  });
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

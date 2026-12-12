@@ -1,0 +1,373 @@
+import {
+  KNOWLEDGE_ENTITY_TYPES,
+  type KnowledgeEntityType,
+  type PopiIntelligenceDoc,
+} from "../types/intelligence.js";
+import {
+  VERSAO_SCHEMA_CATALOGO,
+  type CatalogoPorTipo,
+  type EntidadeCatalogo,
+  type ValidacaoEntidade,
+} from "../types/catalogo.js";
+import { effectiveOrganizacaoId } from "./orgIsolation.js";
+import {
+  normalizeEntityStem,
+  normalizePlainText,
+  toFirestoreSafeSlug,
+} from "./entityNormalization.js";
+
+/** Risco, controle e dado só aparecem para as secretarias onde são citados (e para o admin). */
+export const TIPOS_CATALOGO_RESTRITOS: readonly KnowledgeEntityType[] = ["risco", "controle", "dado"];
+
+/** Mesmo nome em secretarias diferentes vira entidade separada (id com sufixo da secretaria). */
+export const TIPOS_CATALOGO_COM_SUFIXO_SECRETARIA: readonly KnowledgeEntityType[] = [
+  "setor",
+  "cargo",
+  "risco",
+  "controle",
+  "dado",
+];
+
+const MAX_POPIS_POR_ENTIDADE = 2000;
+const MAX_SINONIMOS = 100;
+const MAX_DEFINICAO = 1000;
+const MAX_NOME = 256;
+
+export function tipoCatalogoRestrito(tipo: KnowledgeEntityType): boolean {
+  return TIPOS_CATALOGO_RESTRITOS.includes(tipo);
+}
+
+export function tipoCatalogoTemSufixoSecretaria(tipo: KnowledgeEntityType): boolean {
+  return TIPOS_CATALOGO_COM_SUFIXO_SECRETARIA.includes(tipo);
+}
+
+export function emptyCatalogoPorTipo(): CatalogoPorTipo {
+  const out = {} as CatalogoPorTipo;
+  for (const tipo of KNOWLEDGE_ENTITY_TYPES) out[tipo] = [];
+  return out;
+}
+
+/**
+ * Id do documento no catálogo. É o nome normalizado e nunca muda depois de criado.
+ * Procedimento usa o id do próprio POPI.
+ */
+export function idEntidadeCatalogo(
+  tipo: KnowledgeEntityType,
+  nome: string,
+  secretariaId: string,
+  popiId?: string
+): string {
+  if (tipo === "procedimento") return popiId || toFirestoreSafeSlug(nome);
+  const base = normalizeEntityStem(nome, tipo);
+  if (!tipoCatalogoTemSufixoSecretaria(tipo)) return base;
+  return `${base}--${toFirestoreSafeSlug(secretariaId || "sem-secretaria", 40)}`;
+}
+
+/** Uma entidade encontrada na análise de um POPI, pronta para entrar no catálogo. */
+export interface EntradaCatalogo {
+  tipo: KnowledgeEntityType;
+  id: string;
+  nome: string;
+  nomeNormalizado: string;
+  /** Descrição sugerida pela IA (vira definição pendente). */
+  definicao: string;
+  popiId: string;
+  secretariaId: string;
+  /** Só para procedimento. */
+  popi?: {
+    titulo: string;
+    numeroRelatorio: string;
+    departamento: string;
+    status: string;
+    resumo: string;
+    analisadoEm: string;
+    hashConteudo: string;
+    atualizadoEm: string;
+  };
+}
+
+/**
+ * Entidades de um POPI analisado: o próprio POPI (procedimento) e as entidades extraídas.
+ * Entidades do tipo procedimento extraídas pela IA são ignoradas, pois o procedimento é o POPI.
+ */
+export function entradasDoPopi(intel: PopiIntelligenceDoc): EntradaCatalogo[] {
+  const resultado = new Map<string, EntradaCatalogo>();
+
+  const idProcedimento = idEntidadeCatalogo("procedimento", intel.popi_title, intel.secretaria_id, intel.popi_id);
+  resultado.set(`procedimento:${idProcedimento}`, {
+    tipo: "procedimento",
+    id: idProcedimento,
+    nome: intel.popi_title.slice(0, MAX_NOME) || intel.report_number,
+    nomeNormalizado: idProcedimento,
+    definicao: "",
+    popiId: intel.popi_id,
+    secretariaId: intel.secretaria_id,
+    popi: {
+      titulo: intel.popi_title,
+      numeroRelatorio: intel.report_number,
+      departamento: intel.department,
+      status: intel.popi_status,
+      resumo: (intel.summary_digest || "").slice(0, MAX_DEFINICAO),
+      analisadoEm: intel.analyzed_at,
+      hashConteudo: intel.source_hash,
+      atualizadoEm: intel.popi_updated_at,
+    },
+  });
+
+  for (const ent of intel.entities || []) {
+    if (!KNOWLEDGE_ENTITY_TYPES.includes(ent.entity_type)) continue;
+    if (ent.entity_type === "procedimento") continue;
+    const nome = String(ent.name || "").trim().slice(0, MAX_NOME);
+    if (!nome) continue;
+    const id = idEntidadeCatalogo(ent.entity_type, nome, intel.secretaria_id);
+    const chave = `${ent.entity_type}:${id}`;
+    if (resultado.has(chave)) continue;
+    resultado.set(chave, {
+      tipo: ent.entity_type,
+      id,
+      nome,
+      nomeNormalizado: normalizeEntityStem(nome, ent.entity_type),
+      definicao: String(ent.description || "").trim().slice(0, MAX_DEFINICAO),
+      popiId: intel.popi_id,
+      secretariaId: intel.secretaria_id,
+    });
+  }
+
+  return [...resultado.values()];
+}
+
+export interface ContextoCatalogo {
+  organizacaoId: string;
+  uid: string;
+  agoraIso: string;
+  /** Quem escreveu a definição inicial. Padrão: IA; a migração marca "migracao". */
+  origemDefinicao?: "ia" | "migracao";
+}
+
+function validacaoPendente(): ValidacaoEntidade {
+  return {
+    status: "pendente",
+    validado_por_uid: null,
+    validado_por_nome: null,
+    validado_em: null,
+    observacao: null,
+    origem: null,
+  };
+}
+
+/** POPI aprovado já conta como procedimento validado; os demais status ficam pendentes. */
+export function validacaoDoProcedimento(statusPopi: string, atualizadoEmPopi: string): ValidacaoEntidade {
+  if (statusPopi === "aprovado") {
+    return {
+      status: "validada",
+      validado_por_uid: null,
+      validado_por_nome: null,
+      validado_em: atualizadoEmPopi || null,
+      observacao: null,
+      origem: "aprovacao_popi",
+    };
+  }
+  return validacaoPendente();
+}
+
+function camposDoProcedimento(entrada: EntradaCatalogo) {
+  const popi = entrada.popi!;
+  return {
+    popi_id: entrada.popiId,
+    numero_relatorio: popi.numeroRelatorio,
+    titulo: popi.titulo,
+    departamento: popi.departamento,
+    status_popi: popi.status,
+    resumo: popi.resumo,
+    analisado_em: popi.analisadoEm,
+    hash_conteudo: popi.hashConteudo,
+  };
+}
+
+export function criarEntidadeCatalogo(entrada: EntradaCatalogo, ctx: ContextoCatalogo): EntidadeCatalogo {
+  const base: EntidadeCatalogo = {
+    id: entrada.id,
+    organizacao_id: ctx.organizacaoId,
+    tipo: entrada.tipo,
+    nome: entrada.nome,
+    nome_normalizado: entrada.nomeNormalizado,
+    sinonimos: [],
+    sinonimos_normalizados: [],
+    definicao: entrada.definicao,
+    definicao_origem: entrada.definicao ? ctx.origemDefinicao || "ia" : null,
+    validacao: validacaoPendente(),
+    status_registro: "ativo",
+    mesclado_em: null,
+    possivel_duplicata_de: null,
+    popi_ids: [entrada.popiId],
+    total_popis: 1,
+    secretaria_ids: [entrada.secretariaId],
+    origem: { popi_id: entrada.popiId, criado_por: "ia" },
+    criado_em: ctx.agoraIso,
+    atualizado_em: ctx.agoraIso,
+    atualizado_por: ctx.uid,
+    ultimo_uso_em: ctx.agoraIso,
+    versao_schema: VERSAO_SCHEMA_CATALOGO,
+  };
+  if (entrada.tipo === "procedimento" && entrada.popi) {
+    return {
+      ...base,
+      ...camposDoProcedimento(entrada),
+      definicao: "",
+      definicao_origem: null,
+      validacao: validacaoDoProcedimento(entrada.popi.status, entrada.popi.atualizadoEm),
+    };
+  }
+  return base;
+}
+
+function uniao(a: string[], b: string, limite: number): string[] {
+  return a.includes(b) ? a : [...a, b].slice(0, limite);
+}
+
+export type PlanoCatalogo =
+  | { acao: "criar"; dados: EntidadeCatalogo }
+  | { acao: "atualizar"; campos: Record<string, unknown> }
+  | { acao: "nada" };
+
+/**
+ * Decide o que gravar para uma entidade já existente. Reanalisar um POPI nunca muda
+ * nome, definição, tipo ou validação (exceto o procedimento, que acompanha o POPI);
+ * só soma POPI, secretaria e sinônimos.
+ */
+export function planejarGravacaoCatalogo(
+  existente: EntidadeCatalogo | null,
+  entrada: EntradaCatalogo,
+  ctx: ContextoCatalogo
+): PlanoCatalogo {
+  if (!existente) return { acao: "criar", dados: criarEntidadeCatalogo(entrada, ctx) };
+
+  const campos: Record<string, unknown> = {};
+
+  if (entrada.tipo === "procedimento" && entrada.popi) {
+    const espelho = camposDoProcedimento(entrada);
+    const validacao = validacaoDoProcedimento(entrada.popi.status, entrada.popi.atualizadoEm);
+    if (existente.titulo !== espelho.titulo) {
+      campos.titulo = espelho.titulo;
+      campos.nome = entrada.nome;
+      campos.nome_normalizado = entrada.nomeNormalizado;
+    }
+    if (existente.numero_relatorio !== espelho.numero_relatorio) campos.numero_relatorio = espelho.numero_relatorio;
+    if (existente.departamento !== espelho.departamento) campos.departamento = espelho.departamento;
+    if (existente.status_popi !== espelho.status_popi) campos.status_popi = espelho.status_popi;
+    if (existente.resumo !== espelho.resumo) campos.resumo = espelho.resumo;
+    if (existente.analisado_em !== espelho.analisado_em) campos.analisado_em = espelho.analisado_em;
+    if (existente.hash_conteudo !== espelho.hash_conteudo) campos.hash_conteudo = espelho.hash_conteudo;
+    if (existente.validacao?.status !== validacao.status) campos.validacao = validacao;
+  } else {
+    const sinonimoNorm = normalizeEntityStem(entrada.nome, entrada.tipo);
+    const jaConhecido =
+      normalizePlainText(entrada.nome) === normalizePlainText(existente.nome) ||
+      (existente.sinonimos || []).some((s) => normalizePlainText(s) === normalizePlainText(entrada.nome));
+    if (
+      !jaConhecido &&
+      (existente.sinonimos || []).length < MAX_SINONIMOS
+    ) {
+      campos.sinonimos = [...(existente.sinonimos || []), entrada.nome];
+      campos.sinonimos_normalizados = uniao(existente.sinonimos_normalizados || [], sinonimoNorm, MAX_SINONIMOS);
+    }
+  }
+
+  const popis = uniao(existente.popi_ids || [], entrada.popiId, MAX_POPIS_POR_ENTIDADE);
+  const secretarias = uniao(existente.secretaria_ids || [], entrada.secretariaId, 50);
+  const novoPopi = popis.length !== (existente.popi_ids || []).length;
+  if (novoPopi) {
+    campos.popi_ids = popis;
+    campos.total_popis = popis.length;
+  }
+  if (entrada.tipo !== "procedimento" && secretarias.length !== (existente.secretaria_ids || []).length) {
+    campos.secretaria_ids = secretarias;
+  }
+
+  if (Object.keys(campos).length === 0) return { acao: "nada" };
+
+  campos.ultimo_uso_em = ctx.agoraIso;
+  campos.atualizado_em = ctx.agoraIso;
+  campos.atualizado_por = ctx.uid;
+  return { acao: "atualizar", campos };
+}
+
+export function agruparCatalogoPorTipo(entidades: EntidadeCatalogo[]): CatalogoPorTipo {
+  const out = emptyCatalogoPorTipo();
+  for (const ent of entidades) {
+    if (out[ent.tipo]) out[ent.tipo].push(ent);
+  }
+  for (const tipo of KNOWLEDGE_ENTITY_TYPES) {
+    out[tipo].sort((a, b) => b.total_popis - a.total_popis || a.nome.localeCompare(b.nome, "pt-BR"));
+  }
+  return out;
+}
+
+export function contarPendentes(entidades: EntidadeCatalogo[]): number {
+  return entidades.filter((e) => e.status_registro === "ativo" && e.validacao?.status === "pendente").length;
+}
+
+export interface RelatorioMigracaoCatalogo {
+  organizacoes: Record<
+    string,
+    {
+      popisLidos: number;
+      entidades: number;
+      porTipo: Record<string, number>;
+      pendentes: number;
+      validadas: number;
+    }
+  >;
+  totalPopis: number;
+  totalEntidades: number;
+}
+
+function aplicarPlano(existente: EntidadeCatalogo, campos: Record<string, unknown>): EntidadeCatalogo {
+  return { ...existente, ...campos } as EntidadeCatalogo;
+}
+
+/**
+ * Ensaio da migração: monta, só em memória, o catálogo que sairia das análises atuais.
+ * Cada organização é processada separada; documento sem organização é da Prefeitura de SJC.
+ */
+export function planejarMigracaoCatalogo(
+  analises: PopiIntelligenceDoc[],
+  agoraIso: string
+): { catalogoPorOrganizacao: Record<string, EntidadeCatalogo[]>; relatorio: RelatorioMigracaoCatalogo } {
+  const mapas = new Map<string, Map<string, EntidadeCatalogo>>();
+  const popisPorOrg = new Map<string, number>();
+  const ordenadas = [...analises].sort((a, b) => a.popi_id.localeCompare(b.popi_id));
+
+  for (const intel of ordenadas) {
+    const orgId = effectiveOrganizacaoId(intel.organizacao_id);
+    popisPorOrg.set(orgId, (popisPorOrg.get(orgId) || 0) + 1);
+    const mapa = mapas.get(orgId) || new Map<string, EntidadeCatalogo>();
+    mapas.set(orgId, mapa);
+    const ctx: ContextoCatalogo = { organizacaoId: orgId, uid: "migracao", agoraIso, origemDefinicao: "migracao" };
+    for (const entrada of entradasDoPopi({ ...intel, organizacao_id: orgId })) {
+      const chave = `${entrada.tipo}:${entrada.id}`;
+      const plano = planejarGravacaoCatalogo(mapa.get(chave) || null, entrada, ctx);
+      if (plano.acao === "criar") mapa.set(chave, plano.dados);
+      else if (plano.acao === "atualizar") mapa.set(chave, aplicarPlano(mapa.get(chave)!, plano.campos));
+    }
+  }
+
+  const catalogoPorOrganizacao: Record<string, EntidadeCatalogo[]> = {};
+  const relatorio: RelatorioMigracaoCatalogo = { organizacoes: {}, totalPopis: 0, totalEntidades: 0 };
+  for (const [orgId, mapa] of mapas) {
+    const lista = [...mapa.values()];
+    catalogoPorOrganizacao[orgId] = lista;
+    const porTipo: Record<string, number> = {};
+    for (const ent of lista) porTipo[ent.tipo] = (porTipo[ent.tipo] || 0) + 1;
+    relatorio.organizacoes[orgId] = {
+      popisLidos: popisPorOrg.get(orgId) || 0,
+      entidades: lista.length,
+      porTipo,
+      pendentes: contarPendentes(lista),
+      validadas: lista.filter((e) => e.validacao.status === "validada").length,
+    };
+    relatorio.totalPopis += popisPorOrg.get(orgId) || 0;
+    relatorio.totalEntidades += lista.length;
+  }
+  return { catalogoPorOrganizacao, relatorio };
+}

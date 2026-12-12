@@ -153,7 +153,7 @@ service cloud.firestore {
               && request.resource.data.secretaria_ids.hasAll(resource.data.secretaria_ids)
               && secs.hasAll(request.resource.data.secretaria_ids.removeAll(resource.data.secretaria_ids)))
           || (tipo == 'procedimento'
-              && podeLer
+              && naEntidade
               && alteradas.hasOnly([
                 'nome', 'nome_normalizado', 'definicao', 'validacao', 'status_popi', 'titulo',
                 'numero_relatorio', 'departamento', 'resumo', 'analisado_em', 'hash_conteudo',
@@ -422,9 +422,12 @@ service cloud.firestore {
 
       // Catálogo de entidades: uma coleção por tipo (procedimento, sistema, setor...).
       match /{tipo}/{entId} {
+        // Documento ainda inexistente: membro pode consultar (a análise precisa saber se já existe).
         allow get: if tipoCatalogoValido(tipo)
           && isValidId(entId)
-          && podeLerEntidade(orgId, tipo, resource.data);
+          && (resource == null
+              ? hasOrgAccess(orgId)
+              : podeLerEntidade(orgId, tipo, resource.data));
         allow list: if tipoCatalogoValido(tipo)
           && podeListarEntidade(orgId, tipo, resource.data);
 
