@@ -5,6 +5,7 @@ import {
   type KnowledgeEntityType,
   type KnowledgeRelationType,
 } from "../types/intelligence.js";
+import { ENTITY_DISAMBIGUATION_GROUPS, ENTITY_TYPE_DEFINITIONS } from "./entityTypeDefinitions.js";
 import { DIAGNOSTIC_CATEGORIES, DIAGNOSTIC_CATEGORY_META } from "./intelligencePerspectives.js";
 
 /** Categorias que a IA pode extrair (o procedimento em si é representado por 'THIS_POPI'). */
@@ -14,35 +15,6 @@ export const EXTRACTABLE_ENTITY_TYPES: readonly ExtractableEntityType[] =
   KNOWLEDGE_ENTITY_TYPES.filter(
     (t): t is ExtractableEntityType => t !== "procedimento"
   );
-
-/** Exemplos curtos por categoria; a definição base vem de ENTITY_TYPE_META.description. */
-const ENTITY_TYPE_EXAMPLES: Record<ExtractableEntityType, string> = {
-  processo: "Gestão de Compras; Atendimento ao Cidadão.",
-  atividade: "Conferir a documentação do requerente; Registrar o protocolo.",
-  setor: "Secretaria de Saúde; Departamento de Compras; Divisão de Tributação.",
-  cargo: "Fiscal de Tributos; Coordenador de Saúde; Assistente Administrativo.",
-  responsabilidade: "Autorizar o pagamento; Aprovar o parecer técnico.",
-  sistema: "SEI; E-SAMS; Planilha de controle em Excel.",
-  documento: "Ofício de solicitação; Parecer jurídico; Comprovante de entrega.",
-  legislacao: "Lei nº 14.133/2021; Decreto Municipal de delegação de competências.",
-  dado: "CPF do requerente; Cadastro do imóvel; Saldo da dotação orçamentária.",
-  risco: "Atraso na emissão do parecer; Perda de prazo por fila manual.",
-  controle: "Dupla conferência do cadastro; Auditoria mensal por amostragem.",
-  indicador: "Tempo médio de atendimento; SLA de 5 dias úteis; Meta de 95% de processos no prazo.",
-  entrada_saida:
-    "Entrada: requerimento protocolado. Saída: alvará emitido (use subtype 'entrada' ou 'saida').",
-};
-
-/** Regras para evitar as confusões de classificação mais comuns. */
-const ENTITY_DISAMBIGUATION_RULES: readonly string[] = [
-  "setor x cargo: 'setor' é a unidade organizacional (onde se trabalha); 'cargo' é o papel ou função de quem executa (quem trabalha). Ex.: 'Departamento de Compras' é setor; 'Pregoeiro' é cargo.",
-  "sistema x documento: 'sistema' é a ferramenta onde a informação é processada ou registrada (SEI, planilha, portal); 'documento' é o registro formal produzido ou consultado (ofício, parecer, formulário). Ex.: 'SEI' é sistema; 'Ofício' enviado pelo SEI é documento.",
-  "documento x dado: 'documento' é o artefato formal inteiro; 'dado' é a informação individual ou campo estruturado que o procedimento exige. Ex.: 'Formulário de matrícula' é documento; 'Data de nascimento' é dado.",
-  "processo x atividade: 'processo' é a cadeia funcional ampla que agrupa vários procedimentos; 'atividade' é uma etapa ou ação concreta dentro da rotina descrita.",
-  "atividade x responsabilidade: 'atividade' é o que é feito; 'responsabilidade' é a atribuição ou competência formal de quem executa ou aprova.",
-  "risco x controle: 'risco' é o que pode dar errado (gargalo, falha, atraso); 'controle' é o mecanismo que verifica, valida ou mitiga esse risco.",
-  "entrada_saida x documento: use 'entrada_saida' para o gatilho/insumo que inicia o fluxo ou para a entrega final; se for apenas um registro formal intermediário, use 'documento'.",
-];
 
 /** Significado e direção (origem -> destino) de cada tipo de relação, com exemplo curto. */
 const RELATION_TYPE_GUIDE: Record<
@@ -122,12 +94,17 @@ const RELATION_TYPE_GUIDE: Record<
 export function buildEntityTypeGuide(): string {
   return EXTRACTABLE_ENTITY_TYPES.map((type) => {
     const meta = ENTITY_TYPE_META[type];
-    return `   - ${type} (${meta.label}): ${meta.description} Ex.: ${ENTITY_TYPE_EXAMPLES[type]}`;
+    const def = ENTITY_TYPE_DEFINITIONS[type];
+    const subtypeNote =
+      type === "entrada_saida"
+        ? " Use subtype 'entrada' para o que chega ou inicia o fluxo e 'saida' para o que ele entrega."
+        : "";
+    return `   - ${type} (${meta.label}): ${def.definicao} Pergunta-teste: ${def.perguntaTeste} Ex.: ${def.exemplos.join("; ")}.${subtypeNote} Não confunda com: ${def.naoConfundirCom}`;
   }).join("\n");
 }
 
 export function buildEntityDisambiguationGuide(): string {
-  return ENTITY_DISAMBIGUATION_RULES.map((rule) => `   - ${rule}`).join("\n");
+  return ENTITY_DISAMBIGUATION_GROUPS.map((group) => `   - ${group.titulo}: ${group.regra}`).join("\n");
 }
 
 export function buildRelationTypeGuide(): string {

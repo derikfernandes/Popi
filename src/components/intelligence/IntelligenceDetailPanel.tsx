@@ -14,6 +14,7 @@ import {
   GitFork,
 } from "lucide-react";
 import { Link } from "../../router";
+import EntityTypeHelp from "./EntityTypeHelp";
 import { ROUTES } from "../../constants/routes";
 import { DIAGNOSTIC_CATEGORY_META } from "../../constants/intelligencePerspectives";
 import {
@@ -226,6 +227,16 @@ function IntelligenceDetailPanel({
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            <details
+              className="group rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2"
+              data-testid="detail-entity-type-definition"
+            >
+              <summary className="cursor-pointer text-[10px] font-black uppercase tracking-wider text-slate-500 select-none">
+                O que é {ENTITY_TYPE_META[selectedNode.entity_type].label}?
+              </summary>
+              <EntityTypeHelp type={selectedNode.entity_type} detailed className="mt-2" />
+            </details>
+
             {/* Descrição */}
             <section className="space-y-1.5">
               <h4 className="text-[10px] font-black uppercase tracking-wider text-slate-400">

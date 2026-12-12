@@ -22,6 +22,7 @@ import {
   type KnowledgeRelationType,
 } from "../../types/intelligence";
 import { normalizePlainText } from "../../utils/entityNormalization";
+import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
 
 interface IntelligenceFilterPanelProps {
   graph: AssembledKnowledgeGraph;
@@ -412,6 +413,7 @@ function IntelligenceFilterPanel({
                   key={type}
                   type="button"
                   data-testid={`filter-entity-${type}`}
+                  title={formatEntityTypeTooltip(type, meta.label)}
                   onClick={() => toggleEntityType(type)}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
                     checked

@@ -1,4 +1,5 @@
 import type { POPI } from "../types";
+import { ENTITY_TYPE_DEFINITIONS } from "../constants/entityTypeDefinitions.js";
 
 export const KNOWLEDGE_ENTITY_TYPES = [
   "procedimento",
@@ -37,7 +38,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-blue-50",
     badgeText: "text-blue-700",
     badgeBorder: "border-blue-200",
-    description: "Procedimento Operacional Padrão mapeado na organização.",
+    description: ENTITY_TYPE_DEFINITIONS.procedimento.definicao,
   },
   processo: {
     label: "Processo",
@@ -46,7 +47,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-indigo-50",
     badgeText: "text-indigo-700",
     badgeBorder: "border-indigo-200",
-    description: "Macroprocesso ou cadeia funcional institucional.",
+    description: ENTITY_TYPE_DEFINITIONS.processo.definicao,
   },
   atividade: {
     label: "Atividade",
@@ -55,7 +56,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-violet-50",
     badgeText: "text-violet-700",
     badgeBorder: "border-violet-200",
-    description: "Etapa ou ação operacional relevante executada na rotina.",
+    description: ENTITY_TYPE_DEFINITIONS.atividade.definicao,
   },
   setor: {
     label: "Setor / Departamento",
@@ -64,7 +65,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-indigo-50",
     badgeText: "text-indigo-800",
     badgeBorder: "border-indigo-200",
-    description: "Secretaria, departamento, divisão ou unidade organizacional.",
+    description: ENTITY_TYPE_DEFINITIONS.setor.definicao,
   },
   cargo: {
     label: "Cargo / Função",
@@ -73,7 +74,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-purple-50",
     badgeText: "text-purple-700",
     badgeBorder: "border-purple-200",
-    description: "Papel funcional ou função pública envolvida na execução.",
+    description: ENTITY_TYPE_DEFINITIONS.cargo.definicao,
   },
   responsabilidade: {
     label: "Responsabilidade",
@@ -82,7 +83,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-fuchsia-50",
     badgeText: "text-fuchsia-700",
     badgeBorder: "border-fuchsia-200",
-    description: "Atribuição ou competência formal de execução ou aprovação.",
+    description: ENTITY_TYPE_DEFINITIONS.responsabilidade.definicao,
   },
   sistema: {
     label: "Sistema / Ferramenta",
@@ -91,7 +92,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-cyan-50",
     badgeText: "text-cyan-700",
     badgeBorder: "border-cyan-200",
-    description: "Sistema corporativo, plataforma, portal ou planilha operacional.",
+    description: ENTITY_TYPE_DEFINITIONS.sistema.definicao,
   },
   documento: {
     label: "Documento / Registro",
@@ -100,7 +101,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-slate-100",
     badgeText: "text-slate-700",
     badgeBorder: "border-slate-200",
-    description: "Formulário, parecer, relatório, ofício ou comprovante formal.",
+    description: ENTITY_TYPE_DEFINITIONS.documento.definicao,
   },
   legislacao: {
     label: "Legislação / Norma",
@@ -109,7 +110,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-amber-50",
     badgeText: "text-amber-800",
     badgeBorder: "border-amber-200",
-    description: "Lei, decreto, portaria, instrução normativa ou regulamento.",
+    description: ENTITY_TYPE_DEFINITIONS.legislacao.definicao,
   },
   dado: {
     label: "Dado / Informação",
@@ -118,7 +119,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-sky-50",
     badgeText: "text-sky-700",
     badgeBorder: "border-sky-200",
-    description: "Dado estruturado, cadastro ou informação indispensável.",
+    description: ENTITY_TYPE_DEFINITIONS.dado.definicao,
   },
   risco: {
     label: "Risco / Gargalo",
@@ -127,7 +128,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-rose-50",
     badgeText: "text-rose-700",
     badgeBorder: "border-rose-200",
-    description: "Risco operacional, atraso crítico, falha potencial ou fragilidade.",
+    description: ENTITY_TYPE_DEFINITIONS.risco.definicao,
   },
   controle: {
     label: "Controle",
@@ -136,7 +137,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-emerald-50",
     badgeText: "text-emerald-700",
     badgeBorder: "border-emerald-200",
-    description: "Mecanismo de conferência, validação, auditoria ou mitigação.",
+    description: ENTITY_TYPE_DEFINITIONS.controle.definicao,
   },
   indicador: {
     label: "Indicador / Meta",
@@ -145,7 +146,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-teal-50",
     badgeText: "text-teal-700",
     badgeBorder: "border-teal-200",
-    description: "Métrica de desempenho, SLA ou meta acompanhada pelo processo.",
+    description: ENTITY_TYPE_DEFINITIONS.indicador.definicao,
   },
   entrada_saida: {
     label: "Entrada / Saída",
@@ -154,7 +155,7 @@ export const ENTITY_TYPE_META: Record<KnowledgeEntityType, EntityTypeMeta> = {
     badgeBg: "bg-orange-50",
     badgeText: "text-orange-700",
     badgeBorder: "border-orange-200",
-    description: "Gatilho/insumo inicial recebido ou entrega/produto final gerado.",
+    description: ENTITY_TYPE_DEFINITIONS.entrada_saida.definicao,
   },
 };
 

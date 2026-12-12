@@ -13,6 +13,7 @@
     "test:rules:kamilla": "firebase emulators:exec --only firestore \"npx tsx scripts/repro-kamilla-firestore.mts\"",
     "test:organizacao-id": "tsx src/utils/organizacaoId.test.ts",
     "test:org-scope": "tsx src/utils/orgScope.test.ts",
+    "test:entity-definitions": "tsx src/constants/entityTypeDefinitions.test.ts",
     "test:admin-global": "tsx src/utils/adminGlobal.test.ts",
     "migrate:organizacoes": "tsx scripts/migrate-organizacoes.mts"
   },
