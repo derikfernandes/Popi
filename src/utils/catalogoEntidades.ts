@@ -5,10 +5,13 @@ import {
 } from "../types/intelligence.js";
 import {
   VERSAO_SCHEMA_CATALOGO,
+  type AcaoValidacao,
   type CatalogoPorTipo,
   type EntidadeCatalogo,
   type ValidacaoEntidade,
 } from "../types/catalogo.js";
+import { isGlobalAdmin, isOrgAdmin } from "../permissions.js";
+import type { MembroOrganizacao, UserProfile } from "../types.js";
 import { effectiveOrganizacaoId } from "./orgIsolation.js";
 import {
   normalizeEntityStem,
@@ -32,6 +35,7 @@ const MAX_POPIS_POR_ENTIDADE = 2000;
 const MAX_SINONIMOS = 100;
 const MAX_DEFINICAO = 1000;
 const MAX_NOME = 256;
+export const MAX_OBSERVACAO_VALIDACAO = 500;
 
 export function tipoCatalogoRestrito(tipo: KnowledgeEntityType): boolean {
   return TIPOS_CATALOGO_RESTRITOS.includes(tipo);
@@ -370,4 +374,180 @@ export function planejarMigracaoCatalogo(
     relatorio.totalEntidades += lista.length;
   }
   return { catalogoPorOrganizacao, relatorio };
+}
+
+// --- Validação ---------------------------------------------------------------------------
+
+export function podeAdministrarCatalogo(
+  perfil: UserProfile | null | undefined,
+  membro: MembroOrganizacao | null | undefined
+): boolean {
+  return isGlobalAdmin(perfil) || isOrgAdmin(membro);
+}
+
+/**
+ * Admin da organização valida qualquer entidade; usuário comum valida as que aparecem em
+ * POPIs das secretarias dele. Procedimento não se valida à mão (acompanha o POPI aprovado).
+ */
+export function podeValidarEntidadeCatalogo(
+  perfil: UserProfile | null | undefined,
+  membro: MembroOrganizacao | null | undefined,
+  entidade: EntidadeCatalogo
+): boolean {
+  if (entidade.tipo === "procedimento") return false;
+  if (entidade.status_registro !== "ativo") return false;
+  if (podeAdministrarCatalogo(perfil, membro)) return true;
+  if (!membro || !membro.active) return false;
+  return (entidade.secretaria_ids || []).some((id) => (membro.secretaria_ids || []).includes(id));
+}
+
+export function montarValidacao(
+  acao: AcaoValidacao,
+  quem: { uid: string; nome: string },
+  agoraIso: string,
+  observacao?: string | null
+): ValidacaoEntidade {
+  if (acao === "pendente") {
+    return { status: "pendente", validado_por_uid: null, validado_por_nome: null, validado_em: null, observacao: null, origem: null };
+  }
+  const texto = (observacao || "").trim().slice(0, MAX_OBSERVACAO_VALIDACAO);
+  return {
+    status: acao === "validar" ? "validada" : "rejeitada",
+    validado_por_uid: quem.uid,
+    validado_por_nome: (quem.nome || "").slice(0, MAX_NOME) || null,
+    validado_em: agoraIso,
+    observacao: texto || null,
+    origem: "humano",
+  };
+}
+
+/**
+ * Editar a definição de uma entidade validada volta o status para "a validar",
+ * a menos que a pessoa use "Salvar e validar".
+ */
+export function planejarEdicaoDefinicao(
+  entidade: EntidadeCatalogo,
+  novaDefinicao: string,
+  validarJunto: boolean,
+  quem: { uid: string; nome: string },
+  agoraIso: string
+): Record<string, unknown> {
+  const campos: Record<string, unknown> = {
+    definicao: novaDefinicao.trim().slice(0, MAX_DEFINICAO),
+    definicao_origem: "humano",
+    atualizado_em: agoraIso,
+    atualizado_por: quem.uid,
+  };
+  if (validarJunto) campos.validacao = montarValidacao("validar", quem, agoraIso);
+  else if (entidade.validacao?.status === "validada") campos.validacao = montarValidacao("pendente", quem, agoraIso);
+  return campos;
+}
+
+/** Tipos para onde o admin pode mover a entidade (procedimento é sempre o próprio POPI). */
+export function tiposDeDestinoDaReclassificacao(entidade: EntidadeCatalogo): KnowledgeEntityType[] {
+  if (entidade.tipo === "procedimento") return [];
+  return KNOWLEDGE_ENTITY_TYPES.filter((t) => t !== "procedimento" && t !== entidade.tipo);
+}
+
+export type PlanoReclassificacao =
+  | {
+      ok: true;
+      novoTipo: KnowledgeEntityType;
+      nova: EntidadeCatalogo;
+      camposDaAntiga: Record<string, unknown>;
+    }
+  | { ok: false; motivo: string };
+
+/**
+ * Admin muda o tipo: a entidade ganha um documento na coleção do novo tipo (a validar de novo,
+ * porque o tipo mudou) e a antiga fica arquivada apontando para a nova, para a IA não recriá-la.
+ */
+export function planejarReclassificacao(
+  entidade: EntidadeCatalogo,
+  novoTipo: KnowledgeEntityType,
+  uid: string,
+  agoraIso: string
+): PlanoReclassificacao {
+  if (!tiposDeDestinoDaReclassificacao(entidade).includes(novoTipo)) {
+    return { ok: false, motivo: "Este tipo não pode ser usado para mover esta entidade." };
+  }
+  if (entidade.status_registro !== "ativo") {
+    return { ok: false, motivo: "Só entidades ativas podem mudar de tipo." };
+  }
+  const secretarias = entidade.secretaria_ids || [];
+  if (tipoCatalogoTemSufixoSecretaria(novoTipo) && secretarias.length !== 1) {
+    return {
+      ok: false,
+      motivo: "Esta entidade aparece em mais de uma secretaria. Este tipo é separado por secretaria, então ela não pode ser movida para ele.",
+    };
+  }
+  const novoId = idEntidadeCatalogo(novoTipo, entidade.nome, secretarias[0] || "");
+  const sinonimosNormalizados = Array.from(
+    new Set((entidade.sinonimos || []).map((s) => normalizeEntityStem(s, novoTipo)))
+  ).slice(0, MAX_SINONIMOS);
+  const nova: EntidadeCatalogo = {
+    ...entidade,
+    id: novoId,
+    tipo: novoTipo,
+    nome_normalizado: normalizeEntityStem(entidade.nome, novoTipo),
+    sinonimos_normalizados: sinonimosNormalizados,
+    validacao: montarValidacao("pendente", { uid, nome: "" }, agoraIso),
+    status_registro: "ativo",
+    reclassificado_para: null,
+    reclassificado_de: { tipo: entidade.tipo, id: entidade.id },
+    atualizado_em: agoraIso,
+    atualizado_por: uid,
+  };
+  return {
+    ok: true,
+    novoTipo,
+    nova,
+    camposDaAntiga: {
+      status_registro: "arquivado",
+      reclassificado_para: { tipo: novoTipo, id: novoId },
+      atualizado_em: agoraIso,
+      atualizado_por: uid,
+    },
+  };
+}
+
+/** Procura no catálogo a entidade que um nó do grafo representa. */
+export function buscarEntidadeDoNo(
+  catalogo: CatalogoPorTipo,
+  no: { entity_type: KnowledgeEntityType; name: string; aliases?: string[]; popi_id?: string | null; secretaria_ids?: string[] }
+): EntidadeCatalogo | null {
+  const lista = catalogo[no.entity_type] || [];
+  if (no.entity_type === "procedimento") {
+    return lista.find((e) => e.id === no.popi_id) || null;
+  }
+  const chaves = new Set(
+    [no.name, ...(no.aliases || [])].map((n) => normalizeEntityStem(n, no.entity_type))
+  );
+  const candidatas = lista.filter(
+    (e) =>
+      e.status_registro === "ativo" &&
+      (chaves.has(e.nome_normalizado) || (e.sinonimos_normalizados || []).some((s) => chaves.has(s)))
+  );
+  if (candidatas.length <= 1) return candidatas[0] || null;
+  const secs = no.secretaria_ids || [];
+  return candidatas.find((e) => e.secretaria_ids.some((s) => secs.includes(s))) || candidatas[0];
+}
+
+export function pendentesPorTipo(catalogo: CatalogoPorTipo): Partial<Record<KnowledgeEntityType, number>> {
+  const out: Partial<Record<KnowledgeEntityType, number>> = {};
+  for (const tipo of KNOWLEDGE_ENTITY_TYPES) {
+    const n = contarPendentes(catalogo[tipo] || []);
+    if (n > 0) out[tipo] = n;
+  }
+  return out;
+}
+
+/** Se a entidade foi movida de tipo, a IA passa a registrar o uso no novo lugar e não recria a antiga. */
+export function redirecionarEntradaReclassificada(
+  existente: EntidadeCatalogo,
+  entrada: EntradaCatalogo
+): EntradaCatalogo | null {
+  const destino = existente.reclassificado_para;
+  if (!destino) return null;
+  return { ...entrada, tipo: destino.tipo, id: destino.id };
 }

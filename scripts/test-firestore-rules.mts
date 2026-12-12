@@ -24,9 +24,17 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 
-import { entradasDoPopi, planejarGravacaoCatalogo } from "../src/utils/catalogoEntidades";
+import {
+  entradasDoPopi,
+  montarValidacao,
+  planejarEdicaoDefinicao,
+  planejarGravacaoCatalogo,
+  planejarReclassificacao,
+  redirecionarEntradaReclassificada,
+} from "../src/utils/catalogoEntidades";
 import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
 
 const PROJECT_ID = "popi-rules-test";
@@ -1313,6 +1321,165 @@ async function main() {
     await assertSucceeds(getDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "nao-existe"))));
     await assertFails(getDoc(doc(catDb("cat-ext"), caminho("org-cat", "sistema", "nao-existe"))));
     await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), caminho("org-cat", "sistema", "nao-existe"))));
+  });
+
+  console.log("\n== Catálogo: validação na tela ==");
+  const quem = (uid: string) => ({ uid, nome: `Pessoa ${uid}` });
+
+  await check("CAT29 rejeitar com motivo e voltar a pendente: quem acessa a secretaria faz, com o próprio nome", async () => {
+    const u1 = catDb("cat-u1");
+    const ref = doc(u1, caminho("org-cat", "setor", "financeiro--cs-1"));
+    await assertSucceeds(
+      updateDoc(ref, { validacao: montarValidacao("rejeitar", quem("cat-u1"), now, "Setor não existe mais"), atualizado_em: now })
+    );
+    const lido = (await getDoc(ref)).data()!;
+    if (lido.validacao.status !== "rejeitada" || lido.validacao.validado_por_uid !== "cat-u1" || !lido.validacao.observacao) {
+      throw new Error("rejeição sem quem/quando/motivo");
+    }
+    await assertSucceeds(updateDoc(ref, { validacao: montarValidacao("pendente", quem("cat-u1"), now), atualizado_em: now }));
+    await assertFails(
+      updateDoc(ref, { validacao: montarValidacao("rejeitar", quem("cat-admin"), now), atualizado_em: now })
+    );
+  });
+
+  await check("CAT30 validação mal formada é recusada (campo extra, motivo enorme, sem data)", async () => {
+    const ref = doc(catDb("cat-u1"), caminho("org-cat", "setor", "financeiro--cs-1"));
+    const ok = montarValidacao("validar", quem("cat-u1"), now);
+    await assertFails(updateDoc(ref, { validacao: { ...ok, aprovado_por_ia: true }, atualizado_em: now }));
+    await assertFails(updateDoc(ref, { validacao: { ...ok, observacao: "x".repeat(501) }, atualizado_em: now }));
+    await assertFails(updateDoc(ref, { validacao: { ...ok, validado_em: null }, atualizado_em: now }));
+    await assertFails(updateDoc(ref, { validacao: { ...ok, origem: "ia" }, atualizado_em: now }));
+  });
+
+  await check("CAT31 validação em lote: tudo ou nada; membro só nas entidades da própria secretaria", async () => {
+    const u1 = catDb("cat-u1");
+    const val = montarValidacao("validar", quem("cat-u1"), now);
+    const lote = writeBatch(u1);
+    lote.update(doc(u1, caminho("org-cat", "setor", "financeiro--cs-1")), { validacao: val, atualizado_em: now });
+    lote.update(doc(u1, caminho("org-cat", "dado", "cpf--cs-1")), { validacao: val, atualizado_em: now });
+    await assertSucceeds(lote.commit());
+
+    const loteRuim = writeBatch(u1);
+    loteRuim.update(doc(u1, caminho("org-cat", "entrada_saida", "protocolo")), { validacao: val, atualizado_em: now });
+    loteRuim.update(doc(u1, caminho("org-cat", "risco", "atraso--cs-2")), { validacao: val, atualizado_em: now });
+    await assertFails(loteRuim.commit());
+    const protocolo = (await getDoc(doc(catDb("cat-admin"), caminho("org-cat", "entrada_saida", "protocolo")))).data()!;
+    if (protocolo.validacao.status !== "pendente") {
+      throw new Error("lote recusado não pode gravar parte");
+    }
+  });
+
+  await check("CAT32 admin da organização valida em lote entidades de várias secretarias", async () => {
+    const adminDb = catDb("cat-admin");
+    const val = montarValidacao("validar", quem("cat-admin"), now);
+    const lote = writeBatch(adminDb);
+    lote.update(doc(adminDb, caminho("org-cat", "risco", "atraso--cs-2")), { validacao: val, atualizado_em: now });
+    lote.update(doc(adminDb, caminho("org-cat", "risco", "atraso--cs-1")), { validacao: val, atualizado_em: now });
+    lote.update(doc(adminDb, caminho("org-cat", "sistema", "admc")), { validacao: val, atualizado_em: now });
+    await assertSucceeds(lote.commit());
+  });
+
+  await check("CAT33 procedimento não se valida nem se rejeita à mão (nem o admin)", async () => {
+    const adminDb = catDb("cat-admin");
+    const ref = doc(adminDb, caminho("org-cat", "procedimento", "analise-1"));
+    await assertFails(updateDoc(ref, { validacao: montarValidacao("rejeitar", quem("cat-admin"), now), atualizado_em: now }));
+    await assertFails(updateDoc(ref, { validacao: montarValidacao("validar", quem("cat-admin"), now), atualizado_em: now }));
+    await assertFails(
+      updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "procedimento", "analise-1")), {
+        validacao: montarValidacao("validar", quem("cat-u1"), now),
+        atualizado_em: now,
+      })
+    );
+  });
+
+  await check("CAT34 editar a definição: volta a pendente, ou valida junto ('Salvar e validar')", async () => {
+    const u1 = catDb("cat-u1");
+    const ref = doc(u1, caminho("org-cat", "setor", "financeiro--cs-1"));
+    const antes = (await getDoc(ref)).data() as never;
+    if ((antes as { validacao: { status: string } }).validacao.status !== "validada") throw new Error("preparação: deveria estar validada");
+    await assertSucceeds(updateDoc(ref, planejarEdicaoDefinicao(antes, "Cuida das contas.", false, quem("cat-u1"), now)));
+    const depois = (await getDoc(ref)).data()!;
+    if (depois.validacao.status !== "pendente" || depois.definicao_origem !== "humano") throw new Error("deveria voltar a pendente");
+    await assertSucceeds(updateDoc(ref, planejarEdicaoDefinicao(depois as never, "Cuida das contas e do caixa.", true, quem("cat-u1"), now)));
+    if ((await getDoc(ref)).data()!.validacao.status !== "validada") throw new Error("deveria ficar validada");
+    await assertFails(updateDoc(doc(catDb("cat-u2"), caminho("org-cat", "setor", "financeiro--cs-1")), planejarEdicaoDefinicao(depois as never, "Invasão", true, quem("cat-u2"), now)));
+  });
+
+  await check("CAT35 entidade rejeitada não é recriada nem alterada quando a IA reanalisa", async () => {
+    const u1 = catDb("cat-u1");
+    const ref = doc(u1, caminho("org-cat", "risco", "atraso-de-prazo--cs-1"));
+    const nomeAntes = (await getDoc(ref)).data()!.nome;
+    await assertSucceeds(
+      updateDoc(ref, { validacao: montarValidacao("rejeitar", quem("cat-u1"), now, "Não é risco do nosso processo"), atualizado_em: now })
+    );
+    await sincronizar("cat-u1", intelCat("analise-4", "cs-1", "aprovado", "h4"));
+    const depois = (await getDoc(ref)).data()!;
+    if (depois.validacao.status !== "rejeitada" || depois.validacao.observacao !== "Não é risco do nosso processo") {
+      throw new Error("rejeição foi desfeita pela IA");
+    }
+    if (depois.nome !== nomeAntes || depois.status_registro !== "ativo") throw new Error("a IA não deveria mexer no nome");
+    if (!depois.popi_ids.includes("analise-4")) throw new Error("o uso deveria ser registrado");
+  });
+
+  await check("CAT36 só admin da organização muda o tipo; a nova nasce a validar e a antiga fica arquivada", async () => {
+    const adminDb = catDb("cat-admin");
+    const sei = (await getDoc(doc(adminDb, caminho("org-cat", "sistema", "sei")))).data() as never;
+    const plano = planejarReclassificacao(sei, "documento", "cat-admin", now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+
+    const u1 = catDb("cat-u1");
+    const loteMembro = writeBatch(u1);
+    loteMembro.set(doc(u1, caminho("org-cat", "documento", plano.nova.id)), plano.nova as never);
+    loteMembro.update(doc(u1, caminho("org-cat", "sistema", "sei")), plano.camposDaAntiga);
+    await assertFails(loteMembro.commit());
+    await assertFails(
+      updateDoc(doc(u1, caminho("org-cat", "sistema", "sei")), { status_registro: "arquivado", atualizado_em: now })
+    );
+    await assertFails(
+      updateDoc(doc(u1, caminho("org-cat", "sistema", "sei")), { reclassificado_para: { tipo: "documento", id: "sistema-sei" }, atualizado_em: now })
+    );
+
+    const lote = writeBatch(adminDb);
+    lote.set(doc(adminDb, caminho("org-cat", "documento", plano.nova.id)), plano.nova as never);
+    lote.update(doc(adminDb, caminho("org-cat", "sistema", "sei")), plano.camposDaAntiga);
+    await assertSucceeds(lote.commit());
+
+    const nova = (await getDoc(doc(u1, caminho("org-cat", "documento", "sistema-sei")))).data()!;
+    if (nova.validacao.status !== "pendente" || nova.reclassificado_de.tipo !== "sistema") throw new Error("nova entidade incorreta");
+    const antiga = (await getDoc(doc(u1, caminho("org-cat", "sistema", "sei")))).data()!;
+    if (antiga.status_registro !== "arquivado" || antiga.reclassificado_para.tipo !== "documento") throw new Error("antiga incorreta");
+  });
+
+  await check("CAT37 depois de mudar o tipo, a IA soma o uso no novo lugar e não recria a antiga", async () => {
+    const u1 = catDb("cat-u1");
+    const intel = intelCat("analise-5", "cs-1", "aprovado", "h5");
+    const entrada = entradasDoPopi(intel as never).find((e) => e.tipo === "sistema")!;
+    const refAntiga = doc(u1, caminho("org-cat", "sistema", "sei"));
+    await runTransaction(u1, async (tx) => {
+      const antiga = await tx.get(refAntiga);
+      const alvo = redirecionarEntradaReclassificada(antiga.data() as never, entrada);
+      if (!alvo) throw new Error("deveria redirecionar");
+      const refNova = doc(u1, caminho("org-cat", alvo.tipo, alvo.id));
+      const nova = await tx.get(refNova);
+      const plano = planejarGravacaoCatalogo(nova.data() as never, alvo, { organizacaoId: "org-cat", uid: "cat-u1", agoraIso: now });
+      if (plano.acao === "atualizar") tx.update(refNova, plano.campos);
+    });
+    const nova = (await getDoc(doc(u1, caminho("org-cat", "documento", "sistema-sei")))).data()!;
+    if (!nova.popi_ids.includes("analise-5")) throw new Error("uso não foi para o novo tipo");
+    const antiga = (await getDoc(refAntiga)).data()!;
+    if (antiga.popi_ids.includes("analise-5") || antiga.status_registro !== "arquivado") throw new Error("a antiga foi alterada");
+  });
+
+  await check("CAT38 entidade arquivada não é validada por membro; procedimento não pode mudar de tipo", async () => {
+    await assertFails(
+      updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "sei")), {
+        validacao: montarValidacao("validar", quem("cat-u1"), now),
+        atualizado_em: now,
+      })
+    );
+    const proc = (await getDoc(doc(catDb("cat-admin"), caminho("org-cat", "procedimento", "analise-1")))).data() as never;
+    const plano = planejarReclassificacao(proc, "documento", "cat-admin", now);
+    if (plano.ok) throw new Error("procedimento não deveria poder mudar de tipo");
   });
   await env.cleanup();
 

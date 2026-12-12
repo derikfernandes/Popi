@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
+import type { EntidadeCatalogo } from "../types/catalogo";
+import type { MembroOrganizacao } from "../types";
 import type { ExtractedPopiEntity, PopiIntelligenceDoc } from "../types/intelligence";
 import {
   agruparCatalogoPorTipo,
+  buscarEntidadeDoNo,
   contarPendentes,
   entradasDoPopi,
   idEntidadeCatalogo,
+  montarValidacao,
+  pendentesPorTipo,
+  planejarEdicaoDefinicao,
   planejarMigracaoCatalogo,
   planejarGravacaoCatalogo,
+  planejarReclassificacao,
+  podeValidarEntidadeCatalogo,
+  redirecionarEntradaReclassificada,
+  tiposDeDestinoDaReclassificacao,
   tipoCatalogoRestrito,
   validacaoDoProcedimento,
 } from "./catalogoEntidades.ts";
@@ -211,6 +221,128 @@ check("ensaio da migração: o mesmo sistema em dois POPIs da mesma organizaçã
   const sistema = catalogoPorOrganizacao["org-a"].find((e) => e.tipo === "sistema")!;
   assert.deepEqual(sistema.popi_ids, ["a", "b"]);
   assert.equal(sistema.total_popis, 2);
+});
+
+// --- Validação na tela ---
+
+const pessoa = { uid: "u9", nome: "Maria" };
+const membroComum = (secs: string[]): MembroOrganizacao =>
+  ({ uid: "u9", organizacao_id: "org-a", email: "", display_name: "Maria", role: "usuario", secretaria_ids: secs, active: true, created_at: "", updated_at: "", added_by: "" }) as MembroOrganizacao;
+const perfilComum = { uid: "u9", role: "usuario", active: true } as never;
+
+function entidadeDoCatalogo(tipo: ExtractedPopiEntity["entity_type"], nome: string, secretaria = "sec-1") {
+  const plano = planejarGravacaoCatalogo(
+    null,
+    entradasDoPopi(intel({ entities: [entidade(nome, tipo)], secretaria_id: secretaria })).find((e) => e.tipo === tipo)!,
+    ctx
+  );
+  assert.equal(plano.acao, "criar");
+  return (plano as { dados: EntidadeCatalogo }).dados;
+}
+
+check("validar, rejeitar e voltar a pendente guardam quem, quando e o motivo", () => {
+  const v = montarValidacao("validar", pessoa, agora);
+  assert.deepEqual([v.status, v.validado_por_uid, v.validado_por_nome, v.validado_em, v.origem], ["validada", "u9", "Maria", agora, "humano"]);
+  const r = montarValidacao("rejeitar", pessoa, agora, "  Não existe mais  ");
+  assert.equal(r.status, "rejeitada");
+  assert.equal(r.observacao, "Não existe mais");
+  const p = montarValidacao("pendente", pessoa, agora, "ignorado");
+  assert.deepEqual([p.status, p.validado_por_uid, p.validado_em, p.observacao, p.origem], ["pendente", null, null, null, null]);
+  assert.equal(montarValidacao("rejeitar", pessoa, agora, "x".repeat(900)).observacao?.length, 500);
+});
+
+check("quem pode validar: admin qualquer uma; usuário comum só as das secretarias dele; procedimento nunca à mão", () => {
+  const sistema = entidadeDoCatalogo("sistema", "SEI", "sec-1");
+  assert.equal(podeValidarEntidadeCatalogo(perfilComum, membroComum(["sec-1"]), sistema), true);
+  assert.equal(podeValidarEntidadeCatalogo(perfilComum, membroComum(["sec-2"]), sistema), false);
+  assert.equal(podeValidarEntidadeCatalogo(perfilComum, null, sistema), false);
+  const admin = { ...membroComum(["sec-2"]), role: "admin" } as MembroOrganizacao;
+  assert.equal(podeValidarEntidadeCatalogo(perfilComum, admin, sistema), true);
+  assert.equal(podeValidarEntidadeCatalogo({ uid: "g", role: "admin", active: true } as never, null, sistema), true);
+  assert.equal(podeValidarEntidadeCatalogo(perfilComum, membroComum(["sec-1"]), { ...sistema, status_registro: "arquivado" }), false);
+  const proc = entidadeDoCatalogo("procedimento", "x");
+  assert.equal(podeValidarEntidadeCatalogo({ uid: "g", role: "admin", active: true } as never, null, { ...sistema, tipo: "procedimento" }), false);
+  assert.ok(proc);
+});
+
+check("editar a definição de uma entidade validada volta a pendente; 'Salvar e validar' mantém validada", () => {
+  const validada = { ...entidadeDoCatalogo("sistema", "SEI"), validacao: montarValidacao("validar", pessoa, agora) };
+  const volta = planejarEdicaoDefinicao(validada, "Novo texto", false, pessoa, agora);
+  assert.equal((volta.validacao as { status: string }).status, "pendente");
+  assert.equal(volta.definicao_origem, "humano");
+  const mantem = planejarEdicaoDefinicao(validada, "Novo texto", true, pessoa, agora);
+  assert.equal((mantem.validacao as { status: string }).status, "validada");
+  const pendente = entidadeDoCatalogo("sistema", "SEI");
+  assert.equal("validacao" in planejarEdicaoDefinicao(pendente, "Texto", false, pessoa, agora), false, "pendente continua pendente");
+  const rejeitada = { ...pendente, validacao: montarValidacao("rejeitar", pessoa, agora, "não") };
+  assert.equal("validacao" in planejarEdicaoDefinicao(rejeitada, "Texto", false, pessoa, agora), false, "editar não desfaz a rejeição");
+});
+
+check("entidade rejeitada não é recriada nem alterada pela reanálise (só soma o uso)", () => {
+  const rejeitada = { ...entidadeDoCatalogo("risco", "Atraso"), validacao: montarValidacao("rejeitar", pessoa, agora, "não é risco") };
+  const entrada = entradasDoPopi(intel({ popi_id: "popi-9", entities: [entidade("Atraso", "risco", { description: "Outra definição" })] })).find((e) => e.tipo === "risco")!;
+  const plano = planejarGravacaoCatalogo(rejeitada, entrada, ctx);
+  assert.equal(plano.acao, "atualizar");
+  const campos = (plano as { campos: Record<string, unknown> }).campos;
+  for (const protegido of ["validacao", "definicao", "nome", "status_registro", "tipo"]) {
+    assert.equal(protegido in campos, false, `${protegido} não deveria mudar`);
+  }
+  assert.deepEqual(campos.popi_ids, ["popi-1", "popi-9"]);
+});
+
+check("mudar o tipo (só admin): nova entidade a validar, antiga arquivada apontando para a nova", () => {
+  const validada = { ...entidadeDoCatalogo("sistema", "Protocolo Geral"), validacao: montarValidacao("validar", pessoa, agora) };
+  const plano = planejarReclassificacao(validada, "documento", "u1", agora);
+  if (plano.ok === false) return assert.fail(plano.motivo);
+  assert.equal(plano.nova.tipo, "documento");
+  assert.equal(plano.nova.validacao.status, "pendente");
+  assert.deepEqual(plano.nova.reclassificado_de, { tipo: "sistema", id: validada.id });
+  assert.deepEqual(plano.nova.popi_ids, validada.popi_ids);
+  assert.equal(plano.nova.organizacao_id, validada.organizacao_id);
+  assert.equal(plano.camposDaAntiga.status_registro, "arquivado");
+  assert.deepEqual(plano.camposDaAntiga.reclassificado_para, { tipo: "documento", id: plano.nova.id });
+});
+
+check("mudar o tipo: procedimento fica de fora; tipo separado por secretaria exige uma secretaria só; tipo igual não vale", () => {
+  const sistema = entidadeDoCatalogo("sistema", "SEI");
+  assert.ok(!tiposDeDestinoDaReclassificacao(sistema).includes("procedimento"));
+  assert.ok(!tiposDeDestinoDaReclassificacao(sistema).includes("sistema"));
+  assert.deepEqual(tiposDeDestinoDaReclassificacao(entidadeDoCatalogo("procedimento", "x")), []);
+  assert.equal(planejarReclassificacao(sistema, "procedimento", "u1", agora).ok, false);
+  assert.equal(planejarReclassificacao(sistema, "sistema", "u1", agora).ok, false);
+  const emDuas = { ...sistema, secretaria_ids: ["sec-1", "sec-2"] };
+  assert.equal(planejarReclassificacao(emDuas, "setor", "u1", agora).ok, false);
+  const setor = planejarReclassificacao(sistema, "setor", "u1", agora);
+  if (setor.ok === false) return assert.fail(setor.motivo);
+  assert.ok(setor.nova.id.endsWith("--sec-1"), "setor leva o sufixo da secretaria");
+  assert.equal(planejarReclassificacao({ ...sistema, status_registro: "arquivado" }, "documento", "u1", agora).ok, false);
+});
+
+check("depois de mudar o tipo, a IA registra o uso no novo lugar", () => {
+  const sistema = entidadeDoCatalogo("sistema", "Protocolo Geral");
+  const plano = planejarReclassificacao(sistema, "documento", "u1", agora);
+  if (plano.ok === false) return assert.fail(plano.motivo);
+  const antiga = { ...sistema, ...plano.camposDaAntiga } as typeof sistema;
+  const entrada = entradasDoPopi(intel({ entities: [entidade("Protocolo Geral", "sistema")] })).find((e) => e.tipo === "sistema")!;
+  const alvo = redirecionarEntradaReclassificada(antiga, entrada);
+  assert.deepEqual([alvo?.tipo, alvo?.id], ["documento", plano.nova.id]);
+  assert.equal(redirecionarEntradaReclassificada(sistema, entrada), null);
+});
+
+check("o nó do grafo encontra a entidade do catálogo (por nome, apelido ou POPI) e conta pendentes por tipo", () => {
+  const sei = entidadeDoCatalogo("sistema", "SEI");
+  const outroSetor = entidadeDoCatalogo("setor", "Financeiro", "sec-2");
+  const setor1 = entidadeDoCatalogo("setor", "Financeiro", "sec-1");
+  const proc = { ...entidadeDoCatalogo("sistema", "x"), tipo: "procedimento" as const, id: "popi-1" };
+  const cat = agruparCatalogoPorTipo([sei, outroSetor, setor1, proc]);
+  assert.equal(buscarEntidadeDoNo(cat, { entity_type: "sistema", name: "SEI" })?.id, sei.id);
+  assert.equal(buscarEntidadeDoNo(cat, { entity_type: "sistema", name: "Outro nome", aliases: ["sei"] })?.id, sei.id);
+  assert.equal(buscarEntidadeDoNo(cat, { entity_type: "setor", name: "Financeiro", secretaria_ids: ["sec-2"] })?.id, outroSetor.id);
+  assert.equal(buscarEntidadeDoNo(cat, { entity_type: "procedimento", name: "Qualquer", popi_id: "popi-1" })?.id, "popi-1");
+  assert.equal(buscarEntidadeDoNo(cat, { entity_type: "sistema", name: "Inexistente" }), null);
+  assert.equal(pendentesPorTipo(cat).setor, 2);
+  const validado = { ...sei, validacao: montarValidacao("validar", pessoa, agora) };
+  assert.equal(pendentesPorTipo(agruparCatalogoPorTipo([validado])).sistema, undefined);
 });
 
 console.log(`\n${ok} verificações passaram.`);

@@ -15,6 +15,9 @@ import {
 } from "lucide-react";
 import { Link } from "../../router";
 import EntityTypeHelp from "./EntityTypeHelp";
+import { useCatalogo } from "../../contexts/CatalogoContext";
+import { BlocoDefinicaoEntidade, BlocoValidacaoEntidade } from "./EntidadeCatalogoAcoes";
+import { buscarEntidadeDoNo } from "../../utils/catalogoEntidades";
 import { ROUTES } from "../../constants/routes";
 import { DIAGNOSTIC_CATEGORY_META } from "../../constants/intelligencePerspectives";
 import {
@@ -90,6 +93,12 @@ function IntelligenceDetailPanel({
   onDiagnoseProcedure,
 }: IntelligenceDetailPanelProps) {
   const [validationNote, setValidationNote] = useState("");
+
+  const { catalogo, carregando: catalogoCarregando } = useCatalogo();
+  const entidadeDoCatalogo = useMemo(
+    () => (selectedNode ? buscarEntidadeDoNo(catalogo, selectedNode) : null),
+    [catalogo, selectedNode]
+  );
 
   const relatedDiagnostics = useMemo(() => {
     if (!selectedNode) return [];
@@ -245,6 +254,24 @@ function IntelligenceDetailPanel({
               <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-100 rounded-xl p-3">
                 {selectedNode.description}
               </p>
+            </section>
+
+            <section className="space-y-2" data-testid="detail-catalogo">
+              <h4 className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                Definição e validação
+              </h4>
+              {entidadeDoCatalogo ? (
+                <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 space-y-3">
+                  <BlocoDefinicaoEntidade entidade={entidadeDoCatalogo} />
+                  <BlocoValidacaoEntidade entidade={entidadeDoCatalogo} />
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  {catalogoCarregando
+                    ? "Carregando o catálogo..."
+                    : "Esta entidade ainda não está no catálogo. Ela entra quando o POPI for analisado de novo."}
+                </p>
+              )}
             </section>
 
             {/* Revisão de equivalência semântica quando aplicável */}
