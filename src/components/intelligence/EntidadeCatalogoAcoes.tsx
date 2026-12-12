@@ -177,16 +177,18 @@ export function BlocoValidacaoEntidade({ entidade, className = "" }: BlocoValida
 interface BlocoDefinicaoProps {
   entidade: EntidadeCatalogo;
   className?: string;
+  /** "leitura": só o texto. "editor": só o botão de editar (o texto fica em outro lugar da tela). */
+  modo?: "completo" | "leitura" | "editor";
 }
 
 /** Mostra a definição e deixa quem pode validar editá-la. */
-export function BlocoDefinicaoEntidade({ entidade, className = "" }: BlocoDefinicaoProps) {
+export function BlocoDefinicaoEntidade({ entidade, className = "", modo = "completo" }: BlocoDefinicaoProps) {
   const { podeValidar, salvarDefinicao, ocupado } = useCatalogo();
   const [editando, setEditando] = useState(false);
   const [texto, setTexto] = useState(entidade.definicao || "");
   const procedimento = entidade.tipo === "procedimento";
   const definicao = procedimento ? entidade.resumo : entidade.definicao;
-  const pode = !procedimento && podeValidar(entidade);
+  const pode = modo !== "leitura" && !procedimento && podeValidar(entidade);
 
   const salvar = async (validarJunto: boolean) => {
     const ok = await salvarDefinicao(entidade, texto, validarJunto);
@@ -244,9 +246,11 @@ export function BlocoDefinicaoEntidade({ entidade, className = "" }: BlocoDefini
     );
   }
 
+  if (modo === "editor" && !pode) return null;
+
   return (
     <div className={className}>
-      {definicao ? (
+      {modo === "editor" ? null : definicao ? (
         <p className="text-xs text-slate-700 leading-relaxed">
           {definicao}
           {!procedimento && entidade.definicao_origem === "ia" && (
