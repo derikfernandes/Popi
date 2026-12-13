@@ -4,6 +4,7 @@ import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
 import { canApprovePopi } from "../permissions";
 import PopiWorkspace from "../components/PopiWorkspace";
+import { CatalogoProvider } from "../contexts/CatalogoContext";
 import PageLoading from "../components/PageLoading";
 import type { POPIInput } from "../types";
 
@@ -94,22 +95,24 @@ export default function PopiWorkspacePage() {
 
   return (
     <div className="max-w-7xl mx-auto">
-      <PopiWorkspace
-        popi={popi}
-        inputs={inputs[popiId] ?? EMPTY_INPUT}
-        document={documents[popiId] || null}
-        classification={classifications[popiId] || null}
-        versions={versions[popiId] || []}
-        isAdmin={canApprovePopi(userProfile, membroAtivo)}
-        onBack={() => navigate(ROUTES.mapeamento)}
-        onUpdateStatus={handleUpdateStatus}
-        onGeneratePOPI={handleGeneratePOPIWithIA}
-        onRunQA={handleRunQAInspection}
-        onRestoreVersion={handleRestoreVersion}
-        onSaveManualEdit={handleSaveManualEdit}
-        onSuggestClassification={handleSuggestClassification}
-        onSaveClassification={handleSaveClassification}
-      />
+      <CatalogoProvider>
+        <PopiWorkspace
+          popi={popi}
+          inputs={inputs[popiId] ?? EMPTY_INPUT}
+          document={documents[popiId] || null}
+          classification={classifications[popiId] || null}
+          versions={versions[popiId] || []}
+          isAdmin={canApprovePopi(userProfile, membroAtivo)}
+          onBack={() => navigate(ROUTES.mapeamento)}
+          onUpdateStatus={handleUpdateStatus}
+          onGeneratePOPI={handleGeneratePOPIWithIA}
+          onRunQA={handleRunQAInspection}
+          onRestoreVersion={handleRestoreVersion}
+          onSaveManualEdit={handleSaveManualEdit}
+          onSuggestClassification={handleSuggestClassification}
+          onSaveClassification={handleSaveClassification}
+        />
+      </CatalogoProvider>
     </div>
   );
 }
