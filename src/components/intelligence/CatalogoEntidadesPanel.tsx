@@ -1,17 +1,24 @@
-import React, { useMemo, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, ExternalLink, GitMerge, RefreshCw, Search, X } from "lucide-react";
+import React, { useCallback, useMemo, useState } from "react";
+import { CheckCircle2, ListChecks, RefreshCw, Search, X } from "lucide-react";
 import { usePopiData } from "../../contexts/PopiDataContext";
 import { useCatalogo } from "../../contexts/CatalogoContext";
-import type { ResultadoFusao } from "../../firebaseFusaoCore";
 import { usePopIntelligence } from "../../contexts/PopIntelligenceContext";
-import { BlocoDefinicaoEntidade, BlocoValidacaoEntidade, MudarTipoEntidade, STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
-import { DesfazerFusaoEntidade, FundirEntidade } from "./FusaoEntidadeAcoes";
-import { Link } from "../../router";
-import { ROUTES } from "../../constants/routes";
+import { STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
+import DetalheEntidadeCatalogo from "./DetalheEntidadeCatalogo";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
 import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/catalogo";
 import { contarPendentes } from "../../utils/catalogoEntidades";
 import { normalizePlainText } from "../../utils/entityNormalization";
+import {
+  abrirNoHistorico,
+  comecarHistorico,
+  contarLigacoesVisiveis,
+  ligacoesDaEntidade,
+  mesmaRef,
+  montarIndiceDeLigacoes,
+  voltarNoHistorico,
+  type RefDeNavegacao,
+} from "../../utils/explorarCatalogo";
 
 type FiltroStatus = "todas" | "duplicata" | StatusValidacaoEntidade;
 
@@ -36,34 +43,37 @@ function textoDoTipo(tipo: KnowledgeEntityType): string {
   return tipo === "entrada_saida" ? "Entradas e saídas" : ENTITY_TYPE_META[tipo].pluralLabel;
 }
 
+function acharNoCatalogo(catalogo: CatalogoPorTipo, ref: RefDeNavegacao | null): EntidadeCatalogo | null {
+  if (!ref) return null;
+  return (catalogo[ref.tipo as KnowledgeEntityType] || []).find((e) => e.id === ref.id) || null;
+}
+
 export default function CatalogoEntidadesPanel() {
-  const { visiblePopis, formSecretarias } = usePopiData();
-  const {
-    catalogo,
-    carregando,
-    tiposComFalha,
-    recarregar,
-    podeValidar,
-    validar,
-    ocupado,
-    erro,
-    limparErro,
-    descartarDuplicata,
-    desfazerFusao,
-  } = useCatalogo();
-  const { recarregarRelacoes } = usePopIntelligence();
+  const { visiblePopis, formSecretarias, organizacaoAtiva } = usePopiData();
+  const { catalogo, carregando, tiposComFalha, recarregar, podeValidar, validar, ocupado, erro, limparErro, desfazerFusao } =
+    useCatalogo();
+  const { recarregarRelacoes, relacoes } = usePopIntelligence();
 
   const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>("procedimento");
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<FiltroStatus>("todas");
-  const [abertas, setAbertas] = useState<Record<string, boolean>>({});
+  const [modoLote, setModoLote] = useState(false);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
-  const [sugestoes, setSugestoes] = useState<Record<string, string>>({});
+  const [historico, setHistorico] = useState<RefDeNavegacao[]>([]);
   const [ultimaFusao, setUltimaFusao] = useState<{ registro: EntidadeCatalogo; fica: EntidadeCatalogo } | null>(null);
   const [mensagemFusao, setMensagemFusao] = useState<{ tom: "ok" | "erro"; texto: string } | null>(null);
 
   const popisPorId = useMemo(() => new Map(visiblePopis.map((p) => [p.id, p])), [visiblePopis]);
   const secretariasPorId = useMemo(() => new Map(formSecretarias.map((s) => [s.id, s.name])), [formSecretarias]);
+  const indiceDeLigacoes = useMemo(
+    () => montarIndiceDeLigacoes(catalogo, relacoes, organizacaoAtiva?.id),
+    [catalogo, relacoes, organizacaoAtiva?.id]
+  );
+
+  const refAberta = historico.length > 0 ? historico[historico.length - 1] : null;
+  const entidadeAberta = acharNoCatalogo(catalogo, refAberta);
+  const refAnterior = historico.length > 1 ? historico[historico.length - 2] : null;
+  const entidadeAnterior = acharNoCatalogo(catalogo, refAnterior);
 
   const filtradas = useMemo(() => {
     const termo = normalizePlainText(busca);
@@ -88,6 +98,7 @@ export default function CatalogoEntidadesPanel() {
     () => filtradas.filter((e) => marcadas.has(chave(e)) && podeValidar(e)),
     [filtradas, marcadas, podeValidar]
   );
+  const algumaValidavel = useMemo(() => filtradas.some((e) => podeValidar(e)), [filtradas, podeValidar]);
 
   const alternarMarca = (e: EntidadeCatalogo) =>
     setMarcadas((prev) => {
@@ -96,6 +107,18 @@ export default function CatalogoEntidadesPanel() {
       else proximo.add(chave(e));
       return proximo;
     });
+
+  const sairDoModoLote = () => {
+    setModoLote(false);
+    setMarcadas(new Set());
+  };
+
+  const abrirDaLista = (e: EntidadeCatalogo) => setHistorico(comecarHistorico({ tipo: e.tipo, id: e.id }));
+
+  const abrirPorLigacao = useCallback((ref: RefDeNavegacao) => {
+    setHistorico((atual) => abrirNoHistorico(atual, ref));
+    if ((KNOWLEDGE_ENTITY_TYPES as readonly string[]).includes(ref.tipo)) setTipoAtivo(ref.tipo as KnowledgeEntityType);
+  }, []);
 
   const desfazerUltimaFusao = async () => {
     if (!ultimaFusao) return;
@@ -154,7 +177,10 @@ export default function CatalogoEntidadesPanel() {
         </ul>
       </aside>
 
-      <section className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-4">
+      <section
+        className={`flex-1 overflow-y-auto p-4 lg:p-6 space-y-4 min-w-0 ${refAberta ? "hidden lg:block" : ""}`}
+        data-testid="catalogo-lista"
+      >
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">{textoDoTipo(tipoAtivo)}</h2>
@@ -205,7 +231,18 @@ export default function CatalogoEntidadesPanel() {
               {f.rotulo}
             </button>
           ))}
-          {validaveisNaLista.length > 0 && (
+          {algumaValidavel && !modoLote && (
+            <button
+              type="button"
+              data-testid="catalogo-modo-lote"
+              onClick={() => setModoLote(true)}
+              className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              Validar várias de uma vez
+            </button>
+          )}
+          {modoLote && validaveisNaLista.length > 0 && (
             <button
               type="button"
               data-testid="catalogo-marcar-todas"
@@ -215,9 +252,19 @@ export default function CatalogoEntidadesPanel() {
               Marcar as {validaveisNaLista.length} que ainda não estão validadas
             </button>
           )}
+          {modoLote && (
+            <button
+              type="button"
+              data-testid="catalogo-sair-lote"
+              onClick={sairDoModoLote}
+              className="text-[11px] font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              Sair da validação em lote
+            </button>
+          )}
         </div>
 
-        {escolhidas.length > 0 && (
+        {modoLote && escolhidas.length > 0 && (
           <div
             className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2"
             data-testid="catalogo-lote"
@@ -321,199 +368,134 @@ export default function CatalogoEntidadesPanel() {
           </p>
         )}
 
-        <ul className="space-y-2">
+        <ul className="space-y-1.5">
           {filtradas.map((ent) => (
-            <CartaoEntidade
+            <LinhaEntidade
               key={chave(ent)}
               entidade={ent}
+              selecionada={mesmaRef(refAberta, { tipo: ent.tipo, id: ent.id })}
+              duplicata={!!ent.possivel_duplicata_de && duplicataAindaValeAviso(ent, catalogo)}
+              relacoes={contarLigacoesVisiveis(indiceDeLigacoes, ent)}
               marcada={marcadas.has(chave(ent))}
-              onMarcar={podeValidar(ent) ? () => alternarMarca(ent) : undefined}
-              aberta={!!abertas[chave(ent)]}
-              onAlternar={() =>
-                setAbertas((prev) => ({ ...prev, [chave(ent)]: !prev[chave(ent)] }))
-              }
-              popisPorId={popisPorId}
-              secretariasPorId={secretariasPorId}
-              duplicataValida={duplicataAindaValeAviso(ent, catalogo)}
-              onDescartarDuplicata={
-                ent.possivel_duplicata_de && podeValidar(ent) ? () => void descartarDuplicata(ent) : undefined
-              }
-              sugestaoDeFusao={sugestoes[chave(ent)] || null}
-              onSugerirFusao={() => {
-                setSugestoes((prev) => ({ ...prev, [chave(ent)]: ent.possivel_duplicata_de?.id || "" }));
-                setAbertas((prev) => ({ ...prev, [chave(ent)]: true }));
-              }}
-              onFundiu={(resultado) => {
-                setMensagemFusao(null);
-                setUltimaFusao({ registro: resultado.duplicado, fica: resultado.fica });
-                void recarregarRelacoes();
-              }}
-              onDesfez={() => void recarregarRelacoes()}
-              ocupado={ocupado}
+              onMarcar={modoLote && podeValidar(ent) ? () => alternarMarca(ent) : undefined}
+              onAbrir={() => abrirDaLista(ent)}
             />
           ))}
         </ul>
       </section>
+
+      {refAberta && (
+        <aside
+          className="fixed inset-0 z-30 bg-white overflow-y-auto p-4 lg:static lg:inset-auto lg:z-auto lg:w-[26rem] xl:w-[30rem] lg:shrink-0 lg:border-l lg:border-slate-200"
+          data-testid="catalogo-detalhe-painel"
+        >
+          {entidadeAberta ? (
+            <DetalheEntidadeCatalogo
+              key={`${entidadeAberta.tipo}:${entidadeAberta.id}`}
+              entidade={entidadeAberta}
+              anterior={entidadeAnterior}
+              catalogo={catalogo}
+              ligacoes={ligacoesDaEntidade(indiceDeLigacoes, entidadeAberta)}
+              popisPorId={popisPorId}
+              secretariasPorId={secretariasPorId}
+              aoAbrir={abrirPorLigacao}
+              aoVoltar={() => setHistorico((h) => voltarNoHistorico(h))}
+              aoFechar={() => setHistorico([])}
+              aoIrParaTipo={(tipo) => {
+                setTipoAtivo(tipo);
+                setHistorico([]);
+              }}
+              aoFundir={(resultado) => {
+                setMensagemFusao(null);
+                setUltimaFusao({ registro: resultado.duplicado, fica: resultado.fica });
+                setHistorico(comecarHistorico({ tipo: resultado.fica.tipo, id: resultado.fica.id }));
+                void recarregarRelacoes();
+              }}
+              aoDesfazer={() => void recarregarRelacoes()}
+            />
+          ) : (
+            <div className="space-y-3" data-testid="detalhe-indisponivel">
+              <button
+                type="button"
+                aria-label="Fechar detalhe"
+                onClick={() => setHistorico([])}
+                className="p-1 rounded hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <p className="text-sm text-slate-600">Esta entidade não está disponível para você.</p>
+            </div>
+          )}
+        </aside>
+      )}
     </div>
   );
 }
 
-interface CartaoEntidadeProps {
+interface LinhaEntidadeProps {
   entidade: EntidadeCatalogo;
-  aberta: boolean;
+  selecionada: boolean;
+  duplicata: boolean;
+  relacoes: number;
   marcada: boolean;
   onMarcar?: () => void;
-  onAlternar: () => void;
-  popisPorId: Map<string, { id: string; title: string; report_number: string }>;
-  secretariasPorId: Map<string, string>;
-  onDescartarDuplicata?: () => void;
-  duplicataValida: boolean;
-  sugestaoDeFusao: string | null;
-  onSugerirFusao: () => void;
-  onFundiu: (resultado: Extract<ResultadoFusao, { ok: true }>) => void;
-  onDesfez: () => void;
-  ocupado: boolean;
+  onAbrir: () => void;
 }
 
-function CartaoEntidade({
-  entidade,
-  aberta,
-  marcada,
-  onMarcar,
-  onAlternar,
-  popisPorId,
-  secretariasPorId,
-  onDescartarDuplicata,
-  duplicataValida,
-  sugestaoDeFusao,
-  onSugerirFusao,
-  onFundiu,
-  onDesfez,
-  ocupado,
-}: CartaoEntidadeProps) {
-  const { candidatosParaFundir } = useCatalogo();
-  const podeFundirComSugerida =
-    !!entidade.possivel_duplicata_de && candidatosParaFundir(entidade).some((c) => c.id === entidade.possivel_duplicata_de?.id);
+function LinhaEntidade({ entidade, selecionada, duplicata, relacoes, marcada, onMarcar, onAbrir }: LinhaEntidadeProps) {
   const visual = STATUS_VISUAL[entidade.validacao?.status || "pendente"];
   const Icone = visual.Icone;
-  const popisVisiveis = entidade.popi_ids.map((id) => popisPorId.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
-  const secretarias = entidade.secretaria_ids.map((id) => secretariasPorId.get(id) || null).filter(Boolean) as string[];
+  const sinonimos = entidade.sinonimos.slice(0, 3);
 
   return (
     <li
-      className="rounded-xl border border-slate-200 bg-white p-3"
+      className={`rounded-xl border bg-white p-2.5 flex items-start gap-2.5 ${
+        selecionada ? "border-blue-400 ring-2 ring-blue-100" : "border-slate-200"
+      }`}
       data-testid={`catalogo-entidade-${entidade.tipo}-${entidade.id}`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex items-start gap-2.5">
-          {onMarcar && (
-            <input
-              type="checkbox"
-              checked={marcada}
-              onChange={onMarcar}
-              aria-label={`Marcar ${entidade.nome}`}
-              data-testid={`catalogo-marcar-${entidade.tipo}-${entidade.id}`}
-              className="mt-1 h-3.5 w-3.5 cursor-pointer"
-            />
-          )}
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900 break-words">{entidade.nome}</p>
-            {entidade.sinonimos.length > 0 && (
-              <p className="text-[11px] text-slate-500 mt-0.5">Também aparece como: {entidade.sinonimos.join(", ")}</p>
-            )}
-          </div>
-        </div>
-        <span
-          className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${visual.classes}`}
-        >
-          <Icone className="w-3 h-3" />
-          {visual.rotulo}
-        </span>
-      </div>
-
-      {entidade.possivel_duplicata_de && duplicataValida && (
-        <div
-          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5"
-          data-testid={`catalogo-duplicata-${entidade.tipo}-${entidade.id}`}
-        >
-          <p className="text-[11px] text-amber-900">
-            <span className="font-bold">Possível duplicata.</span>{" "}
-            {entidade.possivel_duplicata_de.motivo ||
-              `Pode ser a mesma coisa que "${entidade.possivel_duplicata_de.nome || entidade.possivel_duplicata_de.id}".`}
-          </p>
-          {podeFundirComSugerida && (
-            <button
-              type="button"
-              disabled={ocupado}
-              onClick={onSugerirFusao}
-              data-testid={`catalogo-fundir-sugerida-${entidade.tipo}-${entidade.id}`}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-950 underline cursor-pointer disabled:opacity-50"
-            >
-              <GitMerge className="w-3 h-3" />
-              Fundir
-            </button>
-          )}
-          {onDescartarDuplicata && (
-            <button
-              type="button"
-              disabled={ocupado}
-              onClick={onDescartarDuplicata}
-              data-testid={`catalogo-sao-diferentes-${entidade.tipo}-${entidade.id}`}
-              className="text-[11px] font-bold text-amber-900 underline cursor-pointer disabled:opacity-50"
-            >
-              São diferentes
-            </button>
-          )}
-        </div>
+      {onMarcar && (
+        <input
+          type="checkbox"
+          checked={marcada}
+          onChange={onMarcar}
+          aria-label={`Marcar ${entidade.nome}`}
+          data-testid={`catalogo-marcar-${entidade.tipo}-${entidade.id}`}
+          className="mt-1 h-3.5 w-3.5 cursor-pointer"
+        />
       )}
-
-      <BlocoDefinicaoEntidade entidade={entidade} className="mt-2" />
-
       <button
         type="button"
-        onClick={onAlternar}
-        data-testid={`catalogo-detalhes-${entidade.tipo}-${entidade.id}`}
-        className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+        onClick={onAbrir}
+        aria-pressed={selecionada}
+        data-testid={`catalogo-abrir-${entidade.tipo}-${entidade.id}`}
+        className="flex-1 min-w-0 text-left cursor-pointer"
       >
-        {aberta ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        Validação e POPIs ({entidade.total_popis})
-      </button>
-
-      {aberta && (
-        <div className="mt-2 space-y-3">
-          <BlocoValidacaoEntidade entidade={entidade} />
-          <MudarTipoEntidade entidade={entidade} />
-          <FundirEntidade entidade={entidade} sugestaoId={sugestaoDeFusao} aoFundir={onFundiu} />
-          <DesfazerFusaoEntidade entidade={entidade} aoDesfazer={onDesfez} />
-          {secretarias.length > 0 && (
-            <p className="text-[11px] text-slate-500">Secretarias: {secretarias.join(", ")}</p>
-          )}
-          <p className="text-[11px] font-bold text-slate-600">
-            Aparece em {entidade.total_popis} {entidade.total_popis === 1 ? "POPI" : "POPIs"}
-          </p>
-          {popisVisiveis.length === 0 ? (
-            <p className="text-[11px] text-slate-500">Nenhum dos POPIs que citam esta entidade está disponível para você.</p>
-          ) : (
-            popisVisiveis.map((popi) => (
-              <div
-                key={popi.id}
-                className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-100 px-2 py-1.5"
-              >
-                <span className="text-xs text-slate-800 truncate">
-                  <span className="font-mono text-[11px] font-bold text-blue-600 mr-1.5">{popi.report_number}</span>
-                  {popi.title}
-                </span>
-                <Link
-                  to={ROUTES.mapeamentoPopi(popi.id)}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 shrink-0"
-                >
-                  Abrir <ExternalLink className="w-3 h-3" />
-                </Link>
-              </div>
-            ))
-          )}
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-sm font-bold text-slate-900 break-words">{entidade.nome}</p>
+          <span
+            className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${visual.classes}`}
+          >
+            <Icone className="w-3 h-3" />
+            {visual.rotulo}
+          </span>
         </div>
-      )}
+        {sinonimos.length > 0 && (
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">Também aparece como: {sinonimos.join(", ")}</p>
+        )}
+        <p className="text-[11px] text-slate-500 mt-0.5">
+          {entidade.total_popis} {entidade.total_popis === 1 ? "POPI" : "POPIs"} · {relacoes}{" "}
+          {relacoes === 1 ? "relação" : "relações"}
+          {duplicata && (
+            <span
+              className="ml-2 font-bold text-amber-800"
+              data-testid={`catalogo-duplicata-${entidade.tipo}-${entidade.id}`}
+            >
+              Possível duplicata
+            </span>
+          )}
+        </p>
+      </button>
     </li>
   );
 }

@@ -148,6 +148,8 @@ interface PopIntelligenceContextValue {
   clearValidation: (targetId: string) => Promise<void>;
   /** Depois de fundir ou desfazer, as relações mudam de lugar: recarrega do banco. */
   recarregarRelacoes: () => Promise<void>;
+  /** Relações do catálogo que a pessoa pode ver (as mesmas do grafo). */
+  relacoes: RelacaoCatalogo[];
 }
 
 const PopIntelligenceContext = createContext<PopIntelligenceContextValue | null>(null);
@@ -1254,6 +1256,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       validateRelation,
       clearValidation,
       recarregarRelacoes,
+      relacoes,
     }),
     [
       loading,
@@ -1291,6 +1294,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       validateRelation,
       clearValidation,
       recarregarRelacoes,
+      relacoes,
     ]
   );
 
