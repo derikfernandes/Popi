@@ -9,6 +9,7 @@ import type { QaPopiResponse } from "../services/popiApi";
 import PageLoading from "./PageLoading";
 import ExportOptionsPanel from "./ExportOptionsPanel";
 import MarkdownDocument from "./MarkdownDocument";
+import PopMarkdownComEntidades from "./PopMarkdownComEntidades";
 import RichMarkdownEditor from "./RichMarkdownEditor";
 import SearchableSelect from "./SearchableSelect";
 import { exportPopiDocument, type ExportFormat } from "../utils/exportPopi";
@@ -840,7 +841,7 @@ export default function PopiWorkspace({
                   </div>
                 </div>
               ) : (
-                <MarkdownDocument content={editedPop} />
+                <PopMarkdownComEntidades content={editedPop} popiId={popi.id} organizacaoId={popi.organizacao_id} />
               )}
             </div>
           )}
