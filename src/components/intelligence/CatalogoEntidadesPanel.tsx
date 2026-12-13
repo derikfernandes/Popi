@@ -1,10 +1,22 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, LayoutList, ListChecks, RefreshCw, Search, Table2, X } from "lucide-react";
+import { useLocation, useNavigate } from "../../router";
 import { usePopiData } from "../../contexts/PopiDataContext";
 import { useCatalogo } from "../../contexts/CatalogoContext";
 import { usePopIntelligence } from "../../contexts/PopIntelligenceContext";
 import { STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
 import DetalheEntidadeCatalogo from "./DetalheEntidadeCatalogo";
+import VisaoGeralCatalogo, { type AtalhoDeFiltro } from "./VisaoGeralCatalogo";
+import DuplicatasDoCatalogo from "./DuplicatasDoCatalogo";
+import HistoricoDoCatalogo from "./HistoricoDoCatalogo";
+import type { ResultadoFusao } from "../../firebaseFusaoCore";
+import {
+  historicoDoCatalogo,
+  paresDeDuplicatas,
+  resumoPorTipo,
+  type FiltroDoHistorico,
+} from "../../utils/visaoCatalogo";
+import { linkDoCatalogo, lerLinkDeEntidade, montarLinkDeEntidade } from "../../utils/linkEntidade";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
 import type { CatalogoPorTipo, EntidadeCatalogo } from "../../types/catalogo";
 import { contarPendentes } from "../../utils/catalogoEntidades";
@@ -31,6 +43,10 @@ import {
 } from "../../utils/explorarCatalogo";
 
 const LIMITE_POR_PAGINA = 200;
+
+type Secao = "visao-geral" | "tipos" | "duplicatas" | "historico";
+
+const HISTORICO_PADRAO: FiltroDoHistorico = { evento: "todos", tipo: "", busca: "" };
 
 const FILTROS: Array<{ id: FiltroSituacao; rotulo: string }> = [
   { id: "todas", rotulo: "Todas" },
@@ -60,8 +76,15 @@ export default function CatalogoEntidadesPanel() {
   const { catalogo, carregando, tiposComFalha, recarregar, podeValidar, validar, ocupado, erro, limparErro, desfazerFusao } =
     useCatalogo();
   const { recarregarRelacoes, relacoes } = usePopIntelligence();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const linkInicial = useMemo(() => lerLinkDeEntidade(location.search), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>("procedimento");
+  const [secao, setSecao] = useState<Secao>(linkInicial ? "tipos" : "visao-geral");
+  const [filtroHistorico, setFiltroHistorico] = useState<FiltroDoHistorico>(HISTORICO_PADRAO);
+  const [linkResolvido, setLinkResolvido] = useState(!linkInicial);
+  const [avisoDoLink, setAvisoDoLink] = useState<string | null>(null);
+  const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>(linkInicial?.tipo || "procedimento");
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<FiltroSituacao>("todas");
   const [buscaEmTodos, setBuscaEmTodos] = useState(true);
@@ -75,7 +98,9 @@ export default function CatalogoEntidadesPanel() {
   const [limite, setLimite] = useState(LIMITE_POR_PAGINA);
   const [modoLote, setModoLote] = useState(false);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
-  const [historico, setHistorico] = useState<RefDeNavegacao[]>([]);
+  const [historico, setHistorico] = useState<RefDeNavegacao[]>(() =>
+    linkInicial ? comecarHistorico({ tipo: linkInicial.tipo, id: linkInicial.id }) : []
+  );
   const [ultimaFusao, setUltimaFusao] = useState<{ registro: EntidadeCatalogo; fica: EntidadeCatalogo } | null>(null);
   const [mensagemFusao, setMensagemFusao] = useState<{ tom: "ok" | "erro"; texto: string } | null>(null);
 
@@ -86,10 +111,35 @@ export default function CatalogoEntidadesPanel() {
     [catalogo, relacoes, organizacaoAtiva?.id]
   );
 
-  const refAberta = historico.length > 0 ? historico[historico.length - 1] : null;
+  const refAberta = linkResolvido && historico.length > 0 ? historico[historico.length - 1] : null;
   const entidadeAberta = acharNoCatalogo(catalogo, refAberta);
   const refAnterior = historico.length > 1 ? historico[historico.length - 2] : null;
   const entidadeAnterior = acharNoCatalogo(catalogo, refAnterior);
+  const organizacaoId = organizacaoAtiva?.id;
+
+  useEffect(() => {
+    if (linkResolvido || !linkInicial || !organizacaoId) return;
+    if (linkInicial.organizacaoId !== organizacaoId) {
+      setHistorico([]);
+      setAvisoDoLink(
+        "Este link é de outra organização. Cada organização tem o seu catálogo, então a entidade não pode ser aberta aqui. Troque de organização e abra o link de novo."
+      );
+    }
+    setLinkResolvido(true);
+  }, [linkResolvido, linkInicial, organizacaoId]);
+
+  useEffect(() => {
+    if (!linkResolvido || !organizacaoId) return;
+    const destino = refAberta
+      ? montarLinkDeEntidade({ organizacaoId, tipo: refAberta.tipo as KnowledgeEntityType, id: refAberta.id })
+      : null;
+    const atual = `${location.pathname}${location.search}`;
+    if (destino) {
+      if (destino !== atual) navigate(destino, { replace: true });
+    } else if (lerLinkDeEntidade(location.search)) {
+      navigate(linkDoCatalogo(location.pathname), { replace: true });
+    }
+  }, [linkResolvido, organizacaoId, refAberta, location.pathname, location.search, navigate]);
 
   const buscaGlobal = busca.trim() !== "" && buscaEmTodos;
   const consulta = useMemo(
@@ -187,6 +237,40 @@ export default function CatalogoEntidadesPanel() {
     if (ok) setMarcadas(new Set());
   };
 
+  const resumo = useMemo(() => resumoPorTipo(catalogo, indiceDeLigacoes), [catalogo, indiceDeLigacoes]);
+  const pares = useMemo(() => paresDeDuplicatas(catalogo), [catalogo]);
+  const itensDoHistorico = useMemo(() => historicoDoCatalogo(catalogo), [catalogo]);
+
+  const abrirDeUmaVisao = (ref: RefDeNavegacao) => {
+    setHistorico(comecarHistorico(ref));
+    if ((KNOWLEDGE_ENTITY_TYPES as readonly string[]).includes(ref.tipo)) setTipoAtivo(ref.tipo as KnowledgeEntityType);
+  };
+
+  const registrarFusao = (resultado: Extract<ResultadoFusao, { ok: true }>) => {
+    setMensagemFusao(null);
+    setUltimaFusao({ registro: resultado.duplicado, fica: resultado.fica });
+    setHistorico(comecarHistorico({ tipo: resultado.fica.tipo, id: resultado.fica.id }));
+    void recarregarRelacoes();
+  };
+
+  const abrirTipoComFiltro = (tipo: KnowledgeEntityType, atalho: AtalhoDeFiltro) => {
+    if (atalho === "inativas") {
+      setFiltroHistorico({ ...HISTORICO_PADRAO, tipo });
+      setSecao("historico");
+      return;
+    }
+    limparFiltros();
+    setBusca("");
+    setBuscaEmTodos(true);
+    setHistorico([]);
+    setTipoAtivo(tipo);
+    if (atalho === "semDefinicao") setSemDefinicao(true);
+    else if (atalho === "semRelacao") setSemRelacao(true);
+    else if (atalho === "semPopi") setSemPopi(true);
+    else if (atalho !== "todas") setFiltro(atalho);
+    setSecao("tipos");
+  };
+
   const total = useMemo(
     () => KNOWLEDGE_ENTITY_TYPES.reduce((acc, t) => acc + catalogo[t].filter((e) => e.status_registro === "ativo").length, 0),
     [catalogo]
@@ -195,12 +279,42 @@ export default function CatalogoEntidadesPanel() {
   return (
     <div className="flex-1 flex flex-col lg:flex-row overflow-hidden bg-slate-50" data-testid="catalogo-entidades">
       <aside className="lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-white overflow-y-auto p-3">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 px-2 mb-2">Visões</p>
+        <ul className="flex lg:flex-col gap-1 overflow-x-auto mb-3" data-testid="catalogo-visoes">
+          {(
+            [
+              ["visao-geral", "Visão geral", null],
+              ["duplicatas", "Possíveis duplicatas", pares.length],
+              ["historico", "Histórico", itensDoHistorico.length],
+            ] as Array<[Secao, string, number | null]>
+          ).map(([id, rotulo, quantos]) => (
+            <li key={id} className="shrink-0">
+              <button
+                type="button"
+                data-testid={`catalogo-secao-${id}`}
+                aria-current={secao === id ? "page" : undefined}
+                onClick={() => {
+                  setSecao(id);
+                  setHistorico([]);
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition ${
+                  secao === id ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <span>{rotulo}</span>
+                {quantos !== null && (
+                  <span className={`font-mono text-[11px] ${secao === id ? "text-slate-300" : "text-slate-500"}`}>{quantos}</span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
         <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 px-2 mb-2">Tipos</p>
         <ul className="flex lg:flex-col gap-1 overflow-x-auto">
           {KNOWLEDGE_ENTITY_TYPES.map((tipo) => {
             const lista = catalogo[tipo].filter((e) => e.status_registro === "ativo");
             const pendentes = contarPendentes(lista);
-            const ativo = tipo === tipoAtivo && !buscaGlobal;
+            const ativo = secao === "tipos" && tipo === tipoAtivo && !buscaGlobal;
             const acharam = contagemDaBusca ? contagemDaBusca[tipo] || 0 : null;
             return (
               <li key={tipo} className="shrink-0">
@@ -209,6 +323,7 @@ export default function CatalogoEntidadesPanel() {
                   data-testid={`catalogo-tipo-${tipo}`}
                   title={ENTITY_TYPE_META[tipo].description}
                   onClick={() => {
+                    setSecao("tipos");
                     setTipoAtivo(tipo);
                     if (busca.trim()) setBuscaEmTodos(false);
                     setLimite(LIMITE_POR_PAGINA);
@@ -234,6 +349,127 @@ export default function CatalogoEntidadesPanel() {
         className={`flex-1 overflow-y-auto p-4 lg:p-6 space-y-4 min-w-0 ${refAberta ? "hidden lg:block" : ""}`}
         data-testid="catalogo-lista"
       >
+        {avisoDoLink && (
+          <p
+            className="text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2"
+            role="alert"
+            data-testid="catalogo-aviso-link"
+          >
+            {avisoDoLink}{" "}
+            <button type="button" onClick={() => setAvisoDoLink(null)} className="font-bold underline cursor-pointer">
+              Fechar
+            </button>
+          </p>
+        )}
+
+        {ultimaFusao && (
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2"
+            data-testid="catalogo-fusao-feita"
+          >
+            <span className="text-xs text-amber-950">
+              <span className="font-bold">Fusão feita.</span> "{ultimaFusao.registro.nome}" agora é um nome de "{ultimaFusao.fica.nome}".
+            </span>
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => void desfazerUltimaFusao()}
+              data-testid="catalogo-desfazer-ultima-fusao"
+              className="text-[11px] font-bold text-amber-950 underline cursor-pointer disabled:opacity-50"
+            >
+              Desfazer
+            </button>
+            <button
+              type="button"
+              aria-label="Fechar aviso"
+              onClick={() => setUltimaFusao(null)}
+              className="ml-auto text-amber-900 hover:text-amber-950 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {mensagemFusao && (
+          <p
+            className={`text-xs rounded-lg border px-3 py-2 ${
+              mensagemFusao.tom === "ok"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+            role={mensagemFusao.tom === "erro" ? "alert" : "status"}
+            data-testid="catalogo-fusao-mensagem"
+          >
+            {mensagemFusao.texto}{" "}
+            <button type="button" onClick={() => setMensagemFusao(null)} className="font-bold underline cursor-pointer">
+              Fechar
+            </button>
+          </p>
+        )}
+
+        {erro && !escolhidas.length && (
+          <p className="text-xs rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2" role="alert">
+            {erro}{" "}
+            <button type="button" onClick={limparErro} className="font-bold underline cursor-pointer">
+              Fechar
+            </button>
+          </p>
+        )}
+
+        {tiposComFalha.length > 0 && (
+          <p className="text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2">
+            Alguns tipos não puderam ser carregados agora. Tente atualizar daqui a pouco.
+          </p>
+        )}
+
+        {!carregando && total === 0 && (
+          <p
+            className="text-sm rounded-xl border border-dashed border-slate-300 bg-white text-slate-600 px-4 py-6"
+            data-testid="catalogo-vazio-geral"
+          >
+            O catálogo ainda está vazio. Ele é preenchido a cada procedimento analisado: use o botão de análise na aba
+            Grafo e as entidades aparecem aqui.
+          </p>
+        )}
+
+        {secao === "visao-geral" && total > 0 && (
+          <VisaoGeralCatalogo
+            resumo={resumo}
+            quantidadeDePares={pares.length}
+            quantidadeNoHistorico={itensDoHistorico.length}
+            aoAbrirTipo={abrirTipoComFiltro}
+            aoVerDuplicatas={() => setSecao("duplicatas")}
+            aoVerHistorico={() => {
+              setFiltroHistorico(HISTORICO_PADRAO);
+              setSecao("historico");
+            }}
+          />
+        )}
+
+        {secao === "duplicatas" && (
+          <DuplicatasDoCatalogo
+            pares={pares}
+            indice={indiceDeLigacoes}
+            secretariasPorId={secretariasPorId}
+            aoAbrir={abrirDeUmaVisao}
+            aoFundir={registrarFusao}
+          />
+        )}
+
+        {secao === "historico" && (
+          <HistoricoDoCatalogo
+            itens={itensDoHistorico}
+            filtro={filtroHistorico}
+            aoMudarFiltro={setFiltroHistorico}
+            aoAbrir={abrirDeUmaVisao}
+            aoDesfazer={async () => {
+              await recarregarRelacoes();
+            }}
+          />
+        )}
+
+        {secao === "tipos" && (
+          <>
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
@@ -459,76 +695,6 @@ export default function CatalogoEntidadesPanel() {
           </div>
         )}
 
-        {ultimaFusao && (
-          <div
-            className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2"
-            data-testid="catalogo-fusao-feita"
-          >
-            <span className="text-xs text-amber-950">
-              <span className="font-bold">Fusão feita.</span> "{ultimaFusao.registro.nome}" agora é um nome de "{ultimaFusao.fica.nome}".
-            </span>
-            <button
-              type="button"
-              disabled={ocupado}
-              onClick={() => void desfazerUltimaFusao()}
-              data-testid="catalogo-desfazer-ultima-fusao"
-              className="text-[11px] font-bold text-amber-950 underline cursor-pointer disabled:opacity-50"
-            >
-              Desfazer
-            </button>
-            <button
-              type="button"
-              aria-label="Fechar aviso"
-              onClick={() => setUltimaFusao(null)}
-              className="ml-auto text-amber-900 hover:text-amber-950 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {mensagemFusao && (
-          <p
-            className={`text-xs rounded-lg border px-3 py-2 ${
-              mensagemFusao.tom === "ok"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-rose-200 bg-rose-50 text-rose-800"
-            }`}
-            role={mensagemFusao.tom === "erro" ? "alert" : "status"}
-            data-testid="catalogo-fusao-mensagem"
-          >
-            {mensagemFusao.texto}{" "}
-            <button type="button" onClick={() => setMensagemFusao(null)} className="font-bold underline cursor-pointer">
-              Fechar
-            </button>
-          </p>
-        )}
-
-        {erro && !escolhidas.length && (
-          <p className="text-xs rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2" role="alert">
-            {erro}{" "}
-            <button type="button" onClick={limparErro} className="font-bold underline cursor-pointer">
-              Fechar
-            </button>
-          </p>
-        )}
-
-        {tiposComFalha.length > 0 && (
-          <p className="text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2">
-            Alguns tipos não puderam ser carregados agora. Tente atualizar daqui a pouco.
-          </p>
-        )}
-
-        {!carregando && total === 0 && (
-          <p
-            className="text-sm rounded-xl border border-dashed border-slate-300 bg-white text-slate-600 px-4 py-6"
-            data-testid="catalogo-vazio-geral"
-          >
-            O catálogo ainda está vazio. Ele é preenchido a cada procedimento analisado: use o botão de análise na aba
-            Grafo e as entidades aparecem aqui.
-          </p>
-        )}
-
         {!carregando && total > 0 && linhasTodas.length === 0 && (
           <p className="text-sm text-slate-500" data-testid="catalogo-vazio-tipo">
             {buscaGlobal || filtrosLigados > 0 || busca.trim()
@@ -595,6 +761,8 @@ export default function CatalogoEntidadesPanel() {
             </button>
           </div>
         )}
+          </>
+        )}
       </section>
 
       {refAberta && (
@@ -614,19 +782,28 @@ export default function CatalogoEntidadesPanel() {
               aoAbrir={abrirPorLigacao}
               aoVoltar={() => setHistorico((h) => voltarNoHistorico(h))}
               aoFechar={() => setHistorico([])}
+              linkPermanente={
+                organizacaoId
+                  ? montarLinkDeEntidade({
+                      organizacaoId,
+                      tipo: entidadeAberta.tipo as KnowledgeEntityType,
+                      id: entidadeAberta.id,
+                    })
+                  : undefined
+              }
               aoIrParaTipo={(tipo) => {
+                setSecao("tipos");
                 setTipoAtivo(tipo);
                 if (busca.trim()) setBuscaEmTodos(false);
                 setHistorico([]);
               }}
-              aoFundir={(resultado) => {
-                setMensagemFusao(null);
-                setUltimaFusao({ registro: resultado.duplicado, fica: resultado.fica });
-                setHistorico(comecarHistorico({ tipo: resultado.fica.tipo, id: resultado.fica.id }));
-                void recarregarRelacoes();
-              }}
+              aoFundir={registrarFusao}
               aoDesfazer={() => void recarregarRelacoes()}
             />
+          ) : carregando ? (
+            <p className="text-sm text-slate-600" data-testid="detalhe-carregando">
+              Carregando…
+            </p>
           ) : (
             <div className="space-y-3" data-testid="detalhe-indisponivel">
               <button
