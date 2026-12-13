@@ -3,6 +3,7 @@ import { Search, Undo2 } from "lucide-react";
 import { useCatalogo } from "../../contexts/CatalogoContext";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
 import type { RefDeNavegacao } from "../../utils/explorarCatalogo";
+import { fraseDoDesfazerSobreDefinicao } from "../../utils/definicaoNaFusao";
 import {
   filtrarHistorico,
   ROTULO_DO_EVENTO,
@@ -55,7 +56,7 @@ export default function HistoricoDoCatalogo({ itens, filtro, aoMudarFiltro, aoAb
       setMensagem({ tom: "erro", texto: resultado.motivo });
       return;
     }
-    setMensagem({ tom: "ok", texto: `Fusão desfeita: "${resultado.restaurado.nome}" voltou a existir separada.` });
+    setMensagem({ tom: "ok", texto: `Fusão desfeita: "${resultado.restaurado.nome}" voltou a existir separada.${fraseDoDesfazerSobreDefinicao(resultado.definicao)}` });
     await aoDesfazer(resultado.restaurado.nome);
   };
 

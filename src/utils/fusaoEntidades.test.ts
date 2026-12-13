@@ -170,12 +170,15 @@ check("candidatos: só o mesmo tipo e o que a pessoa pode fundir", () => {
   assert.deepEqual(nomes, ["Admc Web"]);
 });
 
-check("avisos: restritos alargam visibilidade, validações diferentes, definição que não é aproveitada", () => {
+check("avisos: restritos alargam visibilidade, validações diferentes; definição só avisa quando não dá para escolher", () => {
   const a = ent("risco", "Atraso", { secretarias: ["sec-1"], validada: true });
   const b = ent("risco", "Demora", { secretarias: ["sec-2"] });
   const avisos = avisosDaFusao(a, b);
-  assert.equal(avisos.length, 3);
+  assert.equal(avisos.length, 2, "as duas têm definição diferente: a tela deixa escolher, sem aviso de descarte");
   assert.match(avisos[0], /secretarias das duas/);
+  const semDefinicao = avisosDaFusao({ ...a, definicao: "" }, b);
+  assert.equal(semDefinicao.length, 3);
+  assert.match(semDefinicao[2], /não é aproveitada/);
 });
 
 console.log("\n== Fusão de entidades: o que muda nas duas ==");

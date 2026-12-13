@@ -1,4 +1,5 @@
 import type {
+  DefinicaoAnteriorDaFusao,
   EntidadeCatalogo,
   FusaoDaEntidade,
   PassoFusaoRelacao,
@@ -11,6 +12,13 @@ import {
   podeAdministrarCatalogo,
   tipoCatalogoRestrito,
 } from "./catalogoEntidades.js";
+import {
+  planejarDefinicaoDaFusao,
+  planejarRestauracaoDaDefinicao,
+  precisaEscolherDefinicao,
+  type EscolhaDeDefinicao,
+  type SituacaoDaDefinicaoNoDesfazer,
+} from "./definicaoNaFusao.js";
 import { normalizeEntityStem, normalizePlainText } from "./entityNormalization.js";
 import { chaveRef, fundirRelacao } from "./relacoesCatalogo.js";
 
@@ -127,7 +135,7 @@ export function avisosDaFusao(fica: EntidadeCatalogo, duplicado: EntidadeCatalog
       `"${fica.nome}" está ${rotuloStatus(a)} e "${duplicado.nome}" está ${rotuloStatus(b)}. A que fica mantém a própria situação.`
     );
   }
-  if ((duplicado.definicao || "").trim() && (duplicado.definicao || "").trim() !== (fica.definicao || "").trim()) {
+  if ((duplicado.definicao || "").trim() && !precisaEscolherDefinicao(fica, duplicado) && (duplicado.definicao || "").trim() !== (fica.definicao || "").trim()) {
     avisos.push("A definição da outra entidade não é aproveitada. Ela fica guardada caso a fusão seja desfeita.");
   }
   return avisos;
@@ -147,21 +155,28 @@ export interface PlanoFusaoEntidades {
     FusaoDaEntidade,
     "sinonimos_adicionados" | "sinonimos_normalizados_adicionados" | "popis_adicionados" | "secretarias_adicionadas"
   >;
+  /** Só quando a fusão mudou a definição de quem fica. */
+  definicaoAnterior: DefinicaoAnteriorDaFusao | null;
 }
 
 export type ResultadoPlanoFusaoEntidades = PlanoFusaoEntidades | { ok: false; motivo: string };
 
 /**
  * O nome do duplicado e os sinônimos dele viram sinônimos do que fica; POPIs e secretarias se somam.
- * O que fica mantém nome, definição e validação. Recusa quando passaria dos limites dos documentos
+ * O que fica mantém nome, definição e validação, a menos que a pessoa escolha outra definição (aí a
+ * validação volta para "a validar"; ver `definicaoNaFusao`). Recusa quando passaria dos limites dos documentos
  * (nada é cortado em silêncio, senão a IA recriaria o duplicado).
  */
 export function planejarFusaoEntidades(
   fica: EntidadeCatalogo,
   duplicado: EntidadeCatalogo,
   quem: { uid: string; nome: string },
-  agoraIso: string
+  agoraIso: string,
+  escolhaDeDefinicao?: EscolhaDeDefinicao | null
 ): ResultadoPlanoFusaoEntidades {
+  const definicao = planejarDefinicaoDaFusao(fica, duplicado, escolhaDeDefinicao, quem, agoraIso);
+  if (definicao.ok === false) return definicao;
+
   const nomeFica = normalizePlainText(fica.nome);
   const conhecidos = new Set<string>([nomeFica, ...(fica.sinonimos || []).map(normalizePlainText)]);
   const sinonimosAdicionados: string[] = [];
@@ -215,6 +230,7 @@ export function planejarFusaoEntidades(
     atualizado_por: quem.uid,
   };
   if (fica.possivel_duplicata_de?.id === duplicado.id) camposDoQueFica.possivel_duplicata_de = null;
+  Object.assign(camposDoQueFica, definicao.campos);
 
   return {
     ok: true,
@@ -231,6 +247,7 @@ export function planejarFusaoEntidades(
       popis_adicionados: popisAdicionados,
       secretarias_adicionadas: secretariasAdicionadas,
     },
+    definicaoAnterior: definicao.anterior,
   };
 }
 
@@ -410,6 +427,7 @@ export function montarRegistroDaFusao(
     fica: pontaDe(fica),
     ...entidades.adicionados,
     relacoes: relacoes.passos,
+    ...(entidades.definicaoAnterior ? { definicao_anterior: entidades.definicaoAnterior } : {}),
   };
 }
 
@@ -432,6 +450,7 @@ export function planejarFusao(entrada: {
   existentes: RelacaoCatalogo[];
   quem: { uid: string; nome: string };
   agoraIso: string;
+  definicao?: EscolhaDeDefinicao | null;
 }): PlanoDaFusao {
   const { fica, duplicado, quem, agoraIso } = entrada;
   const ativasDoDuplicado = entrada.relacoesDoDuplicado.filter(
@@ -443,7 +462,7 @@ export function planejarFusao(entrada: {
       motivo: `Esta entidade tem ${ativasDoDuplicado.length} ligações. Para a fusão ser feita de uma vez só, o limite é ${MAX_RELACOES_NA_FUSAO}.`,
     };
   }
-  const entidades = planejarFusaoEntidades(fica, duplicado, quem, agoraIso);
+  const entidades = planejarFusaoEntidades(fica, duplicado, quem, agoraIso, entrada.definicao);
   if (entidades.ok === false) return entidades;
   const relacoes = planejarFusaoRelacoes({
     fica,
@@ -505,7 +524,13 @@ export interface OpcoesDesfazer {
 }
 
 export type PlanoDesfazerEntidades =
-  | { ok: true; camposDoQueFica: Record<string, unknown>; camposDoRegistro: Record<string, unknown> }
+  | {
+      ok: true;
+      camposDoQueFica: Record<string, unknown>;
+      camposDoRegistro: Record<string, unknown>;
+      /** O que o Desfazer fez com a definição: devolveu, deixou como está (foi editada depois) ou nada a fazer. */
+      definicao: SituacaoDaDefinicaoNoDesfazer;
+    }
   | { ok: false; motivo: string };
 
 /** Tira do que ficou exatamente o que a fusão trouxe e devolve o duplicado à vida. */
@@ -533,6 +558,9 @@ export function planejarDesfazerEntidades(
     atualizado_por: quem.uid,
   };
 
+  const definicao = planejarRestauracaoDaDefinicao(fica, fusao.definicao_anterior, registro.id);
+  Object.assign(campos, definicao.campos);
+
   if (opcoes.admin && fusao.secretarias_adicionadas.length > 0) {
     const aindaUsadas = new Set<string>();
     if (opcoes.secretariaDoPopi) {
@@ -549,6 +577,7 @@ export function planejarDesfazerEntidades(
   return {
     ok: true,
     camposDoQueFica: campos,
+    definicao: definicao.situacao,
     camposDoRegistro: {
       status_registro: "ativo",
       mesclado_em: null,

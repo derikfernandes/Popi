@@ -14,6 +14,7 @@ import {
 import type { ResultadoDesfazer, ResultadoFusao, ResultadoPrevia } from "../firebaseFusaoCore";
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo } from "../types/catalogo";
 import { candidatosParaFundir, podeDesfazerFusao } from "../utils/fusaoEntidades";
+import type { EscolhaDeDefinicao } from "../utils/definicaoNaFusao";
 import { KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../types/intelligence";
 import {
   emptyCatalogoPorTipo,
@@ -39,8 +40,8 @@ interface CatalogoContextValue {
   descartarDuplicata: (entidade: EntidadeCatalogo) => Promise<boolean>;
   /** Entidades do mesmo tipo com que esta pode ser fundida por quem está logado. */
   candidatosParaFundir: (entidade: EntidadeCatalogo) => EntidadeCatalogo[];
-  previaFusao: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => Promise<ResultadoPrevia>;
-  fundir: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => Promise<ResultadoFusao>;
+  previaFusao: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, definicao?: EscolhaDeDefinicao | null) => Promise<ResultadoPrevia>;
+  fundir: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, definicao?: EscolhaDeDefinicao | null) => Promise<ResultadoFusao>;
   /** Registros fundidos nesta entidade que a pessoa ainda pode desfazer. */
   fusoesQuePodeDesfazer: (fica: EntidadeCatalogo) => EntidadeCatalogo[];
   desfazerFusao: (registro: EntidadeCatalogo) => Promise<ResultadoDesfazer>;
@@ -196,7 +197,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   );
 
   const pedidoDeFusao = useCallback(
-    (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => ({
+    (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, definicao?: EscolhaDeDefinicao | null) => ({
       organizacaoId: organizacaoId || "",
       perfil: userProfile,
       membro: membroAtivo,
@@ -204,21 +205,23 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       ficaId: fica.id,
       duplicadoId: duplicado.id,
       quem,
+      definicao: definicao ?? null,
     }),
     [organizacaoId, userProfile, membroAtivo, quem]
   );
 
   const previaFusao = useCallback(
-    (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) => previaFusaoNoCatalogo(pedidoDeFusao(fica, duplicado)),
+    (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, definicao?: EscolhaDeDefinicao | null) =>
+      previaFusaoNoCatalogo(pedidoDeFusao(fica, duplicado, definicao)),
     [pedidoDeFusao]
   );
 
   const fundir = useCallback(
-    async (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo): Promise<ResultadoFusao> => {
+    async (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, definicao?: EscolhaDeDefinicao | null): Promise<ResultadoFusao> => {
       setOcupado(true);
       setErro(null);
       try {
-        const resultado = await fundirEntidadesNoCatalogo(pedidoDeFusao(fica, duplicado));
+        const resultado = await fundirEntidadesNoCatalogo(pedidoDeFusao(fica, duplicado, definicao));
         if (resultado.ok) await recarregar({ silencioso: true });
         return resultado;
       } catch (err) {

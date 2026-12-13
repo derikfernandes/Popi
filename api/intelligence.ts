@@ -14,6 +14,7 @@ import {
   type PopiIntelligenceDoc,
 } from "../src/types/intelligence.js";
 import { coerceDiagnosticCategory, registerDiagnosticsRoute } from "./intelligenceDiagnostics.js";
+import { registerJuntarDefinicoesRoute } from "./juntarDefinicoes.js";
 import { OrgMixError, requireSingleOrganizacaoId, withOrganizacaoId } from "./orgGuard.js";
 import { MARCADOR_CATALOGO, aplicarCatalogoAoPrompt, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
 import { decidirReuso, type ContextoCatalogoIA } from "../src/utils/catalogoContexto.js";
@@ -749,6 +750,7 @@ export function registerIntelligenceRoutes(
   deps: VertexIntelligenceDeps
 ): void {
   registerDiagnosticsRoute(app, { generateContentWithFallback: deps.generateContentWithFallback });
+  registerJuntarDefinicoesRoute(app, { generateContentWithFallback: deps.generateContentWithFallback });
 
   // 1. Extrai entidades e relacionamentos de UM procedimento real
   app.post("/api/intelligence/extract-popi", async (req, res) => {

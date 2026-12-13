@@ -17,6 +17,7 @@ import {
   type FiltroDoHistorico,
 } from "../../utils/visaoCatalogo";
 import { linkDoCatalogo, lerLinkDeEntidade, montarLinkDeEntidade } from "../../utils/linkEntidade";
+import { fraseDoDesfazerSobreDefinicao } from "../../utils/definicaoNaFusao";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
 import type { CatalogoPorTipo, EntidadeCatalogo } from "../../types/catalogo";
 import { contarPendentes } from "../../utils/catalogoEntidades";
@@ -228,7 +229,7 @@ export default function CatalogoEntidadesPanel() {
       return;
     }
     setUltimaFusao(null);
-    setMensagemFusao({ tom: "ok", texto: `Fusão desfeita: "${resultado.restaurado.nome}" voltou a existir separada.` });
+    setMensagemFusao({ tom: "ok", texto: `Fusão desfeita: "${resultado.restaurado.nome}" voltou a existir separada.${fraseDoDesfazerSobreDefinicao(resultado.definicao)}` });
     await recarregarRelacoes();
   };
 

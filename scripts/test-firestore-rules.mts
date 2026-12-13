@@ -1990,6 +1990,191 @@ async function main() {
     if ((await lerEnt("sistema", "fus9x-dup")).status_registro !== "ativo") throw new Error("não pode ter gravado nada");
   });
 
+  console.log("\n== Fusão de entidades: definição escolhida e Desfazer que devolve a validação ==");
+
+  const validadaDef = (uid: string) => ({
+    status: "validada",
+    validado_por_uid: uid,
+    validado_por_nome: uid,
+    validado_em: now,
+    observacao: null,
+    origem: "humano",
+  });
+  const pendenteDef = { status: "pendente", validado_por_uid: null, validado_por_nome: null, validado_em: null, observacao: null, origem: null };
+  const escolhaTexto = { modo: "texto", texto: "Definição final juntando as duas.", origem: "humano" } as const;
+  const semearPar = async (prefixo: string, tipo = "sistema", secs = ["cs-1"], orgId = "org-cat") => {
+    await semearEnt(tipo, `${prefixo}-fica`, secs, { definicao: "Definição de quem fica.", definicao_origem: "humano", validacao: validadaDef("cat-admin") }, orgId);
+    await semearEnt(tipo, `${prefixo}-dup`, secs, { definicao: "Definição da outra." , definicao_origem: "ia" }, orgId);
+  };
+
+  await semearPar("def1");
+  await check("DEF01 usuário comum funde escolhendo a definição: texto novo e 'a validar' no mesmo lote; registro guarda a validação de antes", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), { ...pedidoFusao("cat-u1", "sistema", "def1-fica", "def1-dup"), definicao: escolhaTexto });
+    if (!r.ok) throw new Error(`fusão recusada: ${motivoDe(r)}`);
+    const fica = await lerEnt("sistema", "def1-fica");
+    const dup = await lerEnt("sistema", "def1-dup");
+    if (fica.definicao !== escolhaTexto.texto || fica.validacao.status !== "pendente") throw new Error("definição ou validação erradas");
+    const ant = dup.fusao?.definicao_anterior;
+    if (!ant || ant.definicao !== "Definição de quem fica." || ant.validacao.validado_por_uid !== "cat-admin" || ant.definicao_depois !== escolhaTexto.texto) {
+      throw new Error("registro sem a definição e a validação de antes");
+    }
+  });
+  await check("DEF02 usuário comum (que não foi quem validou) desfaz: definição e validação de antes voltam exatamente", async () => {
+    const d = await desfazerFusaoNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "x", "def1-dup"));
+    if (!d.ok) throw new Error(`desfazer recusado: ${motivoDe(d)}`);
+    if (d.definicao !== "restaurada") throw new Error("devia informar definição restaurada");
+    const fica = await lerEnt("sistema", "def1-fica");
+    if (fica.definicao !== "Definição de quem fica." || fica.definicao_origem !== "humano") throw new Error("definição não voltou");
+    if (JSON.stringify(fica.validacao) !== JSON.stringify(validadaDef("cat-admin"))) throw new Error("validação não voltou igual");
+    if ((await lerEnt("sistema", "def1-dup")).status_registro !== "ativo") throw new Error("duplicado não voltou");
+  });
+
+  await semearPar("def2");
+  await check("DEF03 outras escolhas: 'usar a da outra' e 'manter' (esta não mexe na validação); admin funde e desfaz", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-admin"), { ...pedidoFusao("cat-admin", "sistema", "def2-fica", "def2-dup"), definicao: { modo: "outra" } });
+    if (!r.ok) throw new Error(motivoDe(r));
+    const fica = await lerEnt("sistema", "def2-fica");
+    if (fica.definicao !== "Definição da outra." || fica.definicao_origem !== "ia" || fica.validacao.status !== "pendente") throw new Error("usar a da outra falhou");
+    const d = await desfazerFusaoNoBanco(bdDe("cat-admin"), pedidoFusao("cat-admin", "sistema", "x", "def2-dup"));
+    if (!d.ok) throw new Error(motivoDe(d));
+    if ((await lerEnt("sistema", "def2-fica")).validacao.validado_por_uid !== "cat-admin") throw new Error("admin: validação não voltou");
+    const m = await fundirEntidadesNoBanco(bdDe("cat-u1"), { ...pedidoFusao("cat-u1", "sistema", "def2-fica", "def2-dup"), definicao: { modo: "manter" } });
+    if (!m.ok) throw new Error(motivoDe(m));
+    const f2 = await lerEnt("sistema", "def2-fica");
+    if (f2.definicao !== "Definição de quem fica." || f2.validacao.status !== "validada") throw new Error("manter não pode mexer em nada");
+    if ((await lerEnt("sistema", "def2-dup")).fusao?.definicao_anterior) throw new Error("manter não guarda definição anterior");
+    const d2 = await desfazerFusaoNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "x", "def2-dup"));
+    if (!d2.ok || d2.definicao !== "nenhuma") throw new Error("desfazer de fusão sem mudança de definição");
+  });
+
+  await semearPar("def3");
+  await check("DEF04 definição editada depois da fusão é mantida pelo Desfazer (e fica 'a validar')", async () => {
+    const r = await fundirEntidadesNoBanco(bdDe("cat-u1"), { ...pedidoFusao("cat-u1", "sistema", "def3-fica", "def3-dup"), definicao: escolhaTexto });
+    if (!r.ok) throw new Error(motivoDe(r));
+    await assertSucceeds(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "def3-fica")), { definicao: "Editada depois.", definicao_origem: "humano", atualizado_em: now, atualizado_por: "cat-u1" }));
+    const d = await desfazerFusaoNoBanco(bdDe("cat-u1"), pedidoFusao("cat-u1", "sistema", "x", "def3-dup"));
+    if (!d.ok || d.definicao !== "mantida") throw new Error("devia manter a edição");
+    const fica = await lerEnt("sistema", "def3-fica");
+    if (fica.definicao !== "Editada depois." || fica.validacao.status !== "pendente") throw new Error("edição perdida ou validação indevida");
+  });
+
+  await semearPar("def4");
+  await semearPar("def4b");
+  await semearPar("def4c", "sistema", ["cs-1", "cs-2"]);
+  const fusaoDef4 = await fundirEntidadesNoBanco(bdDe("cat-u1"), { ...pedidoFusao("cat-u1", "sistema", "def4-fica", "def4-dup"), definicao: escolhaTexto });
+  if (!fusaoDef4.ok) throw new Error(`preparo DEF: ${motivoDe(fusaoDef4)}`);
+  const desfazerNaMao = (uid: string, ficaId: string, dupId: string, ficaCampos: Record<string, unknown>, orgId = "org-cat") => {
+    const bd = catDb(uid);
+    const lote = writeBatch(bd);
+    lote.update(doc(bd, caminho(orgId, "sistema", ficaId)), { atualizado_em: now, atualizado_por: uid, ...ficaCampos });
+    lote.update(doc(bd, caminho(orgId, "sistema", dupId)), { status_registro: "ativo", mesclado_em: null, fusao: null, atualizado_em: now, atualizado_por: uid });
+    return lote.commit();
+  };
+  await check("DEF05 negativos: não dá para restaurar validação diferente da guardada, sem desfazer a fusão, ou apontando outro registro", async () => {
+    const guardada = validadaDef("cat-admin");
+    const outra = { ...validadaDef("cat-admin"), validado_por_nome: "Outro nome" };
+    const outroUid = validadaDef("cat-u2");
+    // diferente da guardada (nome, outra pessoa, observação)
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: outra, desfeita_fusao_id: "def4-dup" }));
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: outroUid, desfeita_fusao_id: "def4-dup" }));
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: { ...guardada, observacao: "x" }, desfeita_fusao_id: "def4-dup" }));
+    // validada de outra pessoa sem ponteiro (o que já era proibido continua proibido)
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: guardada }));
+    // restaurar sozinho, sem desfazer a fusão (o registro continua 'mesclado')
+    await assertFails(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "def4-fica")), { validacao: guardada, desfeita_fusao_id: "def4-dup", atualizado_em: now }));
+    await assertFails(updateDoc(doc(catDb("cat-admin"), caminho("org-cat", "sistema", "def4-fica")), { validacao: validadaDef("cat-u2"), desfeita_fusao_id: "def4-dup", atualizado_em: now }));
+    // ponteiro para um registro que não é desta fusão / que não existe / que é a própria entidade
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: guardada, desfeita_fusao_id: "def4b-dup" }));
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: guardada, desfeita_fusao_id: "nao-existe" }));
+    await assertFails(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: guardada, desfeita_fusao_id: "def4-fica" }));
+    if ((await lerEnt("sistema", "def4-dup")).status_registro !== "mesclado") throw new Error("nada disso pode ter gravado");
+    if ((await lerEnt("sistema", "def4-fica")).validacao.status !== "pendente") throw new Error("validação não pode ter mudado");
+  });
+  await check("DEF06 positivo de controle: o mesmo lote, com a validação exata guardada e o ponteiro certo, passa", async () => {
+    await assertSucceeds(desfazerNaMao("cat-u1", "def4-fica", "def4-dup", { validacao: validadaDef("cat-admin"), desfeita_fusao_id: "def4-dup" }));
+    if ((await lerEnt("sistema", "def4-fica")).validacao.validado_por_uid !== "cat-admin") throw new Error("validação não voltou");
+  });
+  await check("DEF07 depois de desfeita, a mesma validação não volta a ser aceita por 'ponteiro velho'", async () => {
+    await assertSucceeds(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "def4-fica")), { validacao: pendenteDef, atualizado_em: now }));
+    await assertFails(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "def4-fica")), { validacao: validadaDef("cat-admin"), atualizado_em: now }));
+    await assertFails(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "def4-fica")), { validacao: validadaDef("cat-admin"), desfeita_fusao_id: "def4-dup", atualizado_em: now }));
+    await assertFails(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "sistema", "def4-fica")), { validacao: { ...validadaDef("cat-admin"), validado_por_nome: "Z" }, desfeita_fusao_id: "def4-dup", atualizado_em: now }));
+    await assertFails(updateDoc(doc(catDb("cat-admin"), caminho("org-cat", "sistema", "def4-fica")), { validacao: validadaDef("cat-u1"), desfeita_fusao_id: "def4-dup", atualizado_em: now }));
+  });
+
+  await semearPar("def8");
+  await semearPar("def8b", "sistema", ["cs-1", "cs-2"]);
+  const fusaoDef8 = await fundirEntidadesNoBanco(bdDe("cat-admin"), { ...pedidoFusao("cat-admin", "sistema", "def8-fica", "def8-dup"), definicao: escolhaTexto });
+  if (!fusaoDef8.ok) throw new Error(`preparo DEF8: ${motivoDe(fusaoDef8)}`);
+  await check("DEF08 sem permissão: outra secretaria, outra organização e visitante não restauram nada", async () => {
+    const guardada = validadaDef("cat-admin");
+    await assertFails(desfazerNaMao("cat-u2", "def8-fica", "def8-dup", { validacao: guardada, desfeita_fusao_id: "def8-dup" }));
+    await assertFails(desfazerNaMao("cat-ext", "def8-fica", "def8-dup", { validacao: guardada, desfeita_fusao_id: "def8-dup" }));
+    const visitante = env.unauthenticatedContext().firestore();
+    const lote = writeBatch(visitante);
+    lote.update(doc(visitante, caminho("org-cat", "sistema", "def8-fica")), { validacao: guardada, desfeita_fusao_id: "def8-dup" });
+    lote.update(doc(visitante, caminho("org-cat", "sistema", "def8-dup")), { status_registro: "ativo", mesclado_em: null, fusao: null });
+    await assertFails(lote.commit());
+    const d = await desfazerFusaoNoBanco(bdDe("cat-u2"), pedidoFusao("cat-u2", "sistema", "x", "def8-dup"));
+    if (d.ok) throw new Error("usuário de outra secretaria não pode desfazer pelo app");
+    const e = await desfazerFusaoNoBanco(bdDe("cat-ext"), pedidoFusao("cat-ext", "sistema", "x", "def8-dup"));
+    if (e.ok) throw new Error("usuário de outra organização não pode desfazer pelo app");
+    if ((await lerEnt("sistema", "def8-dup")).status_registro !== "mesclado") throw new Error("nada pode ter sido gravado");
+  });
+  await check("DEF09 outra organização: ponteiro para registro de outra organização não vale, nem com o mesmo id", async () => {
+    await semearEnt("sistema", "def9-fica", ["cs-9"], { validacao: validadaDef("cat-ext") }, "org-cat2");
+    // 'def8-dup' só existe (como mesclado) na org-cat; a regra monta o caminho com a organização da própria entidade
+    await assertFails(updateDoc(doc(catDb("cat-ext"), caminho("org-cat2", "sistema", "def9-fica")), {
+      validacao: { ...validadaDef("cat-admin") },
+      desfeita_fusao_id: "def8-dup",
+      atualizado_em: now,
+    }));
+    await semearEnt("sistema", "def9-fica", ["cs-9"], { validacao: validadaDef("cat-admin") }, "org-cat2");
+    await assertFails(updateDoc(doc(catDb("cat-ext"), caminho("org-cat2", "sistema", "def9-fica")), { validacao: pendenteDef, desfeita_fusao_id: "def8-dup", atualizado_em: now }).then(() =>
+      updateDoc(doc(catDb("cat-ext"), caminho("org-cat", "sistema", "def8-fica")), { validacao: validadaDef("cat-admin"), desfeita_fusao_id: "def8-dup", atualizado_em: now })
+    ));
+  });
+  await check("DEF10 registro de fusão forjado: a validação 'anterior' tem de ser a que quem fica tem de verdade", async () => {
+    await semearPar("def10");
+    await semearPar("def10b");
+    const dupNome = (await lerEnt("sistema", "def10-dup")).nome;
+    const montar = (uid: string, ficaId: string, dupId: string, validacaoAnterior: unknown) => {
+      const bd = catDb(uid);
+      const lote = writeBatch(bd);
+      lote.update(doc(bd, caminho("org-cat", "sistema", ficaId)), {
+        sinonimos: [dupNome],
+        sinonimos_normalizados: [dupId],
+        definicao: "Texto final.",
+        definicao_origem: "humano",
+        validacao: pendenteDef,
+        atualizado_em: now,
+        atualizado_por: uid,
+      });
+      lote.update(doc(bd, caminho("org-cat", "sistema", dupId)), {
+        status_registro: "mesclado",
+        mesclado_em: { tipo: "sistema", id: ficaId },
+        fusao: {
+          fica: { tipo: "sistema", id: ficaId, nome: ficaId.toUpperCase() },
+          relacoes: [],
+          definicao_anterior: { definicao: "Definição de quem fica.", definicao_origem: "humano", validacao: validacaoAnterior, definicao_depois: "Texto final." },
+        },
+        atualizado_em: now,
+        atualizado_por: uid,
+      });
+      return lote.commit();
+    };
+    // usuário comum e admin: validação 'anterior' inventada (validada por outra pessoa) é recusada
+    await assertFails(montar("cat-u1", "def10-fica", "def10-dup", validadaDef("cat-u2")));
+    await assertFails(montar("cat-admin", "def10-fica", "def10-dup", validadaDef("cat-u2")));
+    await assertFails(montar("cat-u1", "def10-fica", "def10-dup", pendenteDef));
+    await assertFails(montar("cat-u1", "def10-fica", "def10-dup", { ...validadaDef("cat-admin"), observacao: "inventada" }));
+    // controle positivo: com a validação verdadeira, o mesmo lote passa (e o registro guarda exatamente ela)
+    await assertSucceeds(montar("cat-u1", "def10-fica", "def10-dup", validadaDef("cat-admin")));
+    if (JSON.stringify((await lerEnt("sistema", "def10-dup")).fusao.definicao_anterior.validacao) !== JSON.stringify(validadaDef("cat-admin"))) {
+      throw new Error("registro com validação diferente");
+    }
+  });
+
   await env.cleanup();
 
   console.log(`\nResultado: ${passed} ok, ${failed} falha(s)`);

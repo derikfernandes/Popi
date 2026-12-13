@@ -164,6 +164,17 @@ service cloud.firestore {
               ])
               && request.resource.data.secretaria_ids.hasAll(resource.data.secretaria_ids)
               && secs.hasAll(request.resource.data.secretaria_ids.removeAll(resource.data.secretaria_ids)))
+          || (tipo != 'procedimento'
+              && naEntidade
+              && resource.data.status_registro == 'ativo'
+              && alteradas.hasOnly([
+                'popi_ids', 'total_popis', 'secretaria_ids', 'ultimo_uso_em',
+                'sinonimos', 'sinonimos_normalizados', 'possivel_duplicata_de',
+                'definicao', 'definicao_origem', 'validacao', 'desfeita_fusao_id',
+                'atualizado_em', 'atualizado_por'
+              ])
+              && request.resource.data.secretaria_ids.hasAll(resource.data.secretaria_ids)
+              && secs.hasAll(request.resource.data.secretaria_ids.removeAll(resource.data.secretaria_ids)))
           || (tipo == 'procedimento'
               && naEntidade
               && alteradas.hasOnly([
@@ -227,11 +238,46 @@ service cloud.firestore {
           && secs.hasAll(getAfter(caminhoDestino).data.secretaria_ids);
     }
 
+    // Definição na fusão. Ao fundir escolhendo outra definição, quem fica volta para "a validar" e o
+    // registro da fusão guarda a validação que ela tinha. Duas regras amarram isso:
+    //  1. ao gravar esse registro, a validação guardada tem de ser exatamente a que quem fica tem agora
+    //     (ninguém inventa uma validação "anterior" para ser restaurada depois);
+    //  2. ao desfazer, a validação só volta (mesmo sendo de outra pessoa) quando é idêntica à guardada
+    //     no registro e o próprio lote desfaz essa fusão (o registro volta a "ativo").
+    function fusaoGuardaValidacaoFiel(orgId, tipo) {
+      let fusao = request.resource.data.get('fusao', null);
+      return fusao == null
+          || fusao == resource.data.get('fusao', null)
+          || fusao.get('definicao_anterior', null) == null
+          || get(caminhoEntidade(orgId, tipo, request.resource.data.mesclado_em.id)).data.validacao
+             == fusao.definicao_anterior.validacao;
+    }
+
+    function validacaoRestauradaPeloDesfazer(orgId, tipo, entId) {
+      let regId = request.resource.data.get('desfeita_fusao_id', null);
+      return tipo != 'procedimento'
+          && regId is string
+          && regId != entId
+          && isValidId(regId)
+          && restauraDoRegistro(caminhoEntidade(orgId, tipo, regId), entId);
+    }
+
+    function restauraDoRegistro(caminhoRegistro, entId) {
+      let antes = get(caminhoRegistro).data;
+      return antes.status_registro == 'mesclado'
+          && antes.mesclado_em.id == entId
+          && antes.fusao.definicao_anterior.validacao == request.resource.data.validacao
+          && getAfter(caminhoRegistro).data.status_registro == 'ativo';
+    }
+
     // Quem atualiza: admin (tudo), ou membro com acesso (validar/definir e registrar uso).
     function podeAtualizarEntidade(orgId, tipo, entId) {
       let alteradas = request.resource.data.diff(resource.data).affectedKeys();
       let validacaoMudou = request.resource.data.validacao != resource.data.validacao;
-      return (!validacaoMudou || validacaoEntidadeCoerente(request.resource.data, tipo))
+      return (!validacaoMudou
+              || validacaoEntidadeCoerente(request.resource.data, tipo)
+              || validacaoRestauradaPeloDesfazer(orgId, tipo, entId))
+          && fusaoGuardaValidacaoFiel(orgId, tipo)
         && (isGlobalAdmin()
             || (isMember(orgId)
                 && (member(orgId).role == 'admin'

@@ -117,3 +117,26 @@ export async function generateOrganizationalDiagnostics(params: {
     params.signal
   );
 }
+
+export interface JuntarDefinicoesResponse {
+  definicao: string;
+  model_used: string;
+}
+
+/** Sugestão da IA para juntar duas definições. Só manda tipo, nome e definição de cada lado. */
+export async function juntarDefinicoesComIA(params: {
+  tipo: string;
+  a: { organizacao_id: string; nome: string; definicao: string };
+  b: { organizacao_id: string; nome: string; definicao: string };
+  signal?: AbortSignal;
+}): Promise<JuntarDefinicoesResponse> {
+  const resposta = await postIntelligenceJson<JuntarDefinicoesResponse>(
+    "/api/intelligence/juntar-definicoes",
+    { tipo: params.tipo, a: params.a, b: params.b },
+    params.signal
+  );
+  const texto = typeof resposta?.definicao === "string" ? resposta.definicao.trim() : "";
+  if (!texto) throw new Error("A IA não devolveu um texto utilizável.");
+  if (texto.length > 1000) throw new Error("A IA devolveu um texto longo demais.");
+  return { ...resposta, definicao: texto };
+}

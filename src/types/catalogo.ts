@@ -44,6 +44,18 @@ export type PassoFusaoRelacao =
       mantida_pontas_antes?: { de: PontaDaFusao; para: PontaDaFusao };
     };
 
+/**
+ * Quando a fusão muda a definição de quem fica: como era antes (definição, origem e validação) e o
+ * texto que a fusão colocou. Serve para o Desfazer devolver tudo; se a definição foi editada depois da
+ * fusão (já não é `definicao_depois`), o Desfazer não passa por cima dessa edição.
+ */
+export interface DefinicaoAnteriorDaFusao {
+  definicao: string;
+  definicao_origem: "ia" | "humano" | "migracao" | null;
+  validacao: ValidacaoEntidade;
+  definicao_depois: string;
+}
+
 /** Registro de uma fusão, guardado no documento do duplicado. */
 export interface FusaoDaEntidade {
   versao: number;
@@ -58,6 +70,8 @@ export interface FusaoDaEntidade {
   popis_adicionados: string[];
   secretarias_adicionadas: string[];
   relacoes: PassoFusaoRelacao[];
+  /** Só quando a fusão mudou a definição de quem fica. Fusões antigas não têm. */
+  definicao_anterior?: DefinicaoAnteriorDaFusao | null;
 }
 
 export interface EntidadeCatalogo {
@@ -76,6 +90,11 @@ export interface EntidadeCatalogo {
   possivel_duplicata_de: { id: string; motivo: string; tipo?: TipoCatalogo; nome?: string } | null;
   /** Só em documento duplicado já fundido (`status_registro: "mesclado"`): como desfazer. */
   fusao?: FusaoDaEntidade | null;
+  /**
+   * Id do registro de fusão que acabou de ser desfeito e devolveu a validação desta entidade. As regras
+   * do banco só aceitam a validação de volta quando ela é a guardada nesse registro.
+   */
+  desfeita_fusao_id?: string | null;
   /** Quando o admin muda o tipo: a entidade antiga fica arquivada apontando para a nova. */
   reclassificado_para?: { tipo: TipoCatalogo; id: string } | null;
   reclassificado_de?: { tipo: TipoCatalogo; id: string } | null;
