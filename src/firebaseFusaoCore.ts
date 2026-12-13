@@ -12,6 +12,7 @@ import type { EntidadeCatalogo } from "./types/catalogo";
 import type { RelacaoCatalogo } from "./types/relacao";
 import type { MembroOrganizacao, UserProfile } from "./types";
 import { isGlobalAdmin, isOrgAdmin } from "./permissions";
+import { antesEDepoisDaDefinicao, type AntesEDepoisDaDefinicao, type EscolhaDeDefinicao, type SituacaoDaDefinicaoNoDesfazer } from "./utils/definicaoNaFusao";
 import {
   avisosDaFusao,
   planejarDesfazerEntidades,
@@ -44,6 +45,8 @@ export interface PedidoDeFusao extends AcessoDaFusao {
   ficaId: string;
   duplicadoId: string;
   quem: { uid: string; nome: string };
+  /** O que fazer com a definição quando as duas são diferentes. Sem isto, continua a de quem fica. */
+  definicao?: EscolhaDeDefinicao | null;
 }
 
 export interface PedidoDeDesfazer extends AcessoDaFusao {
@@ -63,6 +66,8 @@ export interface PreviaDaFusao {
   secretariasNovas: string[];
   relacoes: { repontadas: number; unidas: number; arquivadas: number; total: number };
   avisos: string[];
+  /** "As definições eram estas" / "Vão virar esta", com a escolha pedida. */
+  definicao: AntesEDepoisDaDefinicao;
 }
 
 export type ResultadoPrevia = { ok: true; previa: PreviaDaFusao } | { ok: false; motivo: string };
@@ -78,7 +83,7 @@ export type ResultadoFusao =
   | { ok: false; motivo: string };
 
 export type ResultadoDesfazer =
-  | { ok: true; fica: EntidadeCatalogo; restaurado: EntidadeCatalogo; relacoesAlteradas: number; relacoesIgnoradas: number }
+  | { ok: true; fica: EntidadeCatalogo; restaurado: EntidadeCatalogo; relacoesAlteradas: number; relacoesIgnoradas: number; definicao: SituacaoDaDefinicaoNoDesfazer }
   | { ok: false; motivo: string };
 
 const MENSAGEM_CONFLITO = "Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo.";
@@ -155,7 +160,12 @@ async function lerEntidade(
   return dados.organizacao_id === organizacaoId ? dados : null;
 }
 
-function montarPrevia(fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, plano: Extract<PlanoDaFusao, { ok: true }>): PreviaDaFusao {
+function montarPrevia(
+  fica: EntidadeCatalogo,
+  duplicado: EntidadeCatalogo,
+  plano: Extract<PlanoDaFusao, { ok: true }>,
+  escolha?: EscolhaDeDefinicao | null
+): PreviaDaFusao {
   return {
     fica,
     duplicado,
@@ -164,6 +174,7 @@ function montarPrevia(fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, plano
     secretariasNovas: plano.registro.secretarias_adicionadas,
     relacoes: { ...plano.resumo, total: plano.resumo.repontadas + plano.resumo.unidas + plano.resumo.arquivadas },
     avisos: avisosDaFusao(fica, duplicado),
+    definicao: antesEDepoisDaDefinicao(fica, duplicado, escolha),
   };
 }
 
@@ -206,9 +217,10 @@ export async function previaDaFusao(bd: Firestore, pedido: PedidoDeFusao): Promi
       existentes: leitura.candidatas,
       quem: pedido.quem,
       agoraIso: new Date().toISOString(),
+      definicao: pedido.definicao,
     });
     if (plano.ok === false) return { ok: false, motivo: plano.motivo };
-    return { ok: true, previa: montarPrevia(leitura.fica, leitura.duplicado, plano) };
+    return { ok: true, previa: montarPrevia(leitura.fica, leitura.duplicado, plano, pedido.definicao) };
   } catch (err) {
     return { ok: false, motivo: traduzirErro(err) };
   }
@@ -245,6 +257,7 @@ export async function fundirEntidadesNoBanco(bd: Firestore, pedido: PedidoDeFusa
         existentes: frescas,
         quem: pedido.quem,
         agoraIso: new Date().toISOString(),
+        definicao: pedido.definicao,
       });
       if (plano.ok === false) throw new ErroDeFusao(plano.motivo);
 
@@ -256,7 +269,7 @@ export async function fundirEntidadesNoBanco(bd: Firestore, pedido: PedidoDeFusa
         ok: true,
         fica: { ...fica, ...plano.camposDoQueFica } as EntidadeCatalogo,
         duplicado: { ...duplicado, ...plano.camposDoDuplicado } as EntidadeCatalogo,
-        previa: montarPrevia(fica, duplicado, plano),
+        previa: montarPrevia(fica, duplicado, plano, pedido.definicao),
         relacoesAlteradas: plano.relacoes.length,
       };
     });
@@ -311,6 +324,7 @@ export async function desfazerFusaoNoBanco(bd: Firestore, pedido: PedidoDeDesfaz
         restaurado: { ...registro, ...entidades.camposDoRegistro } as EntidadeCatalogo,
         relacoesAlteradas: relacoes.escritas.length,
         relacoesIgnoradas: relacoes.ignorados,
+        definicao: entidades.definicao,
       };
     });
   } catch (err) {
