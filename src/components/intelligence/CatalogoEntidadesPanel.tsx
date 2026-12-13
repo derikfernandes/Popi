@@ -1,14 +1,24 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { CheckCircle2, ListChecks, RefreshCw, Search, X } from "lucide-react";
+import { CheckCircle2, LayoutList, ListChecks, RefreshCw, Search, Table2, X } from "lucide-react";
 import { usePopiData } from "../../contexts/PopiDataContext";
 import { useCatalogo } from "../../contexts/CatalogoContext";
 import { usePopIntelligence } from "../../contexts/PopIntelligenceContext";
 import { STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
 import DetalheEntidadeCatalogo from "./DetalheEntidadeCatalogo";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
-import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade } from "../../types/catalogo";
+import type { CatalogoPorTipo, EntidadeCatalogo } from "../../types/catalogo";
 import { contarPendentes } from "../../utils/catalogoEntidades";
-import { normalizePlainText } from "../../utils/entityNormalization";
+import {
+  CONSULTA_PADRAO,
+  ORDENS,
+  consultarCatalogo,
+  contarFiltrosLigados,
+  contarPorTipo,
+  secretariasDoCatalogo,
+  type FiltroSituacao,
+  type LinhaDaConsulta,
+  type OrdemDaLista,
+} from "../../utils/consultaCatalogo";
 import {
   abrirNoHistorico,
   comecarHistorico,
@@ -20,9 +30,9 @@ import {
   type RefDeNavegacao,
 } from "../../utils/explorarCatalogo";
 
-type FiltroStatus = "todas" | "duplicata" | StatusValidacaoEntidade;
+const LIMITE_POR_PAGINA = 200;
 
-const FILTROS: Array<{ id: FiltroStatus; rotulo: string }> = [
+const FILTROS: Array<{ id: FiltroSituacao; rotulo: string }> = [
   { id: "todas", rotulo: "Todas" },
   { id: "pendente", rotulo: "A validar" },
   { id: "validada", rotulo: "Validadas" },
@@ -30,17 +40,14 @@ const FILTROS: Array<{ id: FiltroStatus; rotulo: string }> = [
   { id: "duplicata", rotulo: "Possíveis duplicatas" },
 ];
 
-/** O aviso some quando a entidade apontada já foi fundida, arquivada ou movida. */
-function duplicataAindaValeAviso(entidade: EntidadeCatalogo, catalogo: CatalogoPorTipo): boolean {
-  const alvo = entidade.possivel_duplicata_de;
-  if (!alvo) return false;
-  const doTipo = catalogo[(alvo.tipo || entidade.tipo) as KnowledgeEntityType] || [];
-  const encontrada = doTipo.find((e) => e.id === alvo.id);
-  return !encontrada || encontrada.status_registro === "ativo";
-}
-
 function textoDoTipo(tipo: KnowledgeEntityType): string {
   return tipo === "entrada_saida" ? "Entradas e saídas" : ENTITY_TYPE_META[tipo].pluralLabel;
+}
+
+function rotuloDoRegistro(e: EntidadeCatalogo): string {
+  if (e.status_registro === "mesclado") return "Fundida em outra";
+  if (e.status_registro === "arquivado") return e.reclassificado_para ? "Mudou de tipo" : "Arquivada";
+  return "";
 }
 
 function acharNoCatalogo(catalogo: CatalogoPorTipo, ref: RefDeNavegacao | null): EntidadeCatalogo | null {
@@ -56,7 +63,16 @@ export default function CatalogoEntidadesPanel() {
 
   const [tipoAtivo, setTipoAtivo] = useState<KnowledgeEntityType>("procedimento");
   const [busca, setBusca] = useState("");
-  const [filtro, setFiltro] = useState<FiltroStatus>("todas");
+  const [filtro, setFiltro] = useState<FiltroSituacao>("todas");
+  const [buscaEmTodos, setBuscaEmTodos] = useState(true);
+  const [secretariaFiltro, setSecretariaFiltro] = useState("");
+  const [semDefinicao, setSemDefinicao] = useState(false);
+  const [semRelacao, setSemRelacao] = useState(false);
+  const [semPopi, setSemPopi] = useState(false);
+  const [incluirInativas, setIncluirInativas] = useState(false);
+  const [ordem, setOrdem] = useState<OrdemDaLista>("nome");
+  const [visao, setVisao] = useState<"lista" | "tabela">("lista");
+  const [limite, setLimite] = useState(LIMITE_POR_PAGINA);
   const [modoLote, setModoLote] = useState(false);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
   const [historico, setHistorico] = useState<RefDeNavegacao[]>([]);
@@ -75,19 +91,42 @@ export default function CatalogoEntidadesPanel() {
   const refAnterior = historico.length > 1 ? historico[historico.length - 2] : null;
   const entidadeAnterior = acharNoCatalogo(catalogo, refAnterior);
 
-  const filtradas = useMemo(() => {
-    const termo = normalizePlainText(busca);
-    const lista = catalogo[tipoAtivo].filter(
-      (e) =>
-        e.status_registro === "ativo" &&
-        (filtro === "todas" ||
-          (filtro === "duplicata" ? duplicataAindaValeAviso(e, catalogo) : (e.validacao?.status || "pendente") === filtro))
-    );
-    if (!termo) return lista;
-    return lista.filter((e) =>
-      [e.nome, e.definicao, ...(e.sinonimos || [])].some((t) => normalizePlainText(t).includes(termo))
-    );
-  }, [catalogo, tipoAtivo, busca, filtro]);
+  const buscaGlobal = busca.trim() !== "" && buscaEmTodos;
+  const consulta = useMemo(
+    () => ({
+      ...CONSULTA_PADRAO,
+      tipos: buscaGlobal ? KNOWLEDGE_ENTITY_TYPES : [tipoAtivo],
+      agruparPorTipo: buscaGlobal,
+      busca,
+      situacao: filtro,
+      secretariaId: secretariaFiltro,
+      semDefinicao,
+      semRelacao,
+      semPopi,
+      incluirInativas,
+      ordem,
+    }),
+    [buscaGlobal, tipoAtivo, busca, filtro, secretariaFiltro, semDefinicao, semRelacao, semPopi, incluirInativas, ordem]
+  );
+  const linhasTodas = useMemo(
+    () => consultarCatalogo(catalogo, indiceDeLigacoes, consulta),
+    [catalogo, indiceDeLigacoes, consulta]
+  );
+  const linhas = useMemo(() => linhasTodas.slice(0, limite), [linhasTodas, limite]);
+  const contagemDaBusca = useMemo(() => (buscaGlobal ? contarPorTipo(linhasTodas) : null), [buscaGlobal, linhasTodas]);
+  const filtradas = useMemo(
+    () => linhasTodas.map((l) => l.entidade).filter((e) => e.status_registro === "ativo"),
+    [linhasTodas]
+  );
+  const filtrosLigados = contarFiltrosLigados(consulta);
+  const secretariasDoFiltro = useMemo(
+    () =>
+      secretariasDoCatalogo(catalogo)
+        .map((id) => ({ id, nome: secretariasPorId.get(id) || "" }))
+        .filter((s) => s.nome)
+        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+    [catalogo, secretariasPorId]
+  );
 
   const chave = (e: EntidadeCatalogo) => `${e.tipo}:${e.id}`;
   const validaveisNaLista = useMemo(
@@ -99,6 +138,17 @@ export default function CatalogoEntidadesPanel() {
     [filtradas, marcadas, podeValidar]
   );
   const algumaValidavel = useMemo(() => filtradas.some((e) => podeValidar(e)), [filtradas, podeValidar]);
+
+  const limparFiltros = () => {
+    setFiltro("todas");
+    setSecretariaFiltro("");
+    setSemDefinicao(false);
+    setSemRelacao(false);
+    setSemPopi(false);
+    setIncluirInativas(false);
+    setLimite(LIMITE_POR_PAGINA);
+    setMarcadas(new Set());
+  };
 
   const alternarMarca = (e: EntidadeCatalogo) =>
     setMarcadas((prev) => {
@@ -150,7 +200,8 @@ export default function CatalogoEntidadesPanel() {
           {KNOWLEDGE_ENTITY_TYPES.map((tipo) => {
             const lista = catalogo[tipo].filter((e) => e.status_registro === "ativo");
             const pendentes = contarPendentes(lista);
-            const ativo = tipo === tipoAtivo;
+            const ativo = tipo === tipoAtivo && !buscaGlobal;
+            const acharam = contagemDaBusca ? contagemDaBusca[tipo] || 0 : null;
             return (
               <li key={tipo} className="shrink-0">
                 <button
@@ -159,6 +210,8 @@ export default function CatalogoEntidadesPanel() {
                   title={ENTITY_TYPE_META[tipo].description}
                   onClick={() => {
                     setTipoAtivo(tipo);
+                    if (busca.trim()) setBuscaEmTodos(false);
+                    setLimite(LIMITE_POR_PAGINA);
                     setMarcadas(new Set());
                   }}
                   className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition ${
@@ -167,8 +220,8 @@ export default function CatalogoEntidadesPanel() {
                 >
                   <span>{textoDoTipo(tipo)}</span>
                   <span className={`font-mono text-[11px] ${ativo ? "text-slate-300" : "text-slate-500"}`}>
-                    {lista.length}
-                    {pendentes > 0 ? ` · ${pendentes} a validar` : ""}
+                    {acharam !== null ? `${acharam} ${acharam === 1 ? "encontrada" : "encontradas"}` : lista.length}
+                    {acharam === null && pendentes > 0 ? ` · ${pendentes} a validar` : ""}
                   </span>
                 </button>
               </li>
@@ -183,8 +236,14 @@ export default function CatalogoEntidadesPanel() {
       >
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-extrabold text-slate-900">{textoDoTipo(tipoAtivo)}</h2>
-            <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">{ENTITY_TYPE_META[tipoAtivo].description}</p>
+            <h2 className="text-base font-extrabold text-slate-900">
+              {buscaGlobal ? "Resultados em todos os tipos" : textoDoTipo(tipoAtivo)}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
+              {buscaGlobal
+                ? `${linhasTodas.length} ${linhasTodas.length === 1 ? "entidade encontrada" : "entidades encontradas"}, agrupadas por tipo.`
+                : ENTITY_TYPE_META[tipoAtivo].description}
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <div className="relative">
@@ -192,10 +251,14 @@ export default function CatalogoEntidadesPanel() {
               <input
                 type="search"
                 value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-                placeholder="Buscar pelo nome ou definição"
+                onChange={(e) => {
+                  setBusca(e.target.value);
+                  setLimite(LIMITE_POR_PAGINA);
+                  if (!e.target.value.trim()) setBuscaEmTodos(true);
+                }}
+                placeholder="Buscar em todos os tipos: nome, sinônimo ou definição"
                 data-testid="catalogo-busca"
-                className="h-8 w-56 pl-8 pr-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-200"
+                className="h-8 w-72 pl-8 pr-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-200"
               />
             </div>
             <button
@@ -262,6 +325,110 @@ export default function CatalogoEntidadesPanel() {
               Sair da validação em lote
             </button>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="catalogo-filtros-analise">
+          {busca.trim() !== "" && !buscaEmTodos && (
+            <button
+              type="button"
+              data-testid="catalogo-buscar-em-todos"
+              onClick={() => setBuscaEmTodos(true)}
+              className="text-[11px] font-bold text-blue-700 hover:text-blue-900 underline cursor-pointer"
+            >
+              Buscando só em {textoDoTipo(tipoAtivo)}. Buscar em todos os tipos
+            </button>
+          )}
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            Secretaria
+            <select
+              value={secretariaFiltro}
+              onChange={(e) => {
+                setSecretariaFiltro(e.target.value);
+                setLimite(LIMITE_POR_PAGINA);
+              }}
+              data-testid="catalogo-filtro-secretaria"
+              className="h-7 rounded-lg border border-slate-200 bg-white text-[11px] font-medium px-1.5 max-w-[12rem]"
+            >
+              <option value="">Todas</option>
+              {secretariasDoFiltro.map((sec) => (
+                <option key={sec.id} value={sec.id}>
+                  {sec.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(
+            [
+              ["sem-definicao", "Sem definição", semDefinicao, setSemDefinicao],
+              ["sem-relacao", "Sem relação", semRelacao, setSemRelacao],
+              ["sem-popi", "Sem POPI", semPopi, setSemPopi],
+              ["inativas", "Mostrar fundidas e arquivadas", incluirInativas, setIncluirInativas],
+            ] as Array<[string, string, boolean, (v: boolean) => void]>
+          ).map(([id, rotulo, ligado, mudar]) => (
+            <label key={id} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={ligado}
+                onChange={(e) => {
+                  mudar(e.target.checked);
+                  setLimite(LIMITE_POR_PAGINA);
+                  setMarcadas(new Set());
+                }}
+                data-testid={`catalogo-filtro-${id}`}
+                className="h-3.5 w-3.5 cursor-pointer"
+              />
+              {rotulo}
+            </label>
+          ))}
+          {filtrosLigados > 0 && (
+            <button
+              type="button"
+              data-testid="catalogo-limpar-filtros"
+              onClick={limparFiltros}
+              className="text-[11px] font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+            >
+              Limpar filtros ({filtrosLigados})
+            </button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+              Ordenar por
+              <select
+                value={ordem}
+                onChange={(e) => setOrdem(e.target.value as OrdemDaLista)}
+                data-testid="catalogo-ordem"
+                className="h-7 rounded-lg border border-slate-200 bg-white text-[11px] font-medium px-1.5"
+              >
+                {ORDENS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.rotulo}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden" role="group" aria-label="Forma de ver">
+              {(
+                [
+                  ["lista", "Lista", LayoutList],
+                  ["tabela", "Tabela", Table2],
+                ] as const
+              ).map(([id, rotulo, IconeVisao]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={visao === id}
+                  data-testid={`catalogo-visao-${id}`}
+                  onClick={() => setVisao(id)}
+                  className={`inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-bold cursor-pointer ${
+                    visao === id ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <IconeVisao className="w-3.5 h-3.5" />
+                  {rotulo}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {modoLote && escolhidas.length > 0 && (
@@ -362,26 +529,72 @@ export default function CatalogoEntidadesPanel() {
           </p>
         )}
 
-        {!carregando && total > 0 && filtradas.length === 0 && (
+        {!carregando && total > 0 && linhasTodas.length === 0 && (
           <p className="text-sm text-slate-500" data-testid="catalogo-vazio-tipo">
-            Nenhuma entidade encontrada neste tipo.
+            {buscaGlobal || filtrosLigados > 0 || busca.trim()
+              ? "Nenhuma entidade encontrada com esta busca e estes filtros."
+              : "Nenhuma entidade encontrada neste tipo."}
           </p>
         )}
 
-        <ul className="space-y-1.5">
-          {filtradas.map((ent) => (
-            <LinhaEntidade
-              key={chave(ent)}
-              entidade={ent}
-              selecionada={mesmaRef(refAberta, { tipo: ent.tipo, id: ent.id })}
-              duplicata={!!ent.possivel_duplicata_de && duplicataAindaValeAviso(ent, catalogo)}
-              relacoes={contarLigacoesVisiveis(indiceDeLigacoes, ent)}
-              marcada={marcadas.has(chave(ent))}
-              onMarcar={modoLote && podeValidar(ent) ? () => alternarMarca(ent) : undefined}
-              onAbrir={() => abrirDaLista(ent)}
-            />
-          ))}
-        </ul>
+        {visao === "lista" ? (
+          <ul className="space-y-1.5" data-testid="catalogo-resultado-lista">
+            {linhas.map((linha, i) => (
+              <React.Fragment key={chave(linha.entidade)}>
+                {buscaGlobal && linha.entidade.tipo !== linhas[i - 1]?.entidade.tipo && (
+                  <li
+                    className="pt-2 text-[11px] font-bold uppercase tracking-wide text-slate-500"
+                    data-testid={`catalogo-grupo-${linha.entidade.tipo}`}
+                  >
+                    {textoDoTipo(linha.entidade.tipo)} ({contagemDaBusca?.[linha.entidade.tipo] || 0})
+                  </li>
+                )}
+                <LinhaEntidade
+                  entidade={linha.entidade}
+                  selecionada={mesmaRef(refAberta, { tipo: linha.entidade.tipo, id: linha.entidade.id })}
+                  duplicata={linha.duplicata}
+                  relacoes={linha.ligacoes}
+                  marcada={marcadas.has(chave(linha.entidade))}
+                  onMarcar={
+                    modoLote && linha.entidade.status_registro === "ativo" && podeValidar(linha.entidade)
+                      ? () => alternarMarca(linha.entidade)
+                      : undefined
+                  }
+                  onAbrir={() => abrirDaLista(linha.entidade)}
+                />
+              </React.Fragment>
+            ))}
+          </ul>
+        ) : (
+          <TabelaEntidades
+            linhas={linhas}
+            agrupar={buscaGlobal}
+            contagemPorTipo={contagemDaBusca}
+            aberta={refAberta}
+            secretariasPorId={secretariasPorId}
+            ordemAtual={ordem}
+            aoOrdenar={setOrdem}
+            marcadas={modoLote ? marcadas : null}
+            podeMarcar={(e) => e.status_registro === "ativo" && podeValidar(e)}
+            aoMarcar={alternarMarca}
+            aoAbrir={abrirDaLista}
+          />
+        )}
+
+        {linhasTodas.length > linhas.length && (
+          <div className="flex items-center justify-center gap-3 text-xs text-slate-600" data-testid="catalogo-mostrar-mais">
+            <span>
+              Mostrando {linhas.length} de {linhasTodas.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLimite((l) => l + LIMITE_POR_PAGINA)}
+              className="font-bold text-blue-700 hover:text-blue-900 underline cursor-pointer"
+            >
+              Mostrar mais
+            </button>
+          </div>
+        )}
       </section>
 
       {refAberta && (
@@ -403,6 +616,7 @@ export default function CatalogoEntidadesPanel() {
               aoFechar={() => setHistorico([])}
               aoIrParaTipo={(tipo) => {
                 setTipoAtivo(tipo);
+                if (busca.trim()) setBuscaEmTodos(false);
                 setHistorico([]);
               }}
               aoFundir={(resultado) => {
@@ -486,6 +700,11 @@ function LinhaEntidade({ entidade, selecionada, duplicata, relacoes, marcada, on
         <p className="text-[11px] text-slate-500 mt-0.5">
           {entidade.total_popis} {entidade.total_popis === 1 ? "POPI" : "POPIs"} · {relacoes}{" "}
           {relacoes === 1 ? "relação" : "relações"}
+          {entidade.status_registro !== "ativo" && (
+            <span className="ml-2 font-bold text-slate-700" data-testid={`catalogo-inativa-${entidade.tipo}-${entidade.id}`}>
+              {rotuloDoRegistro(entidade)}
+            </span>
+          )}
           {duplicata && (
             <span
               className="ml-2 font-bold text-amber-800"
@@ -497,5 +716,158 @@ function LinhaEntidade({ entidade, selecionada, duplicata, relacoes, marcada, on
         </p>
       </button>
     </li>
+  );
+}
+
+interface TabelaEntidadesProps {
+  linhas: LinhaDaConsulta[];
+  agrupar: boolean;
+  contagemPorTipo: Partial<Record<string, number>> | null;
+  aberta: RefDeNavegacao | null;
+  secretariasPorId: Map<string, string>;
+  ordemAtual: OrdemDaLista;
+  aoOrdenar: (ordem: OrdemDaLista) => void;
+  marcadas: Set<string> | null;
+  podeMarcar: (e: EntidadeCatalogo) => boolean;
+  aoMarcar: (e: EntidadeCatalogo) => void;
+  aoAbrir: (e: EntidadeCatalogo) => void;
+}
+
+function dataCurta(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const data = new Date(iso);
+  return Number.isNaN(data.getTime()) ? "—" : data.toLocaleDateString("pt-BR");
+}
+
+function TabelaEntidades({
+  linhas,
+  agrupar,
+  contagemPorTipo,
+  aberta,
+  secretariasPorId,
+  ordemAtual,
+  aoOrdenar,
+  marcadas,
+  podeMarcar,
+  aoMarcar,
+  aoAbrir,
+}: TabelaEntidadesProps) {
+  const colunas = marcadas ? 8 : 7;
+  const Cabecalho = ({ rotulo, ordem, alinhar }: { rotulo: string; ordem?: OrdemDaLista; alinhar?: "right" }) => (
+    <th
+      scope="col"
+      className={`px-2 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 ${alinhar === "right" ? "text-right" : "text-left"}`}
+      aria-sort={ordem && ordem === ordemAtual ? "ascending" : undefined}
+    >
+      {ordem ? (
+        <button
+          type="button"
+          onClick={() => aoOrdenar(ordem)}
+          data-testid={`catalogo-tabela-ordenar-${ordem}`}
+          className={`uppercase tracking-wide font-bold cursor-pointer hover:text-slate-900 ${ordem === ordemAtual ? "text-slate-900" : ""}`}
+        >
+          {rotulo}
+          {ordem === ordemAtual ? " ↓" : ""}
+        </button>
+      ) : (
+        rotulo
+      )}
+    </th>
+  );
+
+  return (
+    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white" data-testid="catalogo-resultado-tabela">
+      <table className="min-w-full text-xs">
+        <thead className="bg-slate-50 border-b border-slate-200">
+          <tr>
+            {marcadas && <th scope="col" className="px-2 py-1.5 w-8"><span className="sr-only">Marcar</span></th>}
+            <Cabecalho rotulo="Nome" ordem="nome" />
+            <Cabecalho rotulo="Situação" />
+            <Cabecalho rotulo="POPIs" ordem="citadas" alinhar="right" />
+            <Cabecalho rotulo="Relações" ordem="ligadas" alinhar="right" />
+            <Cabecalho rotulo="Secretarias" />
+            <Cabecalho rotulo="Definição" />
+            <Cabecalho rotulo="Última vez usada" ordem="recentes" />
+          </tr>
+        </thead>
+        <tbody>
+          {linhas.map((linha, i) => {
+            const e = linha.entidade;
+            const visual = STATUS_VISUAL[e.validacao?.status || "pendente"];
+            const selecionada = mesmaRef(aberta, { tipo: e.tipo, id: e.id });
+            const nomesSecretarias = (e.secretaria_ids || []).map((id) => secretariasPorId.get(id)).filter(Boolean) as string[];
+            return (
+              <React.Fragment key={`${e.tipo}:${e.id}`}>
+                {agrupar && e.tipo !== linhas[i - 1]?.entidade.tipo && (
+                  <tr className="bg-slate-50" data-testid={`catalogo-grupo-${e.tipo}`}>
+                    <td colSpan={colunas} className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      {textoDoTipo(e.tipo)} ({contagemPorTipo?.[e.tipo] || 0})
+                    </td>
+                  </tr>
+                )}
+                <tr
+                  className={`border-b border-slate-100 last:border-0 hover:bg-slate-50 ${selecionada ? "bg-blue-50" : ""}`}
+                  data-testid={`catalogo-entidade-${e.tipo}-${e.id}`}
+                >
+                  {marcadas && (
+                    <td className="px-2 py-1.5">
+                      {podeMarcar(e) && (
+                        <input
+                          type="checkbox"
+                          checked={marcadas.has(`${e.tipo}:${e.id}`)}
+                          onChange={() => aoMarcar(e)}
+                          aria-label={`Marcar ${e.nome}`}
+                          data-testid={`catalogo-marcar-${e.tipo}-${e.id}`}
+                          className="h-3.5 w-3.5 cursor-pointer"
+                        />
+                      )}
+                    </td>
+                  )}
+                  <td className="px-2 py-1.5 max-w-[18rem]">
+                    <button
+                      type="button"
+                      onClick={() => aoAbrir(e)}
+                      aria-pressed={selecionada}
+                      data-testid={`catalogo-abrir-${e.tipo}-${e.id}`}
+                      className="font-bold text-slate-900 hover:text-blue-700 text-left cursor-pointer break-words"
+                    >
+                      {e.nome}
+                    </button>
+                    {e.status_registro !== "ativo" && (
+                      <span className="ml-1.5 text-[11px] font-bold text-slate-600">({rotuloDoRegistro(e)})</span>
+                    )}
+                    {linha.duplicata && (
+                      <span
+                        className="ml-1.5 text-[11px] font-bold text-amber-800"
+                        data-testid={`catalogo-duplicata-${e.tipo}-${e.id}`}
+                      >
+                        Possível duplicata
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded-full border ${visual.classes}`}>
+                      <visual.Icone className="w-3 h-3" />
+                      {visual.rotulo}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-mono">{e.total_popis}</td>
+                  <td className="px-2 py-1.5 text-right font-mono">{linha.ligacoes}</td>
+                  <td className="px-2 py-1.5 text-slate-600 max-w-[12rem] truncate" title={nomesSecretarias.join(", ")}>
+                    {nomesSecretarias.length === 0
+                      ? "—"
+                      : nomesSecretarias.length === 1
+                        ? nomesSecretarias[0]
+                        : `${nomesSecretarias[0]} +${nomesSecretarias.length - 1}`}
+                  </td>
+                  <td className="px-2 py-1.5 text-slate-600">{(e.definicao || "").trim() ? "Tem" : "Sem definição"}</td>
+                  <td className="px-2 py-1.5 text-slate-600 whitespace-nowrap">{dataCurta(e.ultimo_uso_em)}</td>
+                </tr>
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
