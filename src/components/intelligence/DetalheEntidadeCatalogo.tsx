@@ -1,3 +1,4 @@
+import { RenomearEntidade } from "./RenomearEntidadeAcoes";
 import React, { useMemo, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, ExternalLink, GitMerge, Link2, Wrench, X } from "lucide-react";
 import { useCatalogo } from "../../contexts/CatalogoContext";
@@ -354,7 +355,7 @@ export default function DetalheEntidadeCatalogo({
         >
           <span className="inline-flex items-center gap-1.5">
             <Wrench className="w-3.5 h-3.5" />
-            Ações (validar, editar, fundir)
+            Ações (validar, editar, renomear, fundir)
           </span>
           {acoesAbertas ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
         </button>
@@ -363,6 +364,7 @@ export default function DetalheEntidadeCatalogo({
             <BlocoValidacaoEntidade entidade={entidade} />
             <BlocoDefinicaoEntidade entidade={entidade} modo="editor" />
             <MudarTipoEntidade entidade={entidade} />
+            <RenomearEntidade entidade={entidade} aoSugerirFusao={(id) => setSugestaoDeFusao(id)} />
             {ativa && duplicata && podeValidar(entidade) && (
               <button
                 type="button"

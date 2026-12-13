@@ -110,7 +110,7 @@ export default function VisaoGeralCatalogo({
           <p className="text-xs font-bold text-slate-900">
             {quantidadeNoHistorico} no histórico
           </p>
-          <p className="text-[11px] text-slate-600">Fundidas, arquivadas e movidas de tipo</p>
+          <p className="text-[11px] text-slate-600">Fundidas, arquivadas, movidas de tipo e renomeadas</p>
         </button>
       </div>
 

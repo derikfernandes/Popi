@@ -238,6 +238,33 @@ check("filtra por evento, tipo e busca", () => {
   assert.equal(filtrarHistorico(h, { evento: "movida", tipo: "setor", busca: "" }).length, 0);
 });
 
+check("renomeações aparecem no histórico e as ativas sem renomeação não", () => {
+  const base = ent("setor", "Suprimentos");
+  const renomeadaEnt: EntidadeCatalogo = {
+    ...base,
+    renomeada: {
+      versao: 1,
+      feita_em: "2026-03-09T00:00:00.000Z",
+      feita_por_uid: "adm",
+      feita_por_nome: "Ana",
+      nome_anterior: "Compras",
+      nome_normalizado_anterior: normalizeEntityStem("Compras", "setor"),
+      nome_depois: "Suprimentos",
+      nome_normalizado_depois: base.nome_normalizado,
+      sinonimo_adicionado: "Compras",
+      sinonimo_normalizado_adicionado: normalizeEntityStem("Compras", "setor"),
+      validacao_anterior: base.validacao,
+    },
+  };
+  const h = historicoDoCatalogo(agruparCatalogoPorTipo([renomeadaEnt, ent("setor", "Protocolo")]));
+  assert.equal(h.length, 1);
+  assert.equal(h[0].evento, "renomeada");
+  assert.deepEqual(h[0].renomeacao, { de: "Compras", para: "Suprimentos" });
+  assert.equal(h[0].por, "Ana");
+  assert.equal(filtrarHistorico(h, { evento: "renomeada", tipo: "", busca: "compras" }).length, 1);
+  assert.equal(filtrarHistorico(h, { evento: "fundida", tipo: "", busca: "" }).length, 0);
+});
+
 console.log("== Link permanente ==");
 
 check("monta e lê o link, incluindo ids com caracteres especiais", () => {

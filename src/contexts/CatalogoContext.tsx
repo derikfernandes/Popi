@@ -4,7 +4,11 @@ import {
   atualizarValidacaoDeEntidades,
   carregarCatalogoDaOrganizacao,
   desfazerFusao as desfazerFusaoNoCatalogo,
+  desfazerRenomeacaoDaEntidade,
   descartarPossivelDuplicata,
+  renomearEntidade as renomearEntidadeNoCatalogo,
+  type ResultadoDesfazerRenomeacao,
+  type ResultadoRenomear,
   fundirEntidades as fundirEntidadesNoCatalogo,
   guardarCatalogoEmCache,
   previaFusao as previaFusaoNoCatalogo,
@@ -38,6 +42,9 @@ interface CatalogoContextValue {
   salvarDefinicao: (entidade: EntidadeCatalogo, texto: string, validarJunto: boolean) => Promise<boolean>;
   mudarTipo: (entidade: EntidadeCatalogo, novoTipo: KnowledgeEntityType) => Promise<boolean>;
   descartarDuplicata: (entidade: EntidadeCatalogo) => Promise<boolean>;
+  /** Só administrador da organização. Nunca lança: o motivo vem no resultado. */
+  renomear: (entidade: EntidadeCatalogo, novoNome: string) => Promise<ResultadoRenomear>;
+  desfazerRenomeacao: (entidade: EntidadeCatalogo) => Promise<ResultadoDesfazerRenomeacao>;
   /** Entidades do mesmo tipo com que esta pode ser fundida por quem está logado. */
   candidatosParaFundir: (entidade: EntidadeCatalogo) => EntidadeCatalogo[];
   previaFusao: (fica: EntidadeCatalogo, duplicado: EntidadeCatalogo, definicao?: EscolhaDeDefinicao | null) => Promise<ResultadoPrevia>;
@@ -183,6 +190,44 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
     [executar, organizacaoId, quem.uid]
   );
 
+  const renomear = useCallback(
+    async (entidade: EntidadeCatalogo, novoNome: string): Promise<ResultadoRenomear> => {
+      if (!organizacaoId || !ehAdmin) return { ok: false, motivo: "Só o administrador da organização pode renomear entidades." };
+      setOcupado(true);
+      setErro(null);
+      try {
+        const resultado = await renomearEntidadeNoCatalogo(organizacaoId, entidade, novoNome, quem);
+        if (resultado.ok) setCatalogo((atual) => substituir(atual, entidade, resultado.campos));
+        return resultado;
+      } catch (err) {
+        console.warn("Catálogo: não foi possível renomear.", err);
+        return { ok: false, motivo: mensagemDeErro(err) };
+      } finally {
+        setOcupado(false);
+      }
+    },
+    [organizacaoId, ehAdmin, quem]
+  );
+
+  const desfazerRenomeacao = useCallback(
+    async (entidade: EntidadeCatalogo): Promise<ResultadoDesfazerRenomeacao> => {
+      if (!organizacaoId || !ehAdmin) return { ok: false, motivo: "Só o administrador da organização pode desfazer uma renomeação." };
+      setOcupado(true);
+      setErro(null);
+      try {
+        const resultado = await desfazerRenomeacaoDaEntidade(organizacaoId, entidade, quem);
+        if (resultado.ok) setCatalogo((atual) => substituir(atual, entidade, resultado.campos));
+        return resultado;
+      } catch (err) {
+        console.warn("Catálogo: não foi possível desfazer a renomeação.", err);
+        return { ok: false, motivo: mensagemDeErro(err) };
+      } finally {
+        setOcupado(false);
+      }
+    },
+    [organizacaoId, ehAdmin, quem]
+  );
+
   const pendentes = useMemo(() => pendentesPorTipo(catalogo), [catalogo]);
 
   const candidatos = useCallback(
@@ -290,6 +335,8 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       salvarDefinicao,
       mudarTipo,
       descartarDuplicata,
+      renomear,
+      desfazerRenomeacao,
       candidatosParaFundir: candidatos,
       previaFusao,
       fundir,
@@ -310,6 +357,8 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       salvarDefinicao,
       mudarTipo,
       descartarDuplicata,
+      renomear,
+      desfazerRenomeacao,
       candidatos,
       previaFusao,
       fundir,

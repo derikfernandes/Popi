@@ -74,6 +74,26 @@ export interface FusaoDaEntidade {
   definicao_anterior?: DefinicaoAnteriorDaFusao | null;
 }
 
+/**
+ * Quando um administrador renomeia a entidade: como era antes e o que a renomeação mexeu.
+ * Serve para o histórico e para o Desfazer. Só vale a última renomeação; entidades sem o campo nunca foram renomeadas.
+ */
+export interface RenomeacaoDaEntidade {
+  versao: number;
+  feita_em: string;
+  feita_por_uid: string;
+  feita_por_nome: string | null;
+  nome_anterior: string;
+  nome_normalizado_anterior: string;
+  nome_depois: string;
+  nome_normalizado_depois: string;
+  /** O nome antigo virou sinônimo? (null quando já era sinônimo ou só mudou maiúscula/acento.) */
+  sinonimo_adicionado: string | null;
+  sinonimo_normalizado_adicionado: string | null;
+  /** Como estava a validação antes; a renomeação sempre devolve a entidade para "a validar". */
+  validacao_anterior: ValidacaoEntidade;
+}
+
 export interface EntidadeCatalogo {
   id: string;
   organizacao_id: string;
@@ -95,6 +115,8 @@ export interface EntidadeCatalogo {
    * do banco só aceitam a validação de volta quando ela é a guardada nesse registro.
    */
   desfeita_fusao_id?: string | null;
+  /** Última renomeação feita por um administrador (histórico e Desfazer). */
+  renomeada?: RenomeacaoDaEntidade | null;
   /** Quando o admin muda o tipo: a entidade antiga fica arquivada apontando para a nova. */
   reclassificado_para?: { tipo: TipoCatalogo; id: string } | null;
   reclassificado_de?: { tipo: TipoCatalogo; id: string } | null;
@@ -127,3 +149,4 @@ export type CatalogoPorTipo = Record<TipoCatalogo, EntidadeCatalogo[]>;
 
 export const VERSAO_SCHEMA_CATALOGO = 1;
 export const VERSAO_FUSAO = 1;
+export const VERSAO_RENOMEACAO = 1;
