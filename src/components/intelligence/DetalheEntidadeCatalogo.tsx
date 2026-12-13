@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, GitMerge, Wrench, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ExternalLink, GitMerge, Link2, Wrench, X } from "lucide-react";
 import { useCatalogo } from "../../contexts/CatalogoContext";
 import type { ResultadoFusao } from "../../firebaseFusaoCore";
 import { Link } from "../../router";
@@ -52,6 +52,8 @@ interface DetalheProps {
   aoIrParaTipo: (tipo: KnowledgeEntityType) => void;
   aoFundir: (resultado: Extract<ResultadoFusao, { ok: true }>) => void;
   aoDesfazer: () => void;
+  /** Endereço permanente desta entidade (caminho com a busca), para copiar. */
+  linkPermanente?: string;
 }
 
 /** Tudo sobre uma entidade, em modo de leitura. Validar, editar e fundir ficam em "Ações", recolhidas. */
@@ -68,10 +70,22 @@ export default function DetalheEntidadeCatalogo({
   aoIrParaTipo,
   aoFundir,
   aoDesfazer,
+  linkPermanente,
 }: DetalheProps) {
   const { descartarDuplicata, podeValidar, ocupado, candidatosParaFundir } = useCatalogo();
   const [acoesAbertas, setAcoesAbertas] = useState(false);
   const [sugestaoDeFusao, setSugestaoDeFusao] = useState<string | null>(null);
+  const [linkCopiado, setLinkCopiado] = useState<"ok" | "erro" | null>(null);
+
+  const copiarLink = async () => {
+    if (!linkPermanente) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${linkPermanente}`);
+      setLinkCopiado("ok");
+    } catch {
+      setLinkCopiado("erro");
+    }
+  };
 
   const visual = STATUS_VISUAL[entidade.validacao?.status || "pendente"];
   const Icone = visual.Icone;
@@ -131,6 +145,30 @@ export default function DetalheEntidadeCatalogo({
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      {linkPermanente && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void copiarLink()}
+            data-testid="detalhe-copiar-link"
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg px-2 py-1 cursor-pointer"
+          >
+            {linkCopiado === "ok" ? <Check className="w-3 h-3 text-emerald-600" /> : <Link2 className="w-3 h-3" />}
+            Copiar link
+          </button>
+          {linkCopiado === "ok" && (
+            <span className="text-[11px] text-emerald-700" role="status" data-testid="detalhe-link-copiado">
+              Link copiado.
+            </span>
+          )}
+          {linkCopiado === "erro" && (
+            <span className="text-[11px] text-rose-700" role="alert">
+              Não deu para copiar. Copie o endereço do navegador.
+            </span>
+          )}
+        </div>
+      )}
 
       {anterior && (
         <button

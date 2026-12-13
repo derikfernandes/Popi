@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { linkEhDoCatalogo } from "../utils/linkEntidade";
 import { AlertCircle, X } from "lucide-react";
 import { usePopiData } from "../contexts/PopiDataContext";
 import {
@@ -81,7 +82,9 @@ function PopIntelligenceWorkspace() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showScopeModal, setShowScopeModal] = useState(false);
   const [focusRequestNodeId, setFocusRequestNodeId] = useState<string | null>(null);
-  const [mainView, setMainView] = useState<IntelligenceMainView>("grafo");
+  const [mainView, setMainView] = useState<IntelligenceMainView>(() =>
+    linkEhDoCatalogo(window.location.search) ? "catalogo" : "grafo"
+  );
   const [selectedDiagnosticId, setSelectedDiagnosticId] = useState<string | null>(null);
 
   const perspectiveInsights = useMemo(
