@@ -158,7 +158,7 @@ export function compararEntidades(a: EntidadeCatalogo, b: EntidadeCatalogo, indi
 
 // --- Histórico: fundidas, arquivadas, movidas ---------------------------------------------------
 
-export type EventoDoHistorico = "fundida" | "movida" | "arquivada";
+export type EventoDoHistorico = "fundida" | "movida" | "arquivada" | "renomeada";
 
 export interface ItemDoHistorico {
   entidade: EntidadeCatalogo;
@@ -167,12 +167,15 @@ export interface ItemDoHistorico {
   destino: { tipo: TipoCatalogo; id: string; nome: string } | null;
   quando: string;
   por: string | null;
+  /** Só em "renomeada": o nome de antes e o de agora. */
+  renomeacao?: { de: string; para: string };
 }
 
 export const ROTULO_DO_EVENTO: Record<EventoDoHistorico, string> = {
   fundida: "Fundida em outra",
   movida: "Mudou de tipo",
   arquivada: "Arquivada",
+  renomeada: "Renomeada",
 };
 
 export function historicoDoCatalogo(catalogo: CatalogoPorTipo): ItemDoHistorico[] {
@@ -181,7 +184,19 @@ export function historicoDoCatalogo(catalogo: CatalogoPorTipo): ItemDoHistorico[
     (catalogo[tipo] || []).find((e) => e.id === id)?.nome || nomeGravado || id;
   for (const tipo of KNOWLEDGE_ENTITY_TYPES) {
     for (const e of catalogo[tipo] || []) {
-      if (e.status_registro === "ativo") continue;
+      if (e.status_registro === "ativo") {
+        if (e.renomeada && tipo !== "procedimento") {
+          itens.push({
+            entidade: e,
+            evento: "renomeada",
+            destino: null,
+            quando: e.renomeada.feita_em || e.atualizado_em || "",
+            por: e.renomeada.feita_por_nome || null,
+            renomeacao: { de: e.renomeada.nome_anterior, para: e.renomeada.nome_depois },
+          });
+        }
+        continue;
+      }
       if (e.status_registro === "mesclado") {
         const alvo = e.mesclado_em || e.fusao?.fica || null;
         itens.push({
@@ -222,7 +237,7 @@ export function filtrarHistorico(itens: ItemDoHistorico[], filtro: FiltroDoHisto
     if (filtro.evento !== "todos" && i.evento !== filtro.evento) return false;
     if (filtro.tipo && i.entidade.tipo !== filtro.tipo) return false;
     if (palavras.length === 0) return true;
-    const texto = normalizePlainText([i.entidade.nome, ...(i.entidade.sinonimos || []), i.destino?.nome || ""].join(" "));
+    const texto = normalizePlainText([i.entidade.nome, ...(i.entidade.sinonimos || []), i.destino?.nome || "", i.renomeacao?.de || ""].join(" "));
     return palavras.every((p) => texto.includes(p));
   });
 }

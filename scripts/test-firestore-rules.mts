@@ -37,6 +37,8 @@ import {
   redirecionarEntradaReclassificada,
 } from "../src/utils/catalogoEntidades";
 import { criarRelacao } from "../src/utils/relacoesCatalogo";
+import { normalizeEntityStem } from "../src/utils/entityNormalization";
+import { planejarDesfazerRenomeacao, planejarRenomeacao, renomeacaoQuePodeDesfazer } from "../src/utils/renomearEntidade";
 import { desfazerFusaoNoBanco, fundirEntidadesNoBanco, previaDaFusao } from "../src/firebaseFusaoCore";
 import type { RefEntidade } from "../src/types/relacao";
 import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
@@ -2173,6 +2175,101 @@ async function main() {
     if (JSON.stringify((await lerEnt("sistema", "def10-dup")).fusao.definicao_anterior.validacao) !== JSON.stringify(validadaDef("cat-admin"))) {
       throw new Error("registro com validação diferente");
     }
+  });
+
+  const semearRen = async (id: string, validadaPor: string | null, tipo = "setor", orgId = "org-cat", secs = ["cs-1"]) =>
+    semearEnt(tipo, id, secs, {
+      nome: `Nome ${id}`,
+      nome_normalizado: normalizeEntityStem(`Nome ${id}`, tipo as never),
+      validacao: validadaPor ? validadaDef(validadaPor) : pendenteDef,
+    }, orgId);
+
+  await check("REN1 admin da organização renomeia: nome novo, sinônimo, volta a validar e guarda 'renomeada'", async () => {
+    await semearRen("ren1", "cat-admin");
+    const ent = (await lerEnt("setor", "ren1")) as never;
+    const plano = planejarRenomeacao(ent, "Nome novo ren1", quem("cat-admin"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    await assertSucceeds(updateDoc(doc(catDb("cat-admin"), caminho("org-cat", "setor", "ren1")), plano.campos as never));
+    const depois = await lerEnt("setor", "ren1");
+    if (depois.nome !== "Nome novo ren1" || depois.validacao.status !== "pendente") throw new Error("renomeação não gravada");
+    if (!depois.sinonimos.includes("Nome ren1") || depois.renomeada?.nome_anterior !== "Nome ren1") throw new Error("sinônimo ou histórico ausente");
+    if (depois.organizacao_id !== "org-cat") throw new Error("organização mudou");
+  });
+
+  await check("REN2 usuário comum NÃO renomeia (nome, nome normalizado nem o campo renomeada)", async () => {
+    await semearRen("ren2", null);
+    const ent = (await lerEnt("setor", "ren2")) as never;
+    const plano = planejarRenomeacao(ent, "Outro nome", quem("cat-u1"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    const ref = doc(catDb("cat-u1"), caminho("org-cat", "setor", "ren2"));
+    await assertFails(updateDoc(ref, plano.campos as never));
+    await assertFails(updateDoc(ref, { nome: "Outro nome", atualizado_em: now }));
+    await assertFails(updateDoc(ref, { nome_normalizado: "outro nome", atualizado_em: now }));
+    if ((await lerEnt("setor", "ren2")).nome !== "Nome ren2") throw new Error("nome mudou");
+  });
+
+  await check("REN2b limitação conhecida: membro da secretaria grava o campo 'renomeada' sozinho, mas o nome não muda e o app só oferece desfazer se o registro bater com o nome", async () => {
+    await semearRen("ren2b", null);
+    const ent = (await lerEnt("setor", "ren2b")) as never;
+    const plano = planejarRenomeacao(ent, "Nome forjado", quem("cat-u1"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    await assertSucceeds(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "setor", "ren2b")), { renomeada: plano.renomeada, atualizado_em: now } as never));
+    const depois = (await lerEnt("setor", "ren2b")) as never;
+    if ((depois as { nome: string }).nome !== "Nome ren2b") throw new Error("nome mudou");
+    if (renomeacaoQuePodeDesfazer(depois)) throw new Error("registro forjado não deveria permitir desfazer");
+  });
+
+  await check("REN3 admin de outra organização não renomeia, e a organização não troca de dono", async () => {
+    await semearRen("ren3", null);
+    const ent = (await lerEnt("setor", "ren3")) as never;
+    const plano = planejarRenomeacao(ent, "Nome de fora", quem("cat-admin"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    await assertFails(updateDoc(doc(catDb("cat-ext"), caminho("org-cat", "setor", "ren3")), plano.campos as never));
+    await semearRen("ren3b", null, "setor", "org-cat2", ["cs-9"]);
+    await assertFails(updateDoc(doc(catDb("cat-admin"), caminho("org-cat2", "setor", "ren3b")), plano.campos as never));
+    await assertFails(updateDoc(doc(catDb("cat-admin"), caminho("org-cat", "setor", "ren3")), { ...plano.campos, organizacao_id: "org-cat2" } as never));
+  });
+
+  await check("REN4 desfazer: o admin volta nome e sinônimos, e a própria validação volta junto", async () => {
+    await semearRen("ren4", "cat-admin");
+    const adminDb = catDb("cat-admin");
+    const ref = doc(adminDb, caminho("org-cat", "setor", "ren4"));
+    const plano = planejarRenomeacao((await lerEnt("setor", "ren4")) as never, "Nome novo ren4", quem("cat-admin"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    await assertSucceeds(updateDoc(ref, plano.campos as never));
+    const desfazer = planejarDesfazerRenomeacao((await lerEnt("setor", "ren4")) as never, quem("cat-admin"), now);
+    if (desfazer.ok === false) throw new Error(desfazer.motivo);
+    if (desfazer.validacao !== "restaurada") throw new Error("deveria restaurar a validação do próprio admin");
+    await assertSucceeds(updateDoc(ref, desfazer.campos as never));
+    const depois = await lerEnt("setor", "ren4");
+    if (depois.nome !== "Nome ren4" || depois.renomeada !== null || depois.sinonimos.includes("Nome ren4")) throw new Error("não voltou ao que era");
+    if (depois.validacao.status !== "validada") throw new Error("validação não voltou");
+  });
+
+  await check("REN5 limitação: validação dada por OUTRA pessoa não volta no desfazer (as rules recusam); fica a validar", async () => {
+    await semearRen("ren5", "cat-u2");
+    const ref = doc(catDb("cat-admin"), caminho("org-cat", "setor", "ren5"));
+    const plano = planejarRenomeacao((await lerEnt("setor", "ren5")) as never, "Nome novo ren5", quem("cat-admin"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    await assertSucceeds(updateDoc(ref, plano.campos as never));
+    const atual = (await lerEnt("setor", "ren5")) as never;
+    const desfazer = planejarDesfazerRenomeacao(atual, quem("cat-admin"), now);
+    if (desfazer.ok === false) throw new Error(desfazer.motivo);
+    if (desfazer.validacao !== "outra_pessoa") throw new Error("deveria avisar que a validação era de outra pessoa");
+    await assertFails(updateDoc(ref, { ...desfazer.campos, validacao: plano.renomeada.validacao_anterior } as never));
+    await assertSucceeds(updateDoc(ref, desfazer.campos as never));
+    const depois = await lerEnt("setor", "ren5");
+    if (depois.nome !== "Nome ren5" || depois.validacao.status !== "pendente") throw new Error("deveria voltar a validar");
+  });
+
+  await check("REN6 desfazer por usuário comum é recusado", async () => {
+    await semearRen("ren6", null);
+    const plano = planejarRenomeacao((await lerEnt("setor", "ren6")) as never, "Nome novo ren6", quem("cat-admin"), now);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    await assertSucceeds(updateDoc(doc(catDb("cat-admin"), caminho("org-cat", "setor", "ren6")), plano.campos as never));
+    const desfazer = planejarDesfazerRenomeacao((await lerEnt("setor", "ren6")) as never, quem("cat-u1"), now);
+    if (desfazer.ok === false) throw new Error(desfazer.motivo);
+    await assertFails(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "setor", "ren6")), desfazer.campos as never));
   });
 
   await env.cleanup();

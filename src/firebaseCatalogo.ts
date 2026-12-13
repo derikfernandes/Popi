@@ -13,6 +13,7 @@ import { KNOWLEDGE_ENTITY_TYPES, type PopiIntelligenceDoc } from "./types/intell
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo, ValidacaoEntidade } from "./types/catalogo";
 import type { MembroOrganizacao, UserProfile } from "./types";
 import { isGlobalAdmin, isOrgAdmin } from "./permissions";
+import { normalizeEntityStem } from "./utils/entityNormalization";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
 import { sincronizarRelacoesDoPopi, type ResultadoGravacaoRelacoes } from "./firebaseRelacoes";
 import {
@@ -28,6 +29,7 @@ import {
 import {
   agruparCatalogoPorTipo,
   entradasDoPopi,
+  idEntidadeCatalogo,
   montarValidacao,
   planejarEdicaoDefinicao,
   planejarGravacaoCatalogo,
@@ -37,6 +39,12 @@ import {
   tipoCatalogoRestrito,
   type EntradaCatalogo,
 } from "./utils/catalogoEntidades";
+import {
+  conferirNomeNovo,
+  planejarDesfazerRenomeacao,
+  planejarRenomeacao,
+  type SituacaoDaValidacaoNoDesfazer,
+} from "./utils/renomearEntidade";
 import {
   decidirReuso,
   itensDoCatalogo,
@@ -172,6 +180,114 @@ export async function reclassificarEntidade(
     }
     tx.set(refNova, stripUndefinedDeep(plano.nova));
     tx.update(refAntiga, stripUndefinedDeep(plano.camposDaAntiga));
+  });
+}
+
+export type ResultadoRenomear =
+  | { ok: true; campos: Record<string, unknown>; voltaAValidar: boolean }
+  | { ok: false; motivo: string };
+
+export type ResultadoDesfazerRenomeacao =
+  | {
+      ok: true;
+      campos: Record<string, unknown>;
+      nomeRestaurado: string;
+      validacao: SituacaoDaValidacaoNoDesfazer;
+      quemValidou: string | null;
+    }
+  | { ok: false; motivo: string };
+
+/** Entidades do mesmo tipo que já usam o nome (nome ou sinônimo), lidas do banco na hora de gravar. */
+async function entidadesDoMesmoTipoComONome(
+  organizacaoId: string,
+  entidade: EntidadeCatalogo,
+  nome: string
+): Promise<CatalogoPorTipo> {
+  const colecao = collection(db, caminhoCatalogo(organizacaoId, entidade.tipo));
+  const normalizado = normalizeEntityStem(nome, entidade.tipo);
+  const [porNome, porSinonimo] = await Promise.all([
+    getDocs(query(colecao, where("nome_normalizado", "==", normalizado))),
+    getDocs(query(colecao, where("sinonimos_normalizados", "array-contains", normalizado))),
+  ]);
+  const achadas = new Map<string, EntidadeCatalogo>();
+  for (const d of [...porNome.docs, ...porSinonimo.docs]) achadas.set(d.id, d.data() as EntidadeCatalogo);
+  return agruparCatalogoPorTipo([...achadas.values()]);
+}
+
+function motivoDaDuplicata(nome: string, existente: EntidadeCatalogo): string {
+  return `Já existe "${existente.nome}" com o nome "${nome}". Em vez de renomear, funda as duas entidades.`;
+}
+
+/** Só admin: troca o nome principal. O nome antigo vira sinônimo e a entidade volta para "a validar". */
+export async function renomearEntidade(
+  organizacaoId: string,
+  entidade: EntidadeCatalogo,
+  novoNome: string,
+  quem: { uid: string; nome: string }
+): Promise<ResultadoRenomear> {
+  const agoraIso = new Date().toISOString();
+  const previa = planejarRenomeacao(entidade, novoNome, quem, agoraIso);
+  if (previa.ok === false) return previa;
+  const nome = previa.renomeada.nome_depois;
+
+  const lidas = await entidadesDoMesmoTipoComONome(organizacaoId, entidade, nome);
+  const conferencia = conferirNomeNovo(lidas, entidade, nome);
+  if (conferencia.problema) return { ok: false, motivo: conferencia.problema };
+  if (conferencia.mesmoTipo.length > 0) return { ok: false, motivo: motivoDaDuplicata(nome, conferencia.mesmoTipo[0].entidade) };
+
+  const ref = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
+  const idNovo = idEntidadeCatalogo(entidade.tipo, nome, entidade.secretaria_ids[0] || "");
+  const refDoEndereco = idNovo !== entidade.id ? doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), idNovo) : null;
+  return runTransaction(db, async (tx): Promise<ResultadoRenomear> => {
+    const [snap, snapEndereco] = await Promise.all([tx.get(ref), refDoEndereco ? tx.get(refDoEndereco) : Promise.resolve(null)]);
+    if (!snap.exists()) return { ok: false, motivo: "Esta entidade não existe mais. Atualize a lista." };
+    const atual = snap.data() as EntidadeCatalogo;
+    if (atual.status_registro !== "ativo" || atual.nome !== entidade.nome) {
+      return { ok: false, motivo: "Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo." };
+    }
+    if (snapEndereco?.exists()) {
+      return { ok: false, motivo: `Já existe um registro de "${(snapEndereco.data() as EntidadeCatalogo).nome}" com esse nome. Se for a mesma coisa, funda as duas.` };
+    }
+    const plano = planejarRenomeacao(atual, nome, quem, agoraIso);
+    if (plano.ok === false) return plano;
+    tx.update(ref, stripUndefinedDeep(plano.campos));
+    return { ok: true, campos: plano.campos, voltaAValidar: plano.voltaAValidar };
+  }).then((resultado) => {
+    if (resultado.ok) invalidarCacheCatalogo();
+    return resultado;
+  });
+}
+
+/** Só admin: volta ao nome de antes, tira o sinônimo que a renomeação acrescentou e (quando possível) devolve a validação. */
+export async function desfazerRenomeacaoDaEntidade(
+  organizacaoId: string,
+  entidade: EntidadeCatalogo,
+  quem: { uid: string; nome: string }
+): Promise<ResultadoDesfazerRenomeacao> {
+  const agoraIso = new Date().toISOString();
+  const previa = planejarDesfazerRenomeacao(entidade, quem, agoraIso);
+  if (previa.ok === false) return previa;
+
+  const lidas = await entidadesDoMesmoTipoComONome(organizacaoId, entidade, previa.nomeRestaurado);
+  const conferencia = conferirNomeNovo(lidas, entidade, previa.nomeRestaurado);
+  if (conferencia.mesmoTipo.length > 0) {
+    return {
+      ok: false,
+      motivo: `Não dá para voltar: "${previa.nomeRestaurado}" agora é usado por "${conferencia.mesmoTipo[0].entidade.nome}". Funda as duas ou renomeie de outro jeito.`,
+    };
+  }
+
+  const ref = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
+  return runTransaction(db, async (tx): Promise<ResultadoDesfazerRenomeacao> => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return { ok: false, motivo: "Esta entidade não existe mais. Atualize a lista." };
+    const plano = planejarDesfazerRenomeacao(snap.data() as EntidadeCatalogo, quem, agoraIso);
+    if (plano.ok === false) return plano;
+    tx.update(ref, stripUndefinedDeep(plano.campos));
+    return { ok: true, campos: plano.campos, nomeRestaurado: plano.nomeRestaurado, validacao: plano.validacao, quemValidou: plano.quemValidou };
+  }).then((resultado) => {
+    if (resultado.ok) invalidarCacheCatalogo();
+    return resultado;
   });
 }
 

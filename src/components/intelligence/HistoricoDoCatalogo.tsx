@@ -4,6 +4,7 @@ import { useCatalogo } from "../../contexts/CatalogoContext";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../../types/intelligence";
 import type { RefDeNavegacao } from "../../utils/explorarCatalogo";
 import { fraseDoDesfazerSobreDefinicao } from "../../utils/definicaoNaFusao";
+import { fraseDoDesfazerSobreValidacao, renomeacaoQuePodeDesfazer } from "../../utils/renomearEntidade";
 import {
   filtrarHistorico,
   ROTULO_DO_EVENTO,
@@ -26,6 +27,7 @@ const EVENTOS: Array<{ valor: EventoDoHistorico | "todos"; rotulo: string }> = [
   { valor: "fundida", rotulo: "Fundidas" },
   { valor: "movida", rotulo: "Mudaram de tipo" },
   { valor: "arquivada", rotulo: "Arquivadas" },
+  { valor: "renomeada", rotulo: "Renomeadas" },
 ];
 
 function quandoTexto(iso: string): string {
@@ -34,9 +36,9 @@ function quandoTexto(iso: string): string {
   return Number.isNaN(data.getTime()) ? "Data não registrada" : data.toLocaleDateString("pt-BR");
 }
 
-/** Tudo o que saiu da lista principal: fundidas, arquivadas e movidas de tipo. Fusões podem ser desfeitas aqui. */
+/** Tudo o que saiu da lista principal (fundidas, arquivadas, movidas de tipo) e as renomeações. Fusões e renomeações podem ser desfeitas aqui. */
 export default function HistoricoDoCatalogo({ itens, filtro, aoMudarFiltro, aoAbrir, aoDesfazer }: Props) {
-  const { catalogo, fusoesQuePodeDesfazer, desfazerFusao, ocupado } = useCatalogo();
+  const { catalogo, ehAdmin, fusoesQuePodeDesfazer, desfazerFusao, desfazerRenomeacao, ocupado } = useCatalogo();
   const [confirmando, setConfirmando] = useState<string | null>(null);
   const [mensagem, setMensagem] = useState<{ tom: "ok" | "erro"; texto: string } | null>(null);
 
@@ -60,12 +62,26 @@ export default function HistoricoDoCatalogo({ itens, filtro, aoMudarFiltro, aoAb
     await aoDesfazer(resultado.restaurado.nome);
   };
 
+  const desfazerNome = async (entidade: ItemDoHistorico["entidade"]) => {
+    const quemValidou = entidade.renomeada?.validacao_anterior?.validado_por_nome || null;
+    const resultado = await desfazerRenomeacao(entidade);
+    setConfirmando(null);
+    if (resultado.ok === false) {
+      setMensagem({ tom: "erro", texto: resultado.motivo });
+      return;
+    }
+    setMensagem({
+      tom: "ok",
+      texto: `Renomeação desfeita: o nome voltou a ser "${resultado.nomeRestaurado}".${fraseDoDesfazerSobreValidacao(resultado.validacao, quemValidou)}`,
+    });
+  };
+
   return (
     <div className="space-y-4" data-testid="historico">
       <header>
         <h2 className="text-base font-extrabold text-slate-900">Histórico</h2>
         <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
-          Entidades que deixaram a lista principal: fundidas em outra, arquivadas ou movidas para outro tipo. Nada é apagado.
+          Entidades que deixaram a lista principal (fundidas em outra, arquivadas ou movidas para outro tipo) e entidades renomeadas. Nada é apagado.
         </p>
       </header>
 
@@ -152,6 +168,12 @@ export default function HistoricoDoCatalogo({ itens, filtro, aoMudarFiltro, aoAb
                   >
                     {e.nome}
                   </button>
+                  {item.renomeacao && (
+                    <p className="text-xs text-slate-700" data-testid={`historico-renomeacao-${e.tipo}-${e.id}`}>
+                      O nome era <span className="font-bold">{item.renomeacao.de}</span>
+                      {" "}e virou <span className="font-bold">{item.renomeacao.para}</span>
+                    </p>
+                  )}
                   {item.destino && (
                     <p className="text-xs text-slate-700">
                       {item.evento === "fundida" ? "Ficou em " : "Agora é "}
@@ -170,6 +192,45 @@ export default function HistoricoDoCatalogo({ itens, filtro, aoMudarFiltro, aoAb
                     {item.por ? ` · por ${item.por}` : ""}
                   </p>
                 </div>
+
+                {item.evento === "renomeada" && ehAdmin && renomeacaoQuePodeDesfazer(e) && (
+                  <div className="flex items-center gap-2">
+                    {confirmando === `ren:${e.tipo}:${e.id}` ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={ocupado}
+                          onClick={() => void desfazerNome(e)}
+                          data-testid={`historico-desfazer-nome-confirmar-${e.tipo}-${e.id}`}
+                          className="text-[11px] font-bold bg-slate-900 hover:bg-slate-700 text-white px-2.5 py-1 rounded-lg cursor-pointer disabled:opacity-50"
+                        >
+                          Sim, voltar ao nome antigo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmando(null)}
+                          className="text-[11px] font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+                        >
+                          Não
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ocupado}
+                        onClick={() => {
+                          setMensagem(null);
+                          setConfirmando(`ren:${e.tipo}:${e.id}`);
+                        }}
+                        data-testid={`historico-desfazer-nome-${e.tipo}-${e.id}`}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer disabled:opacity-50"
+                      >
+                        <Undo2 className="w-3 h-3" />
+                        Desfazer
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {registro && (
                   <div className="flex items-center gap-2">
