@@ -32,7 +32,7 @@ import {
   popiIdsShareSingleOrganizacao,
 } from "./orgIsolation";
 import { evaluatePopiIndexStatus } from "./contentHash";
-import { passaRegrasDeLigacoes } from "./minimoLigacoes";
+import { idsQueSobramComRegrasDeLigacoes, minimoGeralDeLigacoes, passaMinimoDeLigacoes } from "./minimoLigacoes";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -929,6 +929,8 @@ export function projectFilteredGraph(
       ? new Set<KnowledgeRelationType>(perspective.relationTypes)
       : null;
 
+  const minimoGeral = minimoGeralDeLigacoes(filters.regrasLigacoes);
+
   // 1. Filtra nós elegíveis por secretaria, departamento e categoria
   const baseAllowedNodes = new Set<string>();
   const searchMatchedNodeIds = new Set<string>();
@@ -936,7 +938,7 @@ export function projectFilteredGraph(
   for (const node of graph.nodes) {
     if (!filters.entityTypes.has(node.entity_type)) continue;
     if (perspectiveEntityTypes && !perspectiveEntityTypes.has(node.entity_type)) continue;
-    if (!passaRegrasDeLigacoes(node.degree, node.entity_type, filters.regrasLigacoes)) continue;
+    if (!passaMinimoDeLigacoes(node.degree, minimoGeral)) continue;
 
     if (
       filters.secretariaId !== "all" &&
@@ -1109,7 +1111,7 @@ export function projectFilteredGraph(
     connectedInView.add(e.target);
   }
 
-  const finalNodes = graph.nodes.filter((n) => {
+  const nodesBeforeRules = graph.nodes.filter((n) => {
     if (!baseAllowedNodes.has(n.id)) return false;
     if (hasEdgeFilter && !connectedInView.has(n.id) && n.id !== selection.nodeId) {
       return false;
@@ -1117,10 +1119,32 @@ export function projectFilteredGraph(
     return true;
   });
 
-  const finalNodeIds = new Set(finalNodes.map((n) => n.id));
-  const finalEdges = candidateEdges.filter(
-    (e) => finalNodeIds.has(e.source) && finalNodeIds.has(e.target)
+  const nodeIdsBeforeRules = new Set(nodesBeforeRules.map((n) => n.id));
+  const edgesBeforeRules = candidateEdges.filter(
+    (e) => nodeIdsBeforeRules.has(e.source) && nodeIdsBeforeRules.has(e.target)
   );
+
+  // Regras de tipo específico: contam só vizinhos distintos que continuam à vista depois de todos os
+  // outros filtros, refeito até estabilizar. A regra "Todos os tipos" já foi aplicada no passo 1.
+  const idsAfterRules = idsQueSobramComRegrasDeLigacoes(
+    nodesBeforeRules.map((n) => ({ id: n.id, tipo: n.entity_type })),
+    edgesBeforeRules,
+    filters.regrasLigacoes
+  );
+  const rulesPruned = idsAfterRules.size < nodeIdsBeforeRules.size;
+  const finalNodes = rulesPruned ? nodesBeforeRules.filter((n) => idsAfterRules.has(n.id)) : nodesBeforeRules;
+  const finalNodeIds = new Set(finalNodes.map((n) => n.id));
+  const finalEdges = rulesPruned
+    ? edgesBeforeRules.filter((e) => finalNodeIds.has(e.source) && finalNodeIds.has(e.target))
+    : edgesBeforeRules;
+
+  if (rulesPruned) {
+    for (const id of Array.from(highlightedNodeIds)) if (!finalNodeIds.has(id)) highlightedNodeIds.delete(id);
+    const finalEdgeIds = new Set(finalEdges.map((e) => e.id));
+    for (const id of Array.from(highlightedEdgeIds)) if (!finalEdgeIds.has(id)) highlightedEdgeIds.delete(id);
+    for (const id of Array.from(searchMatchedNodeIds)) if (!finalNodeIds.has(id)) searchMatchedNodeIds.delete(id);
+    for (const id of Array.from(hopDistances.keys())) if (!finalNodeIds.has(id)) hopDistances.delete(id);
+  }
 
   return {
     nodes: finalNodes,

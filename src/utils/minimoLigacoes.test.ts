@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { EntidadeCatalogo } from "../types/catalogo";
-import { KNOWLEDGE_ENTITY_TYPES, type AssembledKnowledgeGraph, type GraphNode, type KnowledgeEntityType, type KnowledgeRelationType } from "../types/intelligence";
+import { KNOWLEDGE_ENTITY_TYPES, type AssembledKnowledgeGraph, type GraphEdge, type GraphNode, type KnowledgeEntityType, type KnowledgeRelationType } from "../types/intelligence";
 import { agruparCatalogoPorTipo, criarEntidadeCatalogo, idEntidadeCatalogo } from "./catalogoEntidades.ts";
 import { CONSULTA_PADRAO, consultarCatalogo, contarFiltrosLigados, type ConsultaCatalogo } from "./consultaCatalogo.ts";
 import { normalizeEntityStem } from "./entityNormalization.ts";
@@ -15,6 +15,10 @@ import {
   descreverRegrasDeLigacoes,
   filtrarPorMinimoDeLigacoes,
   filtrarPorRegrasDeLigacoes,
+  idsQueSobramComRegrasDeLigacoes,
+  minimoEspecificoDoTipo,
+  minimoGeralDeLigacoes,
+  passaRegrasNaVistaDoGrafo,
   minimoDoTipo,
   minimoLigacoesLigado,
   normalizarMinimoLigacoes,
@@ -439,49 +443,256 @@ check("duplicatas: o par segue a regra do tipo das duas entidades", () => {
   assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, [regra("setor", 1)]).length, 0, "Compras Municipais não tem ligações");
 });
 
-console.log("== Regras de mínimo por tipo: grafo ==");
+console.log("== Regras de mínimo por tipo: grafo (vizinhos visíveis) ==");
 
-const nosMistos = [no("s1", 4), no("s2", 2), no("s3", 0), no("p1", 0, "procedimento"), no("p2", 1, "procedimento"), no("c1", 0, "setor")];
-const grafoMisto = {
-  nodes: nosMistos,
-  edges: [],
-  nodesById: new Map(nosMistos.map((n) => [n.id, n])),
-  edgesById: new Map(),
-  edgesByNodeId: new Map(),
-  diagnostics: [],
-  metrics: {},
-} as unknown as AssembledKnowledgeGraph;
-const ids = (regras: RegraMinimoLigacoes[], tipos?: KnowledgeEntityType[]) =>
-  projectFilteredGraph(
-    grafoMisto,
-    {
-      ...createDefaultGraphFilterState(),
-      regrasLigacoes: regras,
-      ...(tipos ? { entityTypes: new Set<KnowledgeEntityType>(tipos) } : {}),
-    },
+function noG(id: string, tipo: KnowledgeEntityType, degree: number, extra: Partial<GraphNode> = {}): GraphNode {
+  return { ...no(id, degree, tipo), ...extra } as GraphNode;
+}
+
+function aresta(id: string, source: string, target: string, extra: Partial<GraphEdge> = {}): GraphEdge {
+  return {
+    id,
+    source,
+    target,
+    relation_type: "UTILIZA" as KnowledgeRelationType,
+    origin_kind: "documented",
+    confidence: 0.9,
+    validation_status: "pending",
+    secretaria_ids: [],
+    ...extra,
+  } as unknown as GraphEdge;
+}
+
+function montar(nodes: GraphNode[], edges: GraphEdge[]): AssembledKnowledgeGraph {
+  return {
+    nodes,
+    edges,
+    nodesById: new Map(nodes.map((n) => [n.id, n])),
+    edgesById: new Map(edges.map((e) => [e.id, e])),
+    edgesByNodeId: new Map(),
+    diagnostics: [],
+    metrics: {},
+  } as unknown as AssembledKnowledgeGraph;
+}
+
+function visiveis(
+  g: AssembledKnowledgeGraph,
+  regras: RegraMinimoLigacoes[],
+  extra: Partial<ReturnType<typeof createDefaultGraphFilterState>> = {},
+  selecao: { nodeId: string | null; edgeId: string | null } = semSelecao
+): string[] {
+  return projectFilteredGraph(g, { ...createDefaultGraphFilterState(), regrasLigacoes: regras, ...extra }, selecao).nodes.map((n) => n.id);
+}
+
+// Caso real da aba Geral: cinco setores ligados só à instrução normativa; CGM e Jurídica ligados a duas.
+const casoReal = montar(
+  [
+    noG("pi", "procedimento", 7),
+    noG("pa", "procedimento", 2),
+    noG("orgao", "setor", 1),
+    noG("creci", "setor", 1),
+    noG("divisao", "setor", 1),
+    noG("equipe", "setor", 1),
+    noG("procuradoria", "setor", 1),
+    noG("cgm", "setor", 2),
+    noG("sajur", "setor", 2),
+  ],
+  [
+    ...["orgao", "creci", "divisao", "equipe", "procuradoria", "cgm", "sajur"].map((s) => aresta(`pi-${s}`, "pi", s)),
+    aresta("pa-cgm", "pa", "cgm"),
+    aresta("pa-sajur", "pa", "sajur"),
+  ]
+);
+
+check("caso real: setores com 1 vizinho visível saem, os com 2 ficam", () => {
+  assert.deepEqual(visiveis(casoReal, [regra("setor", 2)]), ["pi", "pa", "cgm", "sajur"]);
+});
+
+check("sem regra, ou com regra mínima 1, os setores ficam", () => {
+  assert.equal(visiveis(casoReal, []).length, 9);
+  assert.equal(visiveis(casoReal, [regra("setor", 1)]).length, 9);
+});
+
+check("a regra de setor não mexe nos procedimentos (tipos sem regra não são filtrados)", () => {
+  assert.deepEqual(visiveis(casoReal, [regra("setor", 99)]), ["pi", "pa"]);
+});
+
+check("o grau da regra é o de vizinhos visíveis, não o grau total do nó", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 1), noG("x", "setor", 5)],
+    [aresta("e1", "pi", "x")]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi"], "x tem 5 relações ativas, mas só 1 vizinho no grafo");
+});
+
+check("arestas paralelas para o mesmo vizinho contam 1", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 3), noG("x", "setor", 3), noG("y", "setor", 2)],
+    [aresta("e1", "pi", "x"), aresta("e2", "pi", "x", { relation_type: "DEPENDE_DE" as KnowledgeRelationType }), aresta("e3", "x", "pi"), aresta("e4", "pi", "y")]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi"], "x tem 3 arestas, mas 1 vizinho distinto");
+  assert.deepEqual(visiveis(g, [regra("setor", 1)]), ["pi", "x", "y"]);
+});
+
+check("aresta de um nó nele mesmo não conta", () => {
+  const g = montar([noG("pi", "procedimento", 1), noG("x", "setor", 2)], [aresta("e1", "pi", "x"), aresta("e2", "x", "x")]);
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi"]);
+});
+
+check("em cadeia: tirar um nó baixa o grau dos vizinhos e a conta é refeita até estabilizar", () => {
+  const g = montar(
+    [noG("s1", "setor", 1), noG("s2", "setor", 2), noG("s3", "setor", 2), noG("s4", "setor", 1)],
+    [aresta("e1", "s1", "s2"), aresta("e2", "s2", "s3"), aresta("e3", "s3", "s4")]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), [], "as pontas saem e levam a cadeia inteira");
+  const comCiclo = montar(
+    [noG("s1", "setor", 1), noG("s2", "setor", 2), noG("s3", "setor", 2), noG("s4", "setor", 2), noG("s5", "setor", 2)],
+    [aresta("e1", "s1", "s2"), aresta("e2", "s2", "s3"), aresta("e3", "s3", "s4"), aresta("e4", "s4", "s2"), aresta("e5", "s4", "s5"), aresta("e6", "s5", "s3")]
+  );
+  assert.deepEqual(visiveis(comCiclo, [regra("setor", 2)]), ["s2", "s3", "s4", "s5"], "só s1 sai; o resto se sustenta");
+});
+
+check("cadeia atravessa tipos: setor que cai derruba o sistema que dependia dele", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 1), noG("c", "setor", 2), noG("sis", "sistema", 1)],
+    [aresta("e1", "pi", "c"), aresta("e2", "c", "sis")]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 3), regra("sistema", 1)]), ["pi"], "c cai (2 < 3) e sis fica sem vizinho");
+  assert.deepEqual(visiveis(g, [regra("setor", 2), regra("sistema", 1)]), ["pi", "c", "sis"]);
+});
+
+check("com só Procedimento e Sistema visíveis, Sistema com mínimo 3 vê só vizinhos visíveis (exemplo do pedido)", () => {
+  const g = montar(
+    [
+      noG("p1", "procedimento", 3),
+      noG("p2", "procedimento", 3),
+      noG("p3", "procedimento", 1),
+      noG("s1", "sistema", 3),
+      noG("s2", "sistema", 3),
+      noG("c", "setor", 2),
+    ],
+    [aresta("e1", "s1", "p1"), aresta("e2", "s1", "p2"), aresta("e3", "s1", "p3"), aresta("e4", "s2", "p1"), aresta("e5", "s2", "p2"), aresta("e6", "s2", "c"), aresta("e7", "c", "p3")]
+  );
+  const tipos = new Set<KnowledgeEntityType>(["procedimento", "sistema"]);
+  assert.deepEqual(visiveis(g, [regra("sistema", 3)], { entityTypes: tipos }), ["p1", "p2", "p3", "s1"], "s2 tem 3 relações, mas o setor está escondido");
+  assert.deepEqual(visiveis(g, [regra("sistema", 3)]), ["p1", "p2", "p3", "s1", "s2", "c"], "com o setor à vista, s2 fica");
+});
+
+check("combina com secretaria: vizinho de outra secretaria some e não conta", () => {
+  const g = montar(
+    [
+      noG("pi", "procedimento", 2, { secretaria_ids: ["A"] }),
+      noG("pa", "procedimento", 1, { secretaria_ids: ["B"] }),
+      noG("cgm", "setor", 2, { secretaria_ids: ["A", "B"] }),
+    ],
+    [aresta("e1", "pi", "cgm", { secretaria_ids: ["A"] }), aresta("e2", "pa", "cgm", { secretaria_ids: ["B"] })]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi", "pa", "cgm"]);
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], { secretariaId: "A" }), ["pi"]);
+});
+
+check("combina com busca: conta só os vizinhos da vizinhança da busca", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 2, { name: "Instrução normativa" }), noG("pa", "procedimento", 1, { name: "Processo" }), noG("cgm", "setor", 2, { name: "CGM" })],
+    [aresta("e1", "pi", "cgm"), aresta("e2", "pa", "cgm")]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi", "pa", "cgm"]);
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], { searchQuery: "instrução" }), ["pi"], "o outro procedimento não está na busca");
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], { searchQuery: "cgm" }), ["pi", "pa", "cgm"], "buscando o próprio setor, os dois vizinhos entram");
+});
+
+check("combina com profundidade: só conta vizinhos dentro dos saltos escolhidos", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 2), noG("pa", "procedimento", 1), noG("cgm", "setor", 2), noG("o", "setor", 1)],
+    [aresta("e1", "pi", "cgm"), aresta("e2", "pa", "cgm"), aresta("e3", "pi", "o")]
+  );
+  const sel = { nodeId: "pi", edgeId: null };
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], { maxDepth: 2 }, sel), ["pi", "pa", "cgm"], "com 2 saltos o cgm vê pi e pa; o sai");
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], { maxDepth: 1 }, sel), ["pi"], "com 1 salto o cgm só vê pi");
+});
+
+check("realce e busca não ficam com nós que saíram pela regra", () => {
+  const sub = projectFilteredGraph(
+    casoReal,
+    { ...createDefaultGraphFilterState(), regrasLigacoes: [regra("setor", 2)], searchQuery: "orgao" },
     semSelecao
-  ).nodes.map((n) => n.id);
-
-check("regra só de Sistema: procedimentos e setor continuam todos", () => {
-  assert.deepEqual(ids([regra("sistema", 3)]), ["s1", "p1", "p2", "c1"]);
+  );
+  assert.deepEqual(sub.nodes.map((n) => n.id), ["pi"], "o setor achado tem 1 vizinho e sai; o procedimento (sem regra) fica");
+  assert.equal(sub.searchMatchedNodeIds.size, 0);
+  const sel = projectFilteredGraph(
+    casoReal,
+    { ...createDefaultGraphFilterState(), regrasLigacoes: [regra("setor", 2)] },
+    { nodeId: "pi", edgeId: null }
+  );
+  assert.ok(!sel.highlightedNodeIds.has("orgao") && sel.highlightedNodeIds.has("cgm"));
+  assert.ok(!sel.highlightedEdgeIds.has("pi-orgao") && sel.highlightedEdgeIds.has("pi-cgm"));
 });
 
-check("com só Procedimento e Sistema visíveis, Sistema com mínimo 3 e Procedimento inteiro (exemplo do pedido)", () => {
-  assert.deepEqual(ids([regra("sistema", 3)], ["procedimento", "sistema"]), ["s1", "p1", "p2"]);
+console.log("== Regra geral x regra por tipo ==");
+
+check("'Todos os tipos' mantém a conta de todas as relações ativas, mesmo com nós escondidos", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 3), noG("x", "setor", 3), noG("s1", "sistema", 1), noG("s2", "sistema", 1)],
+    [aresta("e1", "pi", "x"), aresta("e2", "x", "s1"), aresta("e3", "x", "s2")]
+  );
+  const soSetorEProc = { entityTypes: new Set<KnowledgeEntityType>(["procedimento", "setor"]) };
+  assert.deepEqual(visiveis(g, todos(2), soSetorEProc), ["pi", "x"], "x tem 3 relações ativas, mesmo com 1 vizinho visível");
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], soSetorEProc), ["pi"], "regra do tipo conta só o que está visível");
 });
 
-check("a regra de um tipo escondido nos tipos visíveis não traz o tipo de volta", () => {
-  assert.deepEqual(ids([regra("setor", 0)], ["sistema"]), ["s1", "s2", "s3"]);
-  assert.deepEqual(ids([regra("procedimento", 1)], ["sistema"]), ["s1", "s2", "s3"]);
+check("com as duas regras, o nó precisa passar nas duas, cada uma com o seu critério", () => {
+  const g = montar(
+    [noG("p1", "procedimento", 3), noG("p2", "procedimento", 3), noG("a", "setor", 2), noG("b", "setor", 4), noG("c", "setor", 4)],
+    [aresta("e1", "p1", "a"), aresta("e2", "p2", "a"), aresta("e3", "p1", "b"), aresta("e4", "p2", "b"), aresta("e5", "p1", "c")]
+  );
+  const regras = [regra(TIPO_TODOS, 3), regra("setor", 2)];
+  assert.deepEqual(visiveis(g, regras), ["p1", "p2", "b"], "a: grau 2 < 3 (geral); c: só 1 vizinho (tipo); b passa nas duas");
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["p1", "p2", "a", "b"]);
+  assert.deepEqual(visiveis(g, todos(3)), ["p1", "p2", "b", "c"]);
 });
 
-check("várias regras e 'todos os tipos' juntas no grafo", () => {
-  assert.deepEqual(ids([regra("sistema", 3), regra("procedimento", 1)]), ["s1", "p2", "c1"]);
-  assert.deepEqual(ids([regra(TIPO_TODOS, 1), regra("sistema", 3)]), ["s1", "p2"]);
+check("a regra geral age primeiro: o que ela esconde deixa de contar como vizinho visível", () => {
+  const g = montar(
+    [noG("pi", "procedimento", 2), noG("folha", "sistema", 1), noG("x", "setor", 2)],
+    [aresta("e1", "pi", "x"), aresta("e2", "folha", "x")]
+  );
+  assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi", "folha", "x"]);
+  assert.deepEqual(visiveis(g, [regra(TIPO_TODOS, 2), regra("setor", 2)]), ["pi"], "folha (grau 1) sai pela geral, então x fica com 1 vizinho");
 });
 
-check("no grafo, mínimo maior que tudo esvazia só o tipo da regra", () => {
-  assert.deepEqual(ids([regra("sistema", 99)]), ["p1", "p2", "c1"]);
+check("a iteração das regras de tipo não refaz a regra geral: o grau total não muda quando um vizinho sai", () => {
+  const g = montar(
+    [noG("y", "sistema", 2), noG("s1", "setor", 1), noG("s2", "setor", 1)],
+    [aresta("e1", "y", "s1"), aresta("e2", "y", "s2")]
+  );
+  assert.deepEqual(visiveis(g, [regra(TIPO_TODOS, 1), regra("setor", 2)]), ["y"], "setores saem pela regra de tipo; y segue com 2 relações ativas");
+  assert.deepEqual(visiveis(g, [regra(TIPO_TODOS, 1), regra("setor", 2), regra("sistema", 1)]), [], "se y também tem regra de tipo, a iteração o leva junto");
+});
+
+check("auxiliares: mínimo geral e mínimo específico são separados", () => {
+  const regras = [regra(TIPO_TODOS, 2), regra("setor", 5)];
+  assert.equal(minimoGeralDeLigacoes(regras), 2);
+  assert.equal(minimoGeralDeLigacoes([regra("setor", 5)]), 0);
+  assert.equal(minimoEspecificoDoTipo(regras, "setor"), 5);
+  assert.equal(minimoEspecificoDoTipo(regras, "sistema"), 0);
+  assert.equal(minimoDoTipo(regras, "setor"), 5, "no catálogo as duas usam a mesma conta, então vale a maior");
+});
+
+check("idsQueSobramComRegrasDeLigacoes: sem regra ninguém sai; ignora a regra geral", () => {
+  const nodes = [{ id: "a", tipo: "setor" as const }, { id: "b", tipo: "setor" as const }];
+  assert.deepEqual([...idsQueSobramComRegrasDeLigacoes(nodes, [], undefined)], ["a", "b"]);
+  assert.deepEqual([...idsQueSobramComRegrasDeLigacoes(nodes, [], todos(5))], ["a", "b"], "a geral é aplicada por quem chama, com o grau total");
+  assert.deepEqual([...idsQueSobramComRegrasDeLigacoes(nodes, [], [regra("setor", 1)])], []);
+});
+
+check("passaRegrasNaVistaDoGrafo: geral pelo grau; tipo pela vista, só se o tipo está visível", () => {
+  const vista = new Set(["a"]);
+  const tipos = new Set<KnowledgeEntityType>(["setor"]);
+  const regras = [regra(TIPO_TODOS, 2), regra("setor", 1)];
+  assert.equal(passaRegrasNaVistaDoGrafo("a", "setor", 2, regras, vista, tipos), true);
+  assert.equal(passaRegrasNaVistaDoGrafo("b", "setor", 2, regras, vista, tipos), false, "regra de tipo: fora da vista");
+  assert.equal(passaRegrasNaVistaDoGrafo("a", "setor", 1, regras, vista, tipos), false, "regra geral: grau 1 < 2");
+  assert.equal(passaRegrasNaVistaDoGrafo("b", "setor", 2, regras, vista, new Set()), true, "tipo desmarcado não tem o que contar");
 });
 
 console.log(`\n${ok} verificações passaram.`);

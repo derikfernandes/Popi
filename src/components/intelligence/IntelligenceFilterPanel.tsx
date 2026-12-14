@@ -23,11 +23,13 @@ import {
 } from "../../types/intelligence";
 import { normalizePlainText } from "../../utils/entityNormalization";
 import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
-import { definirRegraDeLigacoes, passaRegrasDeLigacoes, regrasDeLigacoesLigadas, removerRegraDeLigacoes } from "../../utils/minimoLigacoes";
+import { definirRegraDeLigacoes, passaRegrasNaVistaDoGrafo, regrasDeLigacoesLigadas, removerRegraDeLigacoes } from "../../utils/minimoLigacoes";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
   graph: AssembledKnowledgeGraph;
+  /** Ids dos nós que aparecem hoje no grafo; as regras de tipo contam só quem está aqui. */
+  idsNaVista: ReadonlySet<string>;
   secretarias: Secretaria[];
   filters: GraphFilterState;
   setFilters: React.Dispatch<React.SetStateAction<GraphFilterState>>;
@@ -38,6 +40,7 @@ interface IntelligenceFilterPanelProps {
 
 function IntelligenceFilterPanel({
   graph,
+  idsNaVista,
   secretarias,
   filters,
   setFilters,
@@ -50,11 +53,11 @@ function IntelligenceFilterPanel({
   const entityCounts = useMemo(() => {
     const counts = new Map<KnowledgeEntityType, number>();
     for (const node of graph.nodes) {
-      if (!passaRegrasDeLigacoes(node.degree, node.entity_type, filters.regrasLigacoes)) continue;
+      if (!passaRegrasNaVistaDoGrafo(node.id, node.entity_type, node.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) continue;
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes, filters.regrasLigacoes]);
+  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
@@ -101,7 +104,7 @@ function IntelligenceFilterPanel({
     if (!q) return [];
     return graph.nodes
       .filter((n) => {
-        if (!passaRegrasDeLigacoes(n.degree, n.entity_type, filters.regrasLigacoes)) return false;
+        if (!passaRegrasNaVistaDoGrafo(n.id, n.entity_type, n.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) return false;
         const hay = [
           n.name,
           ...n.aliases,
@@ -110,7 +113,7 @@ function IntelligenceFilterPanel({
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes]);
+  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
 
   const hasActiveFilters =
     filters.searchQuery.trim() !== "" ||

@@ -180,4 +180,16 @@ await check("a versão do painel do grafo usa o mesmo componente, com título e 
   await m.desmontar();
 });
 
+await check("no grafo a ajuda explica a diferença: regra de tipo conta o que está visível; 'Todos os tipos' conta todas as relações ativas", async () => {
+  const m = await montar([], "grafo");
+  const texto = m.container.textContent || "";
+  assert.match(texto, /conta só as ligações com o que está visível no grafo/);
+  assert.match(texto, /"Todos os tipos": conta todas as relações ativas, mesmo as com nós escondidos/);
+  assert.match(texto, /o nó precisa passar nas duas/);
+  await m.desmontar();
+  const c = await montar([], "catalogo");
+  assert.doesNotMatch(c.container.textContent || "", /visível no grafo/);
+  await c.desmontar();
+});
+
 console.log(`\n${ok} verificações passaram.`);

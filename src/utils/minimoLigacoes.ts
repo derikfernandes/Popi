@@ -141,6 +141,16 @@ export function minimoDoTipo(regras: readonly RegraMinimoLigacoes[] | undefined,
   return minimo;
 }
 
+/** Mínimo da regra "Todos os tipos" (0 se não houver). Conta todas as relações ativas, também as ligadas a nós escondidos no grafo. */
+export function minimoGeralDeLigacoes(regras: readonly RegraMinimoLigacoes[] | undefined): number {
+  return normalizarRegrasDeLigacoes(regras).find((r) => r.tipo === TIPO_TODOS)?.minimo ?? 0;
+}
+
+/** Mínimo da regra do próprio tipo (0 se não houver), sem olhar a regra "Todos os tipos". No grafo conta só vizinhos visíveis. */
+export function minimoEspecificoDoTipo(regras: readonly RegraMinimoLigacoes[] | undefined, tipo: KnowledgeEntityType): number {
+  return normalizarRegrasDeLigacoes(regras).find((r) => r.tipo === tipo)?.minimo ?? 0;
+}
+
 /** Tipos sem regra (e sem regra para todos) não são filtrados. */
 export function passaRegrasDeLigacoes(
   contagem: number,
@@ -160,6 +170,72 @@ export function filtrarPorRegrasDeLigacoes<T>(
   if (!regrasDeLigacoesLigadas(regras)) return itens;
   const normalizadas = normalizarRegrasDeLigacoes(regras);
   return itens.filter((item) => passaRegrasDeLigacoes(contar(item), tipoDe(item), normalizadas));
+}
+
+/**
+ * Poda de grafo: devolve os ids que continuam depois de aplicar as regras DE TIPO ESPECÍFICO (a regra
+ * "Todos os tipos" fica de fora, pois conta todas as relações ativas e é aplicada antes) contando só os
+ * vizinhos DISTINTOS que também continuam à vista. Duas arestas para o mesmo vizinho contam 1, e laço
+ * (aresta de um nó nele mesmo) não conta. Tirar um nó baixa o grau dos vizinhos dele, então a conta é
+ * refeita até estabilizar (como um "k-core" por tipo). Sem regras, ninguém sai.
+ */
+export function idsQueSobramComRegrasDeLigacoes(
+  nos: ReadonlyArray<{ id: string; tipo: KnowledgeEntityType }>,
+  arestas: ReadonlyArray<{ source: string; target: string }>,
+  regras: readonly RegraMinimoLigacoes[] | undefined
+): Set<string> {
+  const sobram = new Set(nos.map((n) => n.id));
+  const normalizadas = normalizarRegrasDeLigacoes(regras);
+  if (normalizadas.length === 0) return sobram;
+
+  const vizinhos = new Map<string, Set<string>>();
+  for (const a of arestas) {
+    if (a.source === a.target || !sobram.has(a.source) || !sobram.has(a.target)) continue;
+    if (!vizinhos.has(a.source)) vizinhos.set(a.source, new Set());
+    if (!vizinhos.has(a.target)) vizinhos.set(a.target, new Set());
+    vizinhos.get(a.source)!.add(a.target);
+    vizinhos.get(a.target)!.add(a.source);
+  }
+
+  const minimoPorNo = new Map<string, number>();
+  const fila: string[] = [];
+  for (const n of nos) {
+    const minimo = minimoEspecificoDoTipo(normalizadas, n.tipo);
+    if (minimo === 0) continue;
+    minimoPorNo.set(n.id, minimo);
+    if ((vizinhos.get(n.id)?.size ?? 0) < minimo) fila.push(n.id);
+  }
+
+  while (fila.length > 0) {
+    const id = fila.pop()!;
+    if (!sobram.delete(id)) continue;
+    for (const v of vizinhos.get(id) ?? []) {
+      if (!sobram.has(v)) continue;
+      const set = vizinhos.get(v)!;
+      set.delete(id);
+      const minimo = minimoPorNo.get(v);
+      if (minimo !== undefined && set.size < minimo) fila.push(v);
+    }
+  }
+  return sobram;
+}
+
+/**
+ * Para contadores e legenda do grafo: "Todos os tipos" olha as relações ativas do nó (grau); a regra do
+ * próprio tipo exige que o item esteja na vista atual do grafo (só vale para tipos que estão marcados
+ * como visíveis; tipo desmarcado não tem o que contar e segue só com a regra geral).
+ */
+export function passaRegrasNaVistaDoGrafo(
+  id: string,
+  tipo: KnowledgeEntityType,
+  grau: number,
+  regras: readonly RegraMinimoLigacoes[] | undefined,
+  idsNaVista: ReadonlySet<string>,
+  tiposVisiveis: ReadonlySet<KnowledgeEntityType>
+): boolean {
+  if (!passaMinimoDeLigacoes(grau, minimoGeralDeLigacoes(regras))) return false;
+  if (minimoEspecificoDoTipo(regras, tipo) === 0 || !tiposVisiveis.has(tipo)) return true;
+  return idsNaVista.has(id);
 }
 
 export function nomeDoTipoDaRegra(tipo: TipoDaRegraDeLigacoes): string {

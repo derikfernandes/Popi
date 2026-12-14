@@ -17,13 +17,16 @@ interface Props {
   idDoTeste?: string;
 }
 
-const AJUDA = "Escolha o tipo e o mínimo de relações ativas. Tipos sem regra aparecem inteiros.";
+const AJUDA_CATALOGO = "Escolha o tipo e o mínimo de relações ativas. Tipos sem regra aparecem inteiros.";
+const AJUDA_GRAFO =
+  "Regra de um tipo: conta só as ligações com o que está visível no grafo (depois dos outros filtros e das outras regras). \"Todos os tipos\": conta todas as relações ativas, mesmo as com nós escondidos. Com as duas, o nó precisa passar nas duas. Tipos sem regra aparecem inteiros.";
 
 /**
  * "Mínimo de ligações por tipo": seletor de tipo + número + botão Adicionar, e cada regra vira um chip que se
- * remove com um clique. "Todos os tipos" vale para qualquer tipo; junto com uma regra de tipo, vale a maior.
+ * remove com um clique. "Todos os tipos" vale para qualquer tipo; junto com uma regra de tipo, o item precisa passar nas duas.
  */
 export default function FiltroMinimoLigacoes({ regras, aoAdicionar, aoRemover, variante = "catalogo", idDoTeste = "filtro-minimo-ligacoes" }: Props) {
+  const ajuda = variante === "grafo" ? AJUDA_GRAFO : AJUDA_CATALOGO;
   const [tipo, setTipo] = useState<TipoDaRegraDeLigacoes>(TIPO_TODOS);
   const [texto, setTexto] = useState("");
   const minimo = normalizarMinimoLigacoes(texto);
@@ -49,7 +52,7 @@ export default function FiltroMinimoLigacoes({ regras, aoAdicionar, aoRemover, v
             : "block text-[11px] font-bold text-slate-700"
         }
         htmlFor={`${idDoTeste}-tipo`}
-        title={AJUDA}
+        title={ajuda}
       >
         Mínimo de ligações por tipo
       </label>
@@ -103,7 +106,7 @@ export default function FiltroMinimoLigacoes({ regras, aoAdicionar, aoRemover, v
         </button>
       </div>
       <p id={`${idDoTeste}-ajuda`} className="text-[11px] text-slate-500">
-        {AJUDA}
+        {ajuda}
       </p>
       {regras.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" data-testid={`${idDoTeste}-regras`} aria-label="Regras de mínimo de ligações">

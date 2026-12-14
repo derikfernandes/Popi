@@ -26,7 +26,7 @@ import {
   type KnowledgeEntityType,
 } from "../types/intelligence";
 import { computePerspectiveInsights } from "../utils/perspectiveInsights";
-import { filtrarPorRegrasDeLigacoes } from "../utils/minimoLigacoes";
+import { passaRegrasNaVistaDoGrafo } from "../utils/minimoLigacoes";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
@@ -93,12 +93,16 @@ function PopIntelligenceWorkspace() {
     [graph, diagnosticViews, perspective]
   );
 
+  const idsNaVista = useMemo(() => new Set(subgraph.nodes.map((n) => n.id)), [subgraph.nodes]);
+
   const legendNodes = useMemo(() => {
     const allowed = PERSPECTIVE_META[perspective].entityTypes;
-    const doGrafo = filtrarPorRegrasDeLigacoes(graph.nodes, filters.regrasLigacoes, (n) => n.entity_type, (n) => n.degree);
+    const doGrafo = graph.nodes.filter((n) =>
+      passaRegrasNaVistaDoGrafo(n.id, n.entity_type, n.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)
+    );
     if (allowed.length === 0) return doGrafo;
     return doGrafo.filter((n) => allowed.includes(n.entity_type));
-  }, [graph.nodes, perspective, filters.regrasLigacoes]);
+  }, [graph.nodes, perspective, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
 
   const openDiagnosticsCount = useMemo(
     () => diagnosticViews.filter((d) => d.validation_status !== "rejected").length,
@@ -279,6 +283,7 @@ function PopIntelligenceWorkspace() {
           {!leftCollapsed && (
             <IntelligenceFilterPanel
               graph={graph}
+              idsNaVista={idsNaVista}
               secretarias={formSecretarias}
               filters={filters}
               setFilters={setFilters}
