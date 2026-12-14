@@ -26,6 +26,7 @@ import {
   type KnowledgeEntityType,
 } from "../types/intelligence";
 import { computePerspectiveInsights } from "../utils/perspectiveInsights";
+import { filtrarPorMinimoDeLigacoes } from "../utils/minimoLigacoes";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
@@ -94,9 +95,10 @@ function PopIntelligenceWorkspace() {
 
   const legendNodes = useMemo(() => {
     const allowed = PERSPECTIVE_META[perspective].entityTypes;
-    if (allowed.length === 0) return graph.nodes;
-    return graph.nodes.filter((n) => allowed.includes(n.entity_type));
-  }, [graph.nodes, perspective]);
+    const doGrafo = filtrarPorMinimoDeLigacoes(graph.nodes, filters.minLigacoes, (n) => n.degree);
+    if (allowed.length === 0) return doGrafo;
+    return doGrafo.filter((n) => allowed.includes(n.entity_type));
+  }, [graph.nodes, perspective, filters.minLigacoes]);
 
   const openDiagnosticsCount = useMemo(
     () => diagnosticViews.filter((d) => d.validation_status !== "rejected").length,

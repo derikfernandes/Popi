@@ -35,4 +35,22 @@ assert.ok(!html.includes('data-testid="visao-geral-risco-todas"'), "zero não vi
 assert.ok(html.includes("1 possível duplicata"), "mostra o total de pares no singular");
 assert.ok(html.includes("2 no histórico"));
 assert.ok(!/fase/i.test(html), "sem jargão");
+assert.ok(!html.includes("visao-geral-minimo-ligacoes"), "sem filtro, sem aviso");
+
+const comFiltro = renderToStaticMarkup(
+  <VisaoGeralCatalogo
+    resumo={resumo}
+    quantidadeDePares={1}
+    quantidadeNoHistorico={2}
+    minLigacoes={3}
+    aoAbrirTipo={() => {}}
+    aoVerDuplicatas={() => {}}
+    aoVerHistorico={() => {}}
+  />
+);
+assert.ok(comFiltro.includes('data-testid="visao-geral-minimo-ligacoes"'), "avisa que os números estão filtrados");
+assert.ok(comFiltro.includes("pelo menos 3 relações ativas"));
+assert.ok(renderToStaticMarkup(
+  <VisaoGeralCatalogo resumo={resumo} quantidadeDePares={0} quantidadeNoHistorico={0} minLigacoes={1} aoAbrirTipo={() => {}} aoVerDuplicatas={() => {}} aoVerHistorico={() => {}} />
+).includes("pelo menos 1 relação ativa"), "singular");
 console.log("Visão geral: renderização ok.");
