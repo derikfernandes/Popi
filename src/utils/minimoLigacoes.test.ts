@@ -10,15 +10,28 @@ import {
   MAX_MINIMO_LIGACOES,
   contagemDeLigacoesAtivas,
   contarLigacoesAtivas,
+  TIPO_TODOS,
+  definirRegraDeLigacoes,
+  descreverRegrasDeLigacoes,
   filtrarPorMinimoDeLigacoes,
+  filtrarPorRegrasDeLigacoes,
+  minimoDoTipo,
   minimoLigacoesLigado,
   normalizarMinimoLigacoes,
+  normalizarRegrasDeLigacoes,
   passaMinimoDeLigacoes,
+  passaRegrasDeLigacoes,
+  regrasDeLigacoesLigadas,
+  removerRegraDeLigacoes,
+  type RegraMinimoLigacoes,
 } from "./minimoLigacoes.ts";
 import { criarRelacao, chaveRef } from "./relacoesCatalogo.ts";
 import { filtrarParesPorMinimoDeLigacoes, paresDeDuplicatas, resumoPorTipo } from "./visaoCatalogo.ts";
 
 const agora = "2026-03-01T10:00:00.000Z";
+
+const todos = (minimo: number): RegraMinimoLigacoes[] => [{ tipo: TIPO_TODOS, minimo }];
+const regra = (tipo: RegraMinimoLigacoes["tipo"], minimo: number): RegraMinimoLigacoes => ({ tipo, minimo });
 
 let ok = 0;
 function check(nome: string, fn: () => void) {
@@ -201,58 +214,58 @@ function consultar(extra: Partial<ConsultaCatalogo> = {}) {
 const nomes = (linhas: ReturnType<typeof consultar>) => linhas.map((l) => l.entidade.nome).sort();
 
 check("padrão (0) não filtra: aparecem todas as ativas, até as sem ligação", () => {
-  assert.deepEqual(nomes(consultar()), nomes(consultar({ minLigacoes: 0 })));
+  assert.deepEqual(nomes(consultar()), nomes(consultar({ regrasLigacoes: [] })));
   assert.ok(nomes(consultar()).includes("Setor sem ligação"));
 });
 
 check("N = 2 mostra só quem tem 2 ou mais; N = 3 só Compras", () => {
-  assert.deepEqual(nomes(consultar({ minLigacoes: 2 })), ["Compras", "Fiscal", "SAP"]);
-  assert.deepEqual(nomes(consultar({ minLigacoes: 3 })), ["Compras"]);
+  assert.deepEqual(nomes(consultar({ regrasLigacoes: todos(2) })), ["Compras", "Fiscal", "SAP"]);
+  assert.deepEqual(nomes(consultar({ regrasLigacoes: todos(3) })), ["Compras"]);
 });
 
 check("N maior que todas as entidades: lista vazia", () => {
-  assert.deepEqual(consultar({ minLigacoes: 50 }), []);
+  assert.deepEqual(consultar({ regrasLigacoes: todos(50) }), []);
 });
 
 check("fundidas e arquivadas não passam, mesmo marcando 'mostrar fundidas e arquivadas'", () => {
-  const lista = nomes(consultar({ minLigacoes: 1, incluirInativas: true }));
+  const lista = nomes(consultar({ regrasLigacoes: todos(1), incluirInativas: true }));
   assert.ok(!lista.includes("SAP antigo"));
   assert.ok(!lista.includes("Setor extinto"));
 });
 
 check("combina com os outros filtros (tipo e busca)", () => {
-  assert.deepEqual(nomes(consultar({ minLigacoes: 2, tipos: ["sistema"] })), ["SAP"]);
-  assert.deepEqual(nomes(consultar({ minLigacoes: 2, busca: "fiscal" })), ["Fiscal"]);
+  assert.deepEqual(nomes(consultar({ regrasLigacoes: todos(2), tipos: ["sistema"] })), ["SAP"]);
+  assert.deepEqual(nomes(consultar({ regrasLigacoes: todos(2), busca: "fiscal" })), ["Fiscal"]);
 });
 
 check("o filtro conta em 'Limpar filtros'", () => {
   assert.equal(contarFiltrosLigados(CONSULTA_PADRAO), 0);
-  assert.equal(contarFiltrosLigados({ ...CONSULTA_PADRAO, minLigacoes: 2 }), 1);
-  assert.equal(contarFiltrosLigados({ ...CONSULTA_PADRAO, minLigacoes: 0, semPopi: true }), 1);
+  assert.equal(contarFiltrosLigados({ ...CONSULTA_PADRAO, regrasLigacoes: todos(2) }), 1);
+  assert.equal(contarFiltrosLigados({ ...CONSULTA_PADRAO, regrasLigacoes: [], semPopi: true }), 1);
 });
 
 console.log("== Mínimo de ligações: visão geral e duplicatas ==");
 
 check("resumo por tipo só conta as ativas que chegam ao mínimo", () => {
   const sem = resumoPorTipo(catalogo, indice);
-  const com = resumoPorTipo(catalogo, indice, 2);
+  const com = resumoPorTipo(catalogo, indice, todos(2));
   const setor = (r: typeof sem) => r.find((x) => x.tipo === "setor")!;
   const sistema = (r: typeof sem) => r.find((x) => x.tipo === "sistema")!;
   assert.equal(setor(sem).ativas, 4);
   assert.equal(setor(com).ativas, 2, "Compras e Fiscal");
   assert.equal(sistema(com).ativas, 1, "só SAP");
   assert.equal(setor(com).noHistorico, setor(sem).noHistorico, "histórico não muda");
-  assert.equal(resumoPorTipo(catalogo, indice, 0).reduce((a, r) => a + r.ativas, 0), sem.reduce((a, r) => a + r.ativas, 0));
+  assert.equal(resumoPorTipo(catalogo, indice, []).reduce((a, r) => a + r.ativas, 0), sem.reduce((a, r) => a + r.ativas, 0));
 });
 
 check("par de duplicatas só aparece se as duas entidades chegam ao mínimo", () => {
   const pares = paresDeDuplicatas(catalogo);
   assert.equal(pares.length, 1);
-  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, 0).length, 1);
-  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, 1).length, 0, "Compras Municipais não tem ligações");
+  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, []).length, 1);
+  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, todos(1)).length, 0, "Compras Municipais não tem ligações");
   const ligada = montarIndiceDeLigacoes(catalogo, [...relacoes, rel(comprasMunicipais, sap, "UTILIZA")], "org-a");
-  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, ligada, 1).length, 1);
-  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, ligada, 2).length, 0, "Compras Municipais só tem 1");
+  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, ligada, todos(1)).length, 1);
+  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, ligada, todos(2)).length, 0, "Compras Municipais só tem 1");
 });
 
 console.log("== Mínimo de ligações: grafo ==");
@@ -294,19 +307,181 @@ const grafo = {
 const semSelecao = { nodeId: null, edgeId: null };
 
 check("o filtro padrão do grafo vem sem mínimo", () => {
-  assert.equal(createDefaultGraphFilterState().minLigacoes, 0);
+  assert.deepEqual(createDefaultGraphFilterState().regrasLigacoes, []);
   assert.deepEqual(projectFilteredGraph(grafo, createDefaultGraphFilterState(), semSelecao).nodes.map((n) => n.id), ["a", "b", "c", "d"]);
 });
 
 check("no grafo, N esconde quem tem menos de N relações ativas", () => {
-  const filtros = { ...createDefaultGraphFilterState(), minLigacoes: 1 };
+  const filtros = { ...createDefaultGraphFilterState(), regrasLigacoes: todos(1) };
   assert.deepEqual(projectFilteredGraph(grafo, filtros, semSelecao).nodes.map((n) => n.id), ["a", "b", "c"]);
-  assert.deepEqual(projectFilteredGraph(grafo, { ...filtros, minLigacoes: 3 }, semSelecao).nodes.map((n) => n.id), ["a"]);
+  assert.deepEqual(projectFilteredGraph(grafo, { ...filtros, regrasLigacoes: todos(3) }, semSelecao).nodes.map((n) => n.id), ["a"]);
 });
 
 check("no grafo, N maior que tudo deixa o mapa vazio", () => {
-  const filtros = { ...createDefaultGraphFilterState(), minLigacoes: 10 };
+  const filtros = { ...createDefaultGraphFilterState(), regrasLigacoes: todos(10) };
   assert.deepEqual(projectFilteredGraph(grafo, filtros, semSelecao).nodes, []);
+});
+
+console.log("== Regras de mínimo por tipo: helper ==");
+
+check("normalizar: descarta tipo desconhecido e mínimo vazio/0/inválido; uma regra por tipo (a última vence)", () => {
+  assert.deepEqual(normalizarRegrasDeLigacoes(undefined), []);
+  assert.deepEqual(normalizarRegrasDeLigacoes("x"), []);
+  assert.deepEqual(
+    normalizarRegrasDeLigacoes([
+      { tipo: "sistema", minimo: 3 },
+      { tipo: "inexistente", minimo: 2 },
+      { tipo: "setor", minimo: 0 },
+      { tipo: "cargo", minimo: "abc" },
+      null,
+      { tipo: "sistema", minimo: "5" },
+      { tipo: TIPO_TODOS, minimo: 2.9 },
+    ]),
+    [regra("sistema", 5), regra(TIPO_TODOS, 2)]
+  );
+  assert.equal(regrasDeLigacoesLigadas([]), false);
+  assert.equal(regrasDeLigacoesLigadas(undefined), false);
+  assert.equal(regrasDeLigacoesLigadas([regra("setor", 1)]), true);
+});
+
+check("definir: adiciona, troca o mínimo do mesmo tipo (sem duplicar) e 0 ou vazio tira a regra", () => {
+  let regras: RegraMinimoLigacoes[] = [];
+  regras = definirRegraDeLigacoes(regras, "sistema", 3);
+  regras = definirRegraDeLigacoes(regras, "setor", 2);
+  assert.deepEqual(regras, [regra("sistema", 3), regra("setor", 2)]);
+  regras = definirRegraDeLigacoes(regras, "sistema", 4);
+  assert.deepEqual(regras, [regra("sistema", 4), regra("setor", 2)], "troca no lugar");
+  assert.deepEqual(definirRegraDeLigacoes(regras, "sistema", 0), [regra("setor", 2)]);
+  assert.deepEqual(definirRegraDeLigacoes(regras, "setor", ""), [regra("sistema", 4)]);
+  assert.deepEqual(definirRegraDeLigacoes(regras, "cargo", -1), regras, "mínimo inválido não cria regra");
+  assert.deepEqual(definirRegraDeLigacoes([], "tipo-falso" as never, 3), []);
+  assert.deepEqual(regras, [regra("sistema", 4), regra("setor", 2)], "não altera a lista original");
+});
+
+check("remover tira só a regra do tipo", () => {
+  const regras = [regra("sistema", 3), regra(TIPO_TODOS, 1)];
+  assert.deepEqual(removerRegraDeLigacoes(regras, "sistema"), [regra(TIPO_TODOS, 1)]);
+  assert.deepEqual(removerRegraDeLigacoes(regras, "cargo"), regras);
+  assert.deepEqual(removerRegraDeLigacoes([], TIPO_TODOS), []);
+});
+
+check("minimoDoTipo: tipo sem regra não é filtrado; 'todos' vale para qualquer tipo; vale a maior", () => {
+  const regras = [regra("sistema", 3)];
+  assert.equal(minimoDoTipo(regras, "sistema"), 3);
+  assert.equal(minimoDoTipo(regras, "procedimento"), 0, "sem regra, sem filtro");
+  assert.equal(minimoDoTipo([regra(TIPO_TODOS, 2)], "cargo"), 2);
+  assert.equal(minimoDoTipo([regra(TIPO_TODOS, 2), regra("sistema", 5)], "sistema"), 5);
+  assert.equal(minimoDoTipo([regra(TIPO_TODOS, 4), regra("sistema", 1)], "sistema"), 4);
+  assert.equal(minimoDoTipo(undefined, "sistema"), 0);
+});
+
+check("passaRegrasDeLigacoes: sem regra passa até quem tem 0 relações", () => {
+  assert.equal(passaRegrasDeLigacoes(0, "sistema", []), true);
+  assert.equal(passaRegrasDeLigacoes(0, "sistema", [regra("setor", 9)]), true, "regra de outro tipo não conta");
+  assert.equal(passaRegrasDeLigacoes(2, "sistema", [regra("sistema", 3)]), false);
+  assert.equal(passaRegrasDeLigacoes(3, "sistema", [regra("sistema", 3)]), true);
+});
+
+check("filtrarPorRegrasDeLigacoes: devolve a mesma lista sem regras; filtra só o tipo da regra", () => {
+  const itens = [sap, planilha, compras, fiscal, isolado];
+  const contar = (e: EntidadeCatalogo) => contarLigacoesAtivas(indice, e);
+  assert.equal(filtrarPorRegrasDeLigacoes(itens, [], (e) => e.tipo, contar), itens);
+  assert.equal(filtrarPorRegrasDeLigacoes(itens, undefined, (e) => e.tipo, contar), itens);
+  const so = (regras: RegraMinimoLigacoes[]) => filtrarPorRegrasDeLigacoes(itens, regras, (e) => e.tipo, contar).map((e) => e.nome);
+  assert.deepEqual(so([regra("sistema", 2)]), ["SAP", "Compras", "Fiscal", "Setor sem ligação"], "setores ficam todos");
+  assert.deepEqual(so([regra("sistema", 2), regra("setor", 3)]), ["SAP", "Compras"], "duas regras, uma por tipo");
+  assert.deepEqual(so([regra(TIPO_TODOS, 1), regra("setor", 3)]), ["SAP", "Planilha de compras", "Compras"]);
+  assert.deepEqual(so([regra("sistema", 99)]), ["Compras", "Fiscal", "Setor sem ligação"], "mínimo alto some com o tipo todo");
+});
+
+check("descrever as regras em português para os avisos", () => {
+  assert.equal(descreverRegrasDeLigacoes([]), "");
+  assert.equal(
+    descreverRegrasDeLigacoes([regra("sistema", 3), regra("setor", 1)]),
+    "Sistemas e Ferramentas: pelo menos 3 relações ativas; Setores e Departamentos: pelo menos 1 relação ativa"
+  );
+  assert.equal(descreverRegrasDeLigacoes([regra(TIPO_TODOS, 2)]), "Todos os tipos: pelo menos 2 relações ativas");
+});
+
+console.log("== Regras de mínimo por tipo: catálogo ==");
+
+check("regra só de Sistema: setores aparecem todos, sistemas só com 2 ou mais", () => {
+  const lista = nomes(consultar({ regrasLigacoes: [regra("sistema", 2)] }));
+  assert.deepEqual(lista, ["Compras", "Compras Municipais", "Fiscal", "SAP", "Setor sem ligação"]);
+});
+
+check("várias regras juntas; mescladas e arquivadas continuam de fora", () => {
+  const lista = nomes(consultar({ regrasLigacoes: [regra("sistema", 2), regra("setor", 3)], incluirInativas: true }));
+  assert.deepEqual(lista, ["Compras", "SAP"]);
+  assert.ok(!lista.includes("SAP antigo") && !lista.includes("Setor extinto"));
+});
+
+check("regra de um tipo não esconde nada quando só se olha outro tipo", () => {
+  assert.deepEqual(nomes(consultar({ regrasLigacoes: [regra("setor", 3)], tipos: ["sistema"] })), ["Planilha de compras", "SAP"]);
+});
+
+check("'Limpar filtros' conta uma por regra", () => {
+  assert.equal(contarFiltrosLigados({ ...CONSULTA_PADRAO, regrasLigacoes: [regra("sistema", 2), regra("setor", 1)] }), 2);
+});
+
+check("resumo por tipo aplica a regra de cada tipo; tipo sem regra fica intacto", () => {
+  const sem = resumoPorTipo(catalogo, indice);
+  const com = resumoPorTipo(catalogo, indice, [regra("sistema", 2)]);
+  const ativas = (r: typeof sem, tipo: KnowledgeEntityType) => r.find((x) => x.tipo === tipo)!.ativas;
+  assert.equal(ativas(com, "sistema"), 1, "só SAP");
+  assert.equal(ativas(com, "setor"), ativas(sem, "setor"), "setores intactos");
+  assert.equal(ativas(resumoPorTipo(catalogo, indice, [regra("sistema", 2), regra("setor", 3)]), "setor"), 1, "só Compras");
+});
+
+check("duplicatas: o par segue a regra do tipo das duas entidades", () => {
+  const pares = paresDeDuplicatas(catalogo);
+  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, [regra("sistema", 5)]).length, 1, "regra de outro tipo não afeta o par de setores");
+  assert.equal(filtrarParesPorMinimoDeLigacoes(pares, indice, [regra("setor", 1)]).length, 0, "Compras Municipais não tem ligações");
+});
+
+console.log("== Regras de mínimo por tipo: grafo ==");
+
+const nosMistos = [no("s1", 4), no("s2", 2), no("s3", 0), no("p1", 0, "procedimento"), no("p2", 1, "procedimento"), no("c1", 0, "setor")];
+const grafoMisto = {
+  nodes: nosMistos,
+  edges: [],
+  nodesById: new Map(nosMistos.map((n) => [n.id, n])),
+  edgesById: new Map(),
+  edgesByNodeId: new Map(),
+  diagnostics: [],
+  metrics: {},
+} as unknown as AssembledKnowledgeGraph;
+const ids = (regras: RegraMinimoLigacoes[], tipos?: KnowledgeEntityType[]) =>
+  projectFilteredGraph(
+    grafoMisto,
+    {
+      ...createDefaultGraphFilterState(),
+      regrasLigacoes: regras,
+      ...(tipos ? { entityTypes: new Set<KnowledgeEntityType>(tipos) } : {}),
+    },
+    semSelecao
+  ).nodes.map((n) => n.id);
+
+check("regra só de Sistema: procedimentos e setor continuam todos", () => {
+  assert.deepEqual(ids([regra("sistema", 3)]), ["s1", "p1", "p2", "c1"]);
+});
+
+check("com só Procedimento e Sistema visíveis, Sistema com mínimo 3 e Procedimento inteiro (exemplo do pedido)", () => {
+  assert.deepEqual(ids([regra("sistema", 3)], ["procedimento", "sistema"]), ["s1", "p1", "p2"]);
+});
+
+check("a regra de um tipo escondido nos tipos visíveis não traz o tipo de volta", () => {
+  assert.deepEqual(ids([regra("setor", 0)], ["sistema"]), ["s1", "s2", "s3"]);
+  assert.deepEqual(ids([regra("procedimento", 1)], ["sistema"]), ["s1", "s2", "s3"]);
+});
+
+check("várias regras e 'todos os tipos' juntas no grafo", () => {
+  assert.deepEqual(ids([regra("sistema", 3), regra("procedimento", 1)]), ["s1", "p2", "c1"]);
+  assert.deepEqual(ids([regra(TIPO_TODOS, 1), regra("sistema", 3)]), ["s1", "p2"]);
+});
+
+check("no grafo, mínimo maior que tudo esvazia só o tipo da regra", () => {
+  assert.deepEqual(ids([regra("sistema", 99)]), ["p1", "p2", "c1"]);
 });
 
 console.log(`\n${ok} verificações passaram.`);

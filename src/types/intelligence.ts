@@ -530,6 +530,17 @@ export type PerspectiveId =
   | "riscos"
   | "eficiencia";
 
+/** Valor de `tipo` de uma regra de mínimo de ligações que vale para todos os tipos de entidade. */
+export const TIPO_TODOS = "todos" as const;
+
+export type TipoDaRegraDeLigacoes = KnowledgeEntityType | typeof TIPO_TODOS;
+
+/** "Entidades deste tipo precisam ter pelo menos `minimo` relações ativas." */
+export interface RegraMinimoLigacoes {
+  tipo: TipoDaRegraDeLigacoes;
+  minimo: number;
+}
+
 export interface GraphFilterState {
   /** Perspectiva de análise ativa: lente sobre a mesma base de conhecimento. */
   perspective: PerspectiveId;
@@ -542,8 +553,11 @@ export interface GraphFilterState {
   minConfidence: "all" | "medio" | "alto";
   maxDepth: 1 | 2 | 3 | "all";
   showRejected: boolean;
-  /** Só entidades com pelo menos esta quantidade de relações ativas (não rejeitadas). 0 = sem filtro. */
-  minLigacoes: number;
+  /**
+   * Regras de mínimo de ligações, uma por tipo de entidade (ou para "todos os tipos"). Entidade só aparece
+   * com pelo menos o mínimo de relações ativas (não rejeitadas). Tipo sem regra não é filtrado.
+   */
+  regrasLigacoes: RegraMinimoLigacoes[];
 }
 
 export interface DiagnosticContextPopi {

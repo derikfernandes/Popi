@@ -3,7 +3,8 @@ import { KNOWLEDGE_ENTITY_TYPES } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
 import { duplicataAindaValeAviso, situacaoDaEntidade } from "./consultaCatalogo";
 import { contarLigacoesVisiveis, ligacoesDaEntidade, type IndiceDeLigacoes } from "./explorarCatalogo";
-import { contarLigacoesAtivas, filtrarPorMinimoDeLigacoes, passaMinimoDeLigacoes } from "./minimoLigacoes";
+import { contarLigacoesAtivas, filtrarPorRegrasDeLigacoes, passaRegrasDeLigacoes } from "./minimoLigacoes";
+import type { RegraMinimoLigacoes } from "../types/intelligence";
 
 /**
  * Visões de leitura do catálogo para a tela "Explorar": resumo por tipo, lista única de possíveis
@@ -26,10 +27,10 @@ export interface ResumoDoTipo {
 }
 
 /**
- * Com `minLigacoes` maior que 0, só entram na conta as entidades ativas com pelo menos essa quantidade de
- * relações ativas. O histórico (fundidas, arquivadas, movidas) não tem relações ativas e não muda.
+ * Com regras de mínimo de ligações, só entram na conta as entidades ativas que cumprem a regra do próprio
+ * tipo (ou a de "todos os tipos"). O histórico (fundidas, arquivadas, movidas) não muda.
  */
-export function resumoPorTipo(catalogo: CatalogoPorTipo, indice: IndiceDeLigacoes, minLigacoes = 0): ResumoDoTipo[] {
+export function resumoPorTipo(catalogo: CatalogoPorTipo, indice: IndiceDeLigacoes, regrasLigacoes: RegraMinimoLigacoes[] = []): ResumoDoTipo[] {
   return KNOWLEDGE_ENTITY_TYPES.map((tipo) => {
     const r: ResumoDoTipo = {
       tipo,
@@ -48,7 +49,7 @@ export function resumoPorTipo(catalogo: CatalogoPorTipo, indice: IndiceDeLigacoe
         r.noHistorico++;
         continue;
       }
-      if (!passaMinimoDeLigacoes(contarLigacoesAtivas(indice, e), minLigacoes)) continue;
+      if (!passaRegrasDeLigacoes(contarLigacoesAtivas(indice, e), tipo, regrasLigacoes)) continue;
       r.ativas++;
       const situacao = situacaoDaEntidade(e);
       if (situacao === "validada") r.validadas++;
@@ -124,13 +125,21 @@ export function paresDeDuplicatas(catalogo: CatalogoPorTipo): ParDeDuplicata[] {
   );
 }
 
-/** Com mínimo de ligações, o par só aparece se as duas entidades (a que não está à vista não conta) o atingem. */
-export function filtrarParesPorMinimoDeLigacoes(pares: ParDeDuplicata[], indice: IndiceDeLigacoes, minLigacoes: number): ParDeDuplicata[] {
-  return filtrarPorMinimoDeLigacoes(
+/**
+ * Com regras de mínimo de ligações, o par só aparece se as duas entidades cumprem a regra do tipo de cada
+ * uma. O alvo que não está à vista não conta.
+ */
+export function filtrarParesPorMinimoDeLigacoes(
+  pares: ParDeDuplicata[],
+  indice: IndiceDeLigacoes,
+  regrasLigacoes: RegraMinimoLigacoes[]
+): ParDeDuplicata[] {
+  return filtrarPorRegrasDeLigacoes(
     pares,
-    minLigacoes,
-    (p) => Math.min(contarLigacoesAtivas(indice, p.entidade), p.alvo ? contarLigacoesAtivas(indice, p.alvo) : Infinity)
-  );
+    regrasLigacoes,
+    (p) => p.entidade.tipo,
+    (p) => contarLigacoesAtivas(indice, p.entidade)
+  ).filter((p) => !p.alvo || passaRegrasDeLigacoes(contarLigacoesAtivas(indice, p.alvo), p.alvo.tipo, regrasLigacoes));
 }
 
 // --- Comparar duas entidades -------------------------------------------------------------------

@@ -23,7 +23,7 @@ import {
 } from "../../types/intelligence";
 import { normalizePlainText } from "../../utils/entityNormalization";
 import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
-import { minimoLigacoesLigado, passaMinimoDeLigacoes } from "../../utils/minimoLigacoes";
+import { definirRegraDeLigacoes, passaRegrasDeLigacoes, regrasDeLigacoesLigadas, removerRegraDeLigacoes } from "../../utils/minimoLigacoes";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
@@ -50,11 +50,11 @@ function IntelligenceFilterPanel({
   const entityCounts = useMemo(() => {
     const counts = new Map<KnowledgeEntityType, number>();
     for (const node of graph.nodes) {
-      if (!passaMinimoDeLigacoes(node.degree, filters.minLigacoes)) continue;
+      if (!passaRegrasDeLigacoes(node.degree, node.entity_type, filters.regrasLigacoes)) continue;
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes, filters.minLigacoes]);
+  }, [graph.nodes, filters.regrasLigacoes]);
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
@@ -101,7 +101,7 @@ function IntelligenceFilterPanel({
     if (!q) return [];
     return graph.nodes
       .filter((n) => {
-        if (!passaMinimoDeLigacoes(n.degree, filters.minLigacoes)) return false;
+        if (!passaRegrasDeLigacoes(n.degree, n.entity_type, filters.regrasLigacoes)) return false;
         const hay = [
           n.name,
           ...n.aliases,
@@ -110,7 +110,7 @@ function IntelligenceFilterPanel({
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, filters.searchQuery, filters.minLigacoes]);
+  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes]);
 
   const hasActiveFilters =
     filters.searchQuery.trim() !== "" ||
@@ -120,7 +120,7 @@ function IntelligenceFilterPanel({
     filters.minConfidence !== "all" ||
     filters.maxDepth !== "all" ||
     filters.showRejected ||
-    minimoLigacoesLigado(filters.minLigacoes) ||
+    regrasDeLigacoesLigadas(filters.regrasLigacoes) ||
     filters.entityTypes.size < KNOWLEDGE_ENTITY_TYPES.length ||
     filters.relationTypes.size < KNOWLEDGE_RELATION_TYPES.length;
 
@@ -285,8 +285,11 @@ function IntelligenceFilterPanel({
         </div>
 
         <FiltroMinimoLigacoes
-          valor={filters.minLigacoes}
-          aoMudar={(minLigacoes) => setFilters((prev) => ({ ...prev, minLigacoes }))}
+          regras={filters.regrasLigacoes}
+          aoAdicionar={(tipo, minimo) =>
+            setFilters((prev) => ({ ...prev, regrasLigacoes: definirRegraDeLigacoes(prev.regrasLigacoes, tipo, minimo) }))
+          }
+          aoRemover={(tipo) => setFilters((prev) => ({ ...prev, regrasLigacoes: removerRegraDeLigacoes(prev.regrasLigacoes, tipo) }))}
           variante="grafo"
           idDoTeste="grafo-filtro-minimo-ligacoes"
         />

@@ -42,15 +42,16 @@ const comFiltro = renderToStaticMarkup(
     resumo={resumo}
     quantidadeDePares={1}
     quantidadeNoHistorico={2}
-    minLigacoes={3}
+    regrasLigacoes={[{ tipo: "sistema", minimo: 3 }]}
     aoAbrirTipo={() => {}}
     aoVerDuplicatas={() => {}}
     aoVerHistorico={() => {}}
   />
 );
 assert.ok(comFiltro.includes('data-testid="visao-geral-minimo-ligacoes"'), "avisa que os números estão filtrados");
-assert.ok(comFiltro.includes("pelo menos 3 relações ativas"));
+assert.ok(comFiltro.includes("Sistemas e Ferramentas: pelo menos 3 relações ativas"));
+assert.ok(comFiltro.includes("Tipos sem regra não são filtrados"));
 assert.ok(renderToStaticMarkup(
-  <VisaoGeralCatalogo resumo={resumo} quantidadeDePares={0} quantidadeNoHistorico={0} minLigacoes={1} aoAbrirTipo={() => {}} aoVerDuplicatas={() => {}} aoVerHistorico={() => {}} />
-).includes("pelo menos 1 relação ativa"), "singular");
+  <VisaoGeralCatalogo resumo={resumo} quantidadeDePares={0} quantidadeNoHistorico={0} regrasLigacoes={[{ tipo: "todos", minimo: 1 }]} aoAbrirTipo={() => {}} aoVerDuplicatas={() => {}} aoVerHistorico={() => {}} />
+).includes("Todos os tipos: pelo menos 1 relação ativa"), "singular");
 console.log("Visão geral: renderização ok.");
