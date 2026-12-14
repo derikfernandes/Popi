@@ -3,6 +3,7 @@ import { KNOWLEDGE_ENTITY_TYPES } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
 import { duplicataAindaValeAviso, situacaoDaEntidade } from "./consultaCatalogo";
 import { contarLigacoesVisiveis, ligacoesDaEntidade, type IndiceDeLigacoes } from "./explorarCatalogo";
+import { contarLigacoesAtivas, filtrarPorMinimoDeLigacoes, passaMinimoDeLigacoes } from "./minimoLigacoes";
 
 /**
  * Visões de leitura do catálogo para a tela "Explorar": resumo por tipo, lista única de possíveis
@@ -24,7 +25,11 @@ export interface ResumoDoTipo {
   noHistorico: number;
 }
 
-export function resumoPorTipo(catalogo: CatalogoPorTipo, indice: IndiceDeLigacoes): ResumoDoTipo[] {
+/**
+ * Com `minLigacoes` maior que 0, só entram na conta as entidades ativas com pelo menos essa quantidade de
+ * relações ativas. O histórico (fundidas, arquivadas, movidas) não tem relações ativas e não muda.
+ */
+export function resumoPorTipo(catalogo: CatalogoPorTipo, indice: IndiceDeLigacoes, minLigacoes = 0): ResumoDoTipo[] {
   return KNOWLEDGE_ENTITY_TYPES.map((tipo) => {
     const r: ResumoDoTipo = {
       tipo,
@@ -43,6 +48,7 @@ export function resumoPorTipo(catalogo: CatalogoPorTipo, indice: IndiceDeLigacoe
         r.noHistorico++;
         continue;
       }
+      if (!passaMinimoDeLigacoes(contarLigacoesAtivas(indice, e), minLigacoes)) continue;
       r.ativas++;
       const situacao = situacaoDaEntidade(e);
       if (situacao === "validada") r.validadas++;
@@ -115,6 +121,15 @@ export function paresDeDuplicatas(catalogo: CatalogoPorTipo): ParDeDuplicata[] {
     (a, b) =>
       KNOWLEDGE_ENTITY_TYPES.indexOf(a.entidade.tipo) - KNOWLEDGE_ENTITY_TYPES.indexOf(b.entidade.tipo) ||
       a.entidade.nome.localeCompare(b.entidade.nome, "pt-BR", { sensitivity: "base" })
+  );
+}
+
+/** Com mínimo de ligações, o par só aparece se as duas entidades (a que não está à vista não conta) o atingem. */
+export function filtrarParesPorMinimoDeLigacoes(pares: ParDeDuplicata[], indice: IndiceDeLigacoes, minLigacoes: number): ParDeDuplicata[] {
+  return filtrarPorMinimoDeLigacoes(
+    pares,
+    minLigacoes,
+    (p) => Math.min(contarLigacoesAtivas(indice, p.entidade), p.alvo ? contarLigacoesAtivas(indice, p.alvo) : Infinity)
   );
 }
 

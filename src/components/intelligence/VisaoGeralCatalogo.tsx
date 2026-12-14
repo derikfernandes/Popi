@@ -19,6 +19,8 @@ interface Props {
   aoAbrirTipo: (tipo: KnowledgeEntityType, filtro: AtalhoDeFiltro) => void;
   quantidadeDePares: number;
   quantidadeNoHistorico: number;
+  /** Mínimo de ligações em uso (0 = sem filtro): os números do resumo já vêm filtrados. */
+  minLigacoes?: number;
   aoVerDuplicatas: () => void;
   aoVerHistorico: () => void;
 }
@@ -60,6 +62,7 @@ export default function VisaoGeralCatalogo({
   resumo,
   quantidadeDePares,
   quantidadeNoHistorico,
+  minLigacoes = 0,
   aoAbrirTipo,
   aoVerDuplicatas,
   aoVerHistorico,
@@ -73,6 +76,12 @@ export default function VisaoGeralCatalogo({
         <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
           O que existe em cada tipo, em que situação está e o que ainda falta. Clique num número para ver a lista.
         </p>
+        {minLigacoes > 0 && (
+          <p className="text-xs font-bold text-blue-800 mt-1" data-testid="visao-geral-minimo-ligacoes">
+            Contando só entidades com {minLigacoes === 1 ? "pelo menos 1 relação ativa" : `pelo menos ${minLigacoes} relações ativas`}.
+            O histórico não muda.
+          </p>
+        )}
       </header>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2" data-testid="visao-geral-totais">

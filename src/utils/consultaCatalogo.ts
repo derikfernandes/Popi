@@ -2,6 +2,7 @@ import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade, TipoCa
 import { KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
 import { contarLigacoesVisiveis, type IndiceDeLigacoes } from "./explorarCatalogo";
+import { contarLigacoesAtivas, minimoLigacoesLigado, passaMinimoDeLigacoes } from "./minimoLigacoes";
 
 /**
  * Busca, filtros e ordenação do catálogo para a tela "Explorar". Só lê o que a pessoa já carregou
@@ -34,6 +35,8 @@ export interface ConsultaCatalogo {
   semPopi: boolean;
   /** Inclui as entidades fundidas em outra e as arquivadas (por padrão só as ativas). */
   incluirInativas: boolean;
+  /** Só entidades com pelo menos esta quantidade de relações ativas. 0 = sem filtro. */
+  minLigacoes: number;
   ordem: OrdemDaLista;
 }
 
@@ -46,6 +49,7 @@ export const CONSULTA_PADRAO: Omit<ConsultaCatalogo, "tipos"> = {
   semRelacao: false,
   semPopi: false,
   incluirInativas: false,
+  minLigacoes: 0,
   ordem: "nome",
 };
 
@@ -118,6 +122,7 @@ export function consultarCatalogo(
       if (consulta.semPopi && e.total_popis > 0) continue;
       const ligacoes = contarLigacoesVisiveis(indice, e);
       if (consulta.semRelacao && ligacoes > 0) continue;
+      if (!passaMinimoDeLigacoes(contarLigacoesAtivas(indice, e), consulta.minLigacoes)) continue;
       if (!combinaComBusca(e, consulta.busca)) continue;
       linhas.push({ entidade: e, ligacoes, duplicata });
     }
@@ -150,13 +155,17 @@ export function secretariasDoCatalogo(catalogo: CatalogoPorTipo): string[] {
 }
 
 /** Quantos filtros de análise (além da busca) estão ligados, para avisar "limpar filtros". */
-export function contarFiltrosLigados(c: Pick<ConsultaCatalogo, "situacao" | "secretariaId" | "semDefinicao" | "semRelacao" | "semPopi" | "incluirInativas">): number {
+export function contarFiltrosLigados(
+  c: Pick<ConsultaCatalogo, "situacao" | "secretariaId" | "semDefinicao" | "semRelacao" | "semPopi" | "incluirInativas"> &
+    Partial<Pick<ConsultaCatalogo, "minLigacoes">>
+): number {
   return (
     (c.situacao !== "todas" ? 1 : 0) +
     (c.secretariaId ? 1 : 0) +
     (c.semDefinicao ? 1 : 0) +
     (c.semRelacao ? 1 : 0) +
     (c.semPopi ? 1 : 0) +
-    (c.incluirInativas ? 1 : 0)
+    (c.incluirInativas ? 1 : 0) +
+    (minimoLigacoesLigado(c.minLigacoes ?? 0) ? 1 : 0)
   );
 }

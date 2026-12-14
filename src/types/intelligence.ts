@@ -542,6 +542,8 @@ export interface GraphFilterState {
   minConfidence: "all" | "medio" | "alto";
   maxDepth: 1 | 2 | 3 | "all";
   showRejected: boolean;
+  /** Só entidades com pelo menos esta quantidade de relações ativas (não rejeitadas). 0 = sem filtro. */
+  minLigacoes: number;
 }
 
 export interface DiagnosticContextPopi {

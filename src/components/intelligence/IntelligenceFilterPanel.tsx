@@ -23,6 +23,8 @@ import {
 } from "../../types/intelligence";
 import { normalizePlainText } from "../../utils/entityNormalization";
 import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
+import { minimoLigacoesLigado, passaMinimoDeLigacoes } from "../../utils/minimoLigacoes";
+import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
   graph: AssembledKnowledgeGraph;
@@ -48,10 +50,11 @@ function IntelligenceFilterPanel({
   const entityCounts = useMemo(() => {
     const counts = new Map<KnowledgeEntityType, number>();
     for (const node of graph.nodes) {
+      if (!passaMinimoDeLigacoes(node.degree, filters.minLigacoes)) continue;
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes]);
+  }, [graph.nodes, filters.minLigacoes]);
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
@@ -98,6 +101,7 @@ function IntelligenceFilterPanel({
     if (!q) return [];
     return graph.nodes
       .filter((n) => {
+        if (!passaMinimoDeLigacoes(n.degree, filters.minLigacoes)) return false;
         const hay = [
           n.name,
           ...n.aliases,
@@ -106,7 +110,7 @@ function IntelligenceFilterPanel({
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, filters.searchQuery]);
+  }, [graph.nodes, filters.searchQuery, filters.minLigacoes]);
 
   const hasActiveFilters =
     filters.searchQuery.trim() !== "" ||
@@ -116,6 +120,7 @@ function IntelligenceFilterPanel({
     filters.minConfidence !== "all" ||
     filters.maxDepth !== "all" ||
     filters.showRejected ||
+    minimoLigacoesLigado(filters.minLigacoes) ||
     filters.entityTypes.size < KNOWLEDGE_ENTITY_TYPES.length ||
     filters.relationTypes.size < KNOWLEDGE_RELATION_TYPES.length;
 
@@ -278,6 +283,13 @@ function IntelligenceFilterPanel({
             })}
           </div>
         </div>
+
+        <FiltroMinimoLigacoes
+          valor={filters.minLigacoes}
+          aoMudar={(minLigacoes) => setFilters((prev) => ({ ...prev, minLigacoes }))}
+          variante="grafo"
+          idDoTeste="grafo-filtro-minimo-ligacoes"
+        />
 
         {/* Filtro por Secretaria / Setor */}
         <div className="space-y-2.5">
