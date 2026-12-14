@@ -8,8 +8,8 @@ import { STATUS_VISUAL } from "./EntidadeCatalogoAcoes";
 import DetalheEntidadeCatalogo from "./DetalheEntidadeCatalogo";
 import VisaoGeralCatalogo, { type AtalhoDeFiltro } from "./VisaoGeralCatalogo";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
-import { useMinimoLigacoes } from "../../hooks/useMinimoLigacoes";
-import { contarLigacoesAtivas, minimoLigacoesLigado, passaMinimoDeLigacoes } from "../../utils/minimoLigacoes";
+import { useRegrasLigacoes } from "../../hooks/useRegrasLigacoes";
+import { contarLigacoesAtivas, passaRegrasDeLigacoes, regrasDeLigacoesLigadas } from "../../utils/minimoLigacoes";
 import DuplicatasDoCatalogo from "./DuplicatasDoCatalogo";
 import HistoricoDoCatalogo from "./HistoricoDoCatalogo";
 import type { ResultadoFusao } from "../../firebaseFusaoCore";
@@ -81,7 +81,7 @@ export default function CatalogoEntidadesPanel() {
   const { catalogo, carregando, tiposComFalha, recarregar, podeValidar, validar, ocupado, erro, limparErro, desfazerFusao } =
     useCatalogo();
   const { recarregarRelacoes, relacoes } = usePopIntelligence();
-  const { minimo: minLigacoes, setMinimo: setMinLigacoes } = useMinimoLigacoes();
+  const { regras: regrasLigacoes, adicionar: adicionarRegra, remover: removerRegra, limpar: limparRegras } = useRegrasLigacoes();
   const location = useLocation();
   const navigate = useNavigate();
   const linkInicial = useMemo(() => lerLinkDeEntidade(location.search), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -160,10 +160,10 @@ export default function CatalogoEntidadesPanel() {
       semRelacao,
       semPopi,
       incluirInativas,
-      minLigacoes,
+      regrasLigacoes,
       ordem,
     }),
-    [buscaGlobal, tipoAtivo, busca, filtro, secretariaFiltro, semDefinicao, semRelacao, semPopi, incluirInativas, minLigacoes, ordem]
+    [buscaGlobal, tipoAtivo, busca, filtro, secretariaFiltro, semDefinicao, semRelacao, semPopi, incluirInativas, regrasLigacoes, ordem]
   );
   const linhasTodas = useMemo(
     () => consultarCatalogo(catalogo, indiceDeLigacoes, consulta),
@@ -197,7 +197,7 @@ export default function CatalogoEntidadesPanel() {
   const algumaValidavel = useMemo(() => filtradas.some((e) => podeValidar(e)), [filtradas, podeValidar]);
 
   const limparFiltros = ({ manterMinimo = false }: { manterMinimo?: boolean } = {}) => {
-    if (!manterMinimo) setMinLigacoes(0);
+    if (!manterMinimo) limparRegras();
     setFiltro("todas");
     setSecretariaFiltro("");
     setSemDefinicao(false);
@@ -245,10 +245,10 @@ export default function CatalogoEntidadesPanel() {
     if (ok) setMarcadas(new Set());
   };
 
-  const resumo = useMemo(() => resumoPorTipo(catalogo, indiceDeLigacoes, minLigacoes), [catalogo, indiceDeLigacoes, minLigacoes]);
+  const resumo = useMemo(() => resumoPorTipo(catalogo, indiceDeLigacoes, regrasLigacoes), [catalogo, indiceDeLigacoes, regrasLigacoes]);
   const pares = useMemo(
-    () => filtrarParesPorMinimoDeLigacoes(paresDeDuplicatas(catalogo), indiceDeLigacoes, minLigacoes),
-    [catalogo, indiceDeLigacoes, minLigacoes]
+    () => filtrarParesPorMinimoDeLigacoes(paresDeDuplicatas(catalogo), indiceDeLigacoes, regrasLigacoes),
+    [catalogo, indiceDeLigacoes, regrasLigacoes]
   );
   const itensDoHistorico = useMemo(() => historicoDoCatalogo(catalogo), [catalogo]);
 
@@ -286,17 +286,21 @@ export default function CatalogoEntidadesPanel() {
     () => KNOWLEDGE_ENTITY_TYPES.reduce((acc, t) => acc + catalogo[t].filter((e) => e.status_registro === "ativo").length, 0),
     [catalogo]
   );
-  const filtroDeLigacoesLigado = minimoLigacoesLigado(minLigacoes);
+  const filtroDeLigacoesLigado = regrasDeLigacoesLigadas(regrasLigacoes);
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row overflow-hidden bg-slate-50" data-testid="catalogo-entidades">
       <aside className="lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-white overflow-y-auto p-3">
         <div className="px-2 mb-3" data-testid="catalogo-minimo-ligacoes">
-          <FiltroMinimoLigacoes valor={minLigacoes} aoMudar={setMinLigacoes} idDoTeste="catalogo-filtro-minimo-ligacoes" />
+          <FiltroMinimoLigacoes
+            regras={regrasLigacoes}
+            aoAdicionar={adicionarRegra}
+            aoRemover={removerRegra}
+            idDoTeste="catalogo-filtro-minimo-ligacoes"
+          />
           {filtroDeLigacoesLigado && (
             <p className="text-[11px] text-slate-500 mt-1" data-testid="catalogo-minimo-ligacoes-aviso">
-              Só entidades com {minLigacoes === 1 ? "pelo menos 1 relação ativa" : `pelo menos ${minLigacoes} relações ativas`}. Vale para a visão geral, as listas e as
-              duplicatas; o histórico não muda.
+              Vale para a visão geral, as listas e as duplicatas; o histórico não muda.
             </p>
           )}
         </div>
@@ -336,7 +340,7 @@ export default function CatalogoEntidadesPanel() {
             const lista = catalogo[tipo].filter(
               (e) =>
                 e.status_registro === "ativo" &&
-                passaMinimoDeLigacoes(contarLigacoesAtivas(indiceDeLigacoes, e), minLigacoes)
+                passaRegrasDeLigacoes(contarLigacoesAtivas(indiceDeLigacoes, e), tipo, regrasLigacoes)
             );
             const pendentes = contarPendentes(lista);
             const ativo = secao === "tipos" && tipo === tipoAtivo && !buscaGlobal;
@@ -462,7 +466,7 @@ export default function CatalogoEntidadesPanel() {
             resumo={resumo}
             quantidadeDePares={pares.length}
             quantidadeNoHistorico={itensDoHistorico.length}
-            minLigacoes={minLigacoes}
+            regrasLigacoes={regrasLigacoes}
             aoAbrirTipo={abrirTipoComFiltro}
             aoVerDuplicatas={() => setSecao("duplicatas")}
             aoVerHistorico={() => {

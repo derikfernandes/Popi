@@ -1,5 +1,6 @@
 import React from "react";
-import { ENTITY_TYPE_META, type KnowledgeEntityType } from "../../types/intelligence";
+import { ENTITY_TYPE_META, type KnowledgeEntityType, type RegraMinimoLigacoes } from "../../types/intelligence";
+import { descreverRegrasDeLigacoes, regrasDeLigacoesLigadas } from "../../utils/minimoLigacoes";
 import { totalDoResumo, type ResumoDoTipo } from "../../utils/visaoCatalogo";
 
 export type AtalhoDeFiltro =
@@ -19,8 +20,8 @@ interface Props {
   aoAbrirTipo: (tipo: KnowledgeEntityType, filtro: AtalhoDeFiltro) => void;
   quantidadeDePares: number;
   quantidadeNoHistorico: number;
-  /** Mínimo de ligações em uso (0 = sem filtro): os números do resumo já vêm filtrados. */
-  minLigacoes?: number;
+  /** Regras de mínimo de ligações em uso (vazio = sem filtro): os números do resumo já vêm filtrados. */
+  regrasLigacoes?: RegraMinimoLigacoes[];
   aoVerDuplicatas: () => void;
   aoVerHistorico: () => void;
 }
@@ -62,7 +63,7 @@ export default function VisaoGeralCatalogo({
   resumo,
   quantidadeDePares,
   quantidadeNoHistorico,
-  minLigacoes = 0,
+  regrasLigacoes = [],
   aoAbrirTipo,
   aoVerDuplicatas,
   aoVerHistorico,
@@ -76,10 +77,10 @@ export default function VisaoGeralCatalogo({
         <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
           O que existe em cada tipo, em que situação está e o que ainda falta. Clique num número para ver a lista.
         </p>
-        {minLigacoes > 0 && (
+        {regrasDeLigacoesLigadas(regrasLigacoes) && (
           <p className="text-xs font-bold text-blue-800 mt-1" data-testid="visao-geral-minimo-ligacoes">
-            Contando só entidades com {minLigacoes === 1 ? "pelo menos 1 relação ativa" : `pelo menos ${minLigacoes} relações ativas`}.
-            O histórico não muda.
+            Contando só entidades que cumprem as regras de ligações ({descreverRegrasDeLigacoes(regrasLigacoes)}). Tipos sem regra
+            não são filtrados. O histórico não muda.
           </p>
         )}
       </header>

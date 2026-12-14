@@ -2,7 +2,8 @@ import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade, TipoCa
 import { KNOWLEDGE_ENTITY_TYPES, type KnowledgeEntityType } from "../types/intelligence";
 import { normalizePlainText } from "./entityNormalization";
 import { contarLigacoesVisiveis, type IndiceDeLigacoes } from "./explorarCatalogo";
-import { contarLigacoesAtivas, minimoLigacoesLigado, passaMinimoDeLigacoes } from "./minimoLigacoes";
+import { contarLigacoesAtivas, passaRegrasDeLigacoes } from "./minimoLigacoes";
+import type { RegraMinimoLigacoes } from "../types/intelligence";
 
 /**
  * Busca, filtros e ordenação do catálogo para a tela "Explorar". Só lê o que a pessoa já carregou
@@ -36,7 +37,7 @@ export interface ConsultaCatalogo {
   /** Inclui as entidades fundidas em outra e as arquivadas (por padrão só as ativas). */
   incluirInativas: boolean;
   /** Só entidades com pelo menos esta quantidade de relações ativas. 0 = sem filtro. */
-  minLigacoes: number;
+  regrasLigacoes: RegraMinimoLigacoes[];
   ordem: OrdemDaLista;
 }
 
@@ -49,7 +50,7 @@ export const CONSULTA_PADRAO: Omit<ConsultaCatalogo, "tipos"> = {
   semRelacao: false,
   semPopi: false,
   incluirInativas: false,
-  minLigacoes: 0,
+  regrasLigacoes: [],
   ordem: "nome",
 };
 
@@ -122,7 +123,7 @@ export function consultarCatalogo(
       if (consulta.semPopi && e.total_popis > 0) continue;
       const ligacoes = contarLigacoesVisiveis(indice, e);
       if (consulta.semRelacao && ligacoes > 0) continue;
-      if (!passaMinimoDeLigacoes(contarLigacoesAtivas(indice, e), consulta.minLigacoes)) continue;
+      if (!passaRegrasDeLigacoes(contarLigacoesAtivas(indice, e), e.tipo, consulta.regrasLigacoes)) continue;
       if (!combinaComBusca(e, consulta.busca)) continue;
       linhas.push({ entidade: e, ligacoes, duplicata });
     }
@@ -157,7 +158,7 @@ export function secretariasDoCatalogo(catalogo: CatalogoPorTipo): string[] {
 /** Quantos filtros de análise (além da busca) estão ligados, para avisar "limpar filtros". */
 export function contarFiltrosLigados(
   c: Pick<ConsultaCatalogo, "situacao" | "secretariaId" | "semDefinicao" | "semRelacao" | "semPopi" | "incluirInativas"> &
-    Partial<Pick<ConsultaCatalogo, "minLigacoes">>
+    Partial<Pick<ConsultaCatalogo, "regrasLigacoes">>
 ): number {
   return (
     (c.situacao !== "todas" ? 1 : 0) +
@@ -166,6 +167,6 @@ export function contarFiltrosLigados(
     (c.semRelacao ? 1 : 0) +
     (c.semPopi ? 1 : 0) +
     (c.incluirInativas ? 1 : 0) +
-    (minimoLigacoesLigado(c.minLigacoes ?? 0) ? 1 : 0)
+    (c.regrasLigacoes?.length ?? 0)
   );
 }

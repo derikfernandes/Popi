@@ -32,7 +32,7 @@ import {
   popiIdsShareSingleOrganizacao,
 } from "./orgIsolation";
 import { evaluatePopiIndexStatus } from "./contentHash";
-import { passaMinimoDeLigacoes } from "./minimoLigacoes";
+import { passaRegrasDeLigacoes } from "./minimoLigacoes";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -53,7 +53,7 @@ export function createDefaultGraphFilterState(): GraphFilterState {
     minConfidence: "all",
     maxDepth: "all",
     showRejected: false,
-    minLigacoes: 0,
+    regrasLigacoes: [],
   };
 }
 
@@ -936,7 +936,7 @@ export function projectFilteredGraph(
   for (const node of graph.nodes) {
     if (!filters.entityTypes.has(node.entity_type)) continue;
     if (perspectiveEntityTypes && !perspectiveEntityTypes.has(node.entity_type)) continue;
-    if (!passaMinimoDeLigacoes(node.degree, filters.minLigacoes)) continue;
+    if (!passaRegrasDeLigacoes(node.degree, node.entity_type, filters.regrasLigacoes)) continue;
 
     if (
       filters.secretariaId !== "all" &&
