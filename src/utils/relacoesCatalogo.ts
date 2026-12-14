@@ -25,6 +25,7 @@ import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
   clampConfidence,
+  normalizeEntityStem,
 } from "./entityNormalization.js";
 
 export const MAX_EVIDENCIAS_RELACAO = 8;
@@ -113,13 +114,59 @@ export interface EquivalenciaCatalogo {
   revisarDuplicata: boolean;
 }
 
+/** O que o catálogo diz sobre uma menção (uma ponta guardada na análise do POPI). */
+export type SituacaoDaRef =
+  | { situacao: "ativa"; equivalencia: EquivalenciaCatalogo }
+  /** A entidade foi arquivada, ou fundida em algo que não existe mais, ou o documento foi excluído. */
+  | { situacao: "excluida" }
+  /** Não dá para saber (documento fora da leitura desta pessoa ou catálogo ainda não lido). */
+  | { situacao: "desconhecida" };
+
+export interface ResolucaoDoCatalogo {
+  /** "chave de entidade extraída -> entidade que vale hoje" (nome, sinônimos e entidades fundidas). */
+  equivalencias: Map<string, EquivalenciaCatalogo>;
+  /** Chaves de entidades que saíram do catálogo (arquivadas, fundidas num destino que sumiu). */
+  excluidas: Set<string>;
+  /** Segue a referência `catalogo_ref` guardada na análise, passando por fusões e mudanças de tipo. */
+  resolverRef(ref: { tipo: string; id: string }): SituacaoDaRef;
+}
+
+export interface OpcoesResolucaoDoCatalogo {
+  /**
+   * Verdadeiro quando a leitura do catálogo daquele tipo está completa para quem vê o grafo:
+   * só então um documento que não existe mais conta como excluído. Sem isso (padrão), ausência
+   * não prova exclusão e a menção segue como antes.
+   */
+  cobreOTipo?: (tipo: KnowledgeEntityType) => boolean;
+}
+
+function chavesDaEntidade(ent: EntidadeCatalogo): Set<string> {
+  const chaves = new Set<string>();
+  chaves.add(chaveNoDoGrafo(ent.tipo, ent.nome_normalizado || normalizeEntityStem(ent.nome, ent.tipo)));
+  for (const sin of ent.sinonimos_normalizados || []) chaves.add(chaveNoDoGrafo(ent.tipo, sin));
+  for (const sin of ent.sinonimos || []) chaves.add(chaveNoDoGrafo(ent.tipo, normalizeEntityStem(sin, ent.tipo)));
+  const antes = ent.renomeada?.nome_normalizado_anterior;
+  if (antes) chaves.add(chaveNoDoGrafo(ent.tipo, antes));
+  return chaves;
+}
+
 /**
- * Mapa "chave de entidade extraída -> entidade do catálogo", no lugar das antigas resoluções.
- * Vale o nome principal de cada entidade e, depois, os sinônimos. Entidade mesclada ou
- * reclassificada aponta para a que vale hoje. Nunca funde duas entidades ativas diferentes.
+ * Tudo o que o grafo precisa saber do catálogo para aplicar fusões e exclusões na leitura, sem
+ * reanalisar os POPIs e sem ler nada novo do banco (usa só o catálogo já carregado).
+ *
+ * - Entidade fundida (cadeia A -> B -> C) aponta para a que vale hoje; nome e sinônimos de todas
+ *   as entidades da cadeia caem na mesma chave.
+ * - Entidade arquivada sem destino, ou fundida num destino que não existe mais, vira "excluída":
+ *   as menções a ela não devem virar nó solto.
+ * - Nunca funde duas entidades ativas diferentes; o nome de uma entidade ativa vale mais que um
+ *   sinônimo de outra.
  */
-export function montarEquivalencias(catalogo: CatalogoPorTipo): Map<string, EquivalenciaCatalogo> {
+export function montarResolucaoDoCatalogo(
+  catalogo: CatalogoPorTipo,
+  opcoes: OpcoesResolucaoDoCatalogo = {}
+): ResolucaoDoCatalogo {
   const indice = indexarCatalogo(catalogo);
+  const cobreOTipo = opcoes.cobreOTipo || (() => false);
   const todas = [...indice.values()]
     .filter((e) => e.tipo !== "procedimento")
     .sort((a, b) => a.tipo.localeCompare(b.tipo) || a.id.localeCompare(b.id));
@@ -132,7 +179,7 @@ export function montarEquivalencias(catalogo: CatalogoPorTipo): Map<string, Equi
     let eq: EquivalenciaCatalogo | null = null;
     if (alvo && alvo.status_registro === "ativo" && alvo.tipo !== "procedimento") {
       eq = {
-        chave: chaveNoDoGrafo(alvo.tipo, alvo.nome_normalizado),
+        chave: chaveNoDoGrafo(alvo.tipo, alvo.nome_normalizado || normalizeEntityStem(alvo.nome, alvo.tipo)),
         nome: alvo.nome,
         tipo: alvo.tipo,
         entidade: { tipo: alvo.tipo, id: alvo.id },
@@ -144,24 +191,69 @@ export function montarEquivalencias(catalogo: CatalogoPorTipo): Map<string, Equi
     return eq;
   };
 
-  const mapa = new Map<string, EquivalenciaCatalogo>();
+  /** A cadeia termina numa entidade que aponta para um documento que não está à vista. */
+  const cadeiaQuebrada = (ent: EntidadeCatalogo): EntidadeCatalogo | null => {
+    const { entidade: ultima } = resolverEntidadeFinal(indice, ent);
+    if (!ultima || ultima.status_registro === "ativo") return null;
+    const proximo = ultima.mesclado_em || ultima.reclassificado_para;
+    return proximo && !indice.has(chaveRef(proximo)) ? ultima : null;
+  };
+
+  /** Entidade que não vale mais e nunca vai valer: arquivada/fundida sem destino, ou destino excluído. */
+  const foiExcluida = (ent: EntidadeCatalogo): boolean => {
+    if (equivalenciaDe(ent)) return false;
+    const quebrada = cadeiaQuebrada(ent);
+    if (quebrada) {
+      const destino = quebrada.mesclado_em || quebrada.reclassificado_para!;
+      return cobreOTipo(destino.tipo as KnowledgeEntityType);
+    }
+    return true;
+  };
+
+  const equivalencias = new Map<string, EquivalenciaCatalogo>();
   for (const ent of todas) {
     if (ent.status_registro !== "ativo") continue;
     const eq = equivalenciaDe(ent);
-    if (eq && !mapa.has(chaveNoDoGrafo(ent.tipo, ent.nome_normalizado))) {
-      mapa.set(chaveNoDoGrafo(ent.tipo, ent.nome_normalizado), eq);
-    }
+    const chave = chaveNoDoGrafo(ent.tipo, ent.nome_normalizado || normalizeEntityStem(ent.nome, ent.tipo));
+    if (eq && !equivalencias.has(chave)) equivalencias.set(chave, eq);
   }
   for (const ent of todas) {
     const eq = equivalenciaDe(ent);
     if (!eq) continue;
-    const chaves = new Set<string>([chaveNoDoGrafo(ent.tipo, ent.nome_normalizado)]);
-    for (const sin of ent.sinonimos_normalizados || []) chaves.add(chaveNoDoGrafo(ent.tipo, sin));
-    for (const chave of chaves) {
-      if (!mapa.has(chave)) mapa.set(chave, eq);
+    for (const chave of chavesDaEntidade(ent)) {
+      if (!equivalencias.has(chave)) equivalencias.set(chave, eq);
     }
   }
-  return mapa;
+
+  const excluidas = new Set<string>();
+  for (const ent of todas) {
+    if (!foiExcluida(ent)) continue;
+    for (const chave of chavesDaEntidade(ent)) {
+      if (!equivalencias.has(chave)) excluidas.add(chave);
+    }
+  }
+
+  const resolverRef = (ref: { tipo: string; id: string }): SituacaoDaRef => {
+    if (ref.tipo === "procedimento") return { situacao: "desconhecida" };
+    const atual = indice.get(chaveRef(ref));
+    if (!atual) {
+      return cobreOTipo(ref.tipo as KnowledgeEntityType) ? { situacao: "excluida" } : { situacao: "desconhecida" };
+    }
+    const equivalencia = equivalenciaDe(atual);
+    if (equivalencia) return { situacao: "ativa", equivalencia };
+    return foiExcluida(atual) ? { situacao: "excluida" } : { situacao: "desconhecida" };
+  };
+
+  return { equivalencias, excluidas, resolverRef };
+}
+
+/**
+ * Mapa "chave de entidade extraída -> entidade do catálogo", no lugar das antigas resoluções.
+ * Vale o nome principal de cada entidade e, depois, os sinônimos. Entidade mesclada ou
+ * reclassificada aponta para a que vale hoje. Nunca funde duas entidades ativas diferentes.
+ */
+export function montarEquivalencias(catalogo: CatalogoPorTipo): Map<string, EquivalenciaCatalogo> {
+  return montarResolucaoDoCatalogo(catalogo).equivalencias;
 }
 
 /** Chave do nó no grafo para uma ponta de relação, já seguindo os ponteiros. */
@@ -169,7 +261,7 @@ export function chaveDoGrafoDaRef(indice: IndiceCatalogo, ref: RefEntidade): str
   if (ref.tipo === "procedimento") return chaveNoDoProcedimento(ref.id);
   const { entidade } = resolverEntidadeFinal(indice, ref);
   if (!entidade || entidade.status_registro !== "ativo" || entidade.tipo === "procedimento") return null;
-  return chaveNoDoGrafo(entidade.tipo, entidade.nome_normalizado);
+  return chaveNoDoGrafo(entidade.tipo, entidade.nome_normalizado || normalizeEntityStem(entidade.nome, entidade.tipo));
 }
 
 // --- Montagem de relações ------------------------------------------------------------------

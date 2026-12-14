@@ -23,7 +23,7 @@ import type { RelacaoCatalogo } from "../types/relacao";
 import {
   chaveDoGrafoDaRef,
   indexarCatalogo,
-  montarEquivalencias,
+  montarResolucaoDoCatalogo,
   type EquivalenciaCatalogo,
 } from "./relacoesCatalogo";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
@@ -116,6 +116,13 @@ export interface AssembleGraphParams {
    * organizações são descartados antes de montar o grafo.
    */
   organizacaoId?: string | null;
+  /**
+   * Diz se a leitura do catálogo de um tipo está completa para quem vê o grafo (catálogo já lido,
+   * sem falha e sem filtro por secretaria). Só nesse caso uma entidade que sumiu do catálogo conta
+   * como excluída. Sem isso, o grafo só dispensa o que o catálogo marca de forma explícita
+   * (arquivada ou fundida num destino que não existe mais).
+   */
+  cobreTipoDoCatalogo?: (tipo: KnowledgeEntityType) => boolean;
 }
 
 /**
@@ -137,6 +144,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     loadedInputs = {},
     loadedDocuments = {},
     organizacaoId = null,
+    cobreTipoDoCatalogo,
   } = params;
 
   // Separação entre organizações: o grafo é sempre de UMA organização.
@@ -186,9 +194,32 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       : []
   );
   const indiceCatalogo = indexarCatalogo(catalogoDaOrg);
-  const equivalencias = montarEquivalencias(catalogoDaOrg);
+  const resolucaoDoCatalogo = montarResolucaoDoCatalogo(catalogoDaOrg, {
+    cobreOTipo: cobreTipoDoCatalogo,
+  });
+  const equivalencias = resolucaoDoCatalogo.equivalencias;
 
   const resolveKey = (rawKey: string): string => equivalencias.get(rawKey)?.chave ?? rawKey;
+
+  /**
+   * Aplica fusões, mudanças de tipo e exclusões do catálogo a uma menção guardada na análise.
+   * `excluida` = a entidade saiu do catálogo e a menção não deve virar nó.
+   */
+  const resolverMencao = (
+    chaveBruta: string,
+    ref?: { tipo: string; id: string } | null
+  ): { chave: string; resolution: EquivalenciaCatalogo | null; excluida: boolean } => {
+    if (ref) {
+      const situacao = resolucaoDoCatalogo.resolverRef(ref);
+      if (situacao.situacao === "ativa") {
+        return { chave: situacao.equivalencia.chave, resolution: situacao.equivalencia, excluida: false };
+      }
+      if (situacao.situacao === "excluida") return { chave: chaveBruta, resolution: null, excluida: true };
+    }
+    const resolution = equivalencias.get(chaveBruta) || null;
+    if (resolution) return { chave: resolution.chave, resolution, excluida: false };
+    return { chave: chaveBruta, resolution: null, excluida: resolucaoDoCatalogo.excluidas.has(chaveBruta) };
+  };
 
   // 3. Constrói nós canônicos agregando menções apenas de POPIs visíveis
   interface MutableNode {
@@ -408,59 +439,65 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     // Garante vínculo organizacional documentado com o Setor/Departamento ou Secretaria do POPI
     const sectorLabel = popi.department?.trim() || `Secretaria de ${popi.secretaria_name}`;
     const rawSectorKey = buildNormalizedEntityKey("setor", sectorLabel);
-    const canonicalSectorKey = resolveKey(rawSectorKey);
-    upsertNode({
-      canonicalId: canonicalSectorKey,
-      name: sectorLabel,
-      namePriority: 2,
-      entityType: "setor",
-      description: `Unidade organizacional responsável na ${popi.secretaria_name}.`,
-      popi,
-      evidences: [
-        {
-          popi_id: popi.id,
-          popi_report_number: popi.report_number,
-          popi_title: popi.title,
-          secretaria_id: popi.secretaria_id,
-          secretaria_name: popi.secretaria_name,
-          source_field: "Metadados Organizacionais",
-          snippet: `${popi.secretaria_name}${popi.department ? ` / ${popi.department}` : ""}${popi.division ? ` / ${popi.division}` : ""}`,
-        },
-      ],
-      confidence: 1,
-      analyzedAt: ext.analyzed_at,
-      resolution: equivalencias.get(rawSectorKey) || null,
-    });
+    const setorDoCabecalho = resolverMencao(rawSectorKey);
+    const canonicalSectorKey = setorDoCabecalho.chave;
+    const nomeDoSetor = setorDoCabecalho.resolution?.nome || sectorLabel;
+    if (!setorDoCabecalho.excluida) {
+      upsertNode({
+        canonicalId: canonicalSectorKey,
+        name: nomeDoSetor,
+        namePriority: 2,
+        entityType: "setor",
+        description: `Unidade organizacional responsável na ${popi.secretaria_name}.`,
+        popi,
+        evidences: [
+          {
+            popi_id: popi.id,
+            popi_report_number: popi.report_number,
+            popi_title: popi.title,
+            secretaria_id: popi.secretaria_id,
+            secretaria_name: popi.secretaria_name,
+            source_field: "Metadados Organizacionais",
+            snippet: `${popi.secretaria_name}${popi.department ? ` / ${popi.department}` : ""}${popi.division ? ` / ${popi.division}` : ""}`,
+          },
+        ],
+        confidence: 1,
+        analyzedAt: ext.analyzed_at,
+        resolution: setorDoCabecalho.resolution,
+      });
 
-    upsertEdge({
-      source: canonicalSectorKey,
-      target: procNodeKey,
-      relationType: "RESPONSAVEL_POR",
-      originKind: "documented",
-      description: `${sectorLabel} é a unidade organizacional titular do procedimento "${popi.title}".`,
-      justification: "Declarado diretamente no cabeçalho institucional de identificação do POPI.",
-      popiIds: [popi.id],
-      evidences: [
-        {
-          popi_id: popi.id,
-          popi_report_number: popi.report_number,
-          popi_title: popi.title,
-          secretaria_id: popi.secretaria_id,
-          secretaria_name: popi.secretaria_name,
-          source_field: "Secretaria / Departamento",
-          snippet: `${popi.secretaria_name}${popi.department ? ` / ${popi.department}` : ""}`,
-        },
-      ],
-      confidence: 1,
-      analyzedAt: ext.analyzed_at,
-      explicitCrossPopi: false,
-    });
+      upsertEdge({
+        source: canonicalSectorKey,
+        target: procNodeKey,
+        relationType: "RESPONSAVEL_POR",
+        originKind: "documented",
+        description: `${nomeDoSetor} é a unidade organizacional titular do procedimento "${popi.title}".`,
+        justification: "Declarado diretamente no cabeçalho institucional de identificação do POPI.",
+        popiIds: [popi.id],
+        evidences: [
+          {
+            popi_id: popi.id,
+            popi_report_number: popi.report_number,
+            popi_title: popi.title,
+            secretaria_id: popi.secretaria_id,
+            secretaria_name: popi.secretaria_name,
+            source_field: "Secretaria / Departamento",
+            snippet: `${popi.secretaria_name}${popi.department ? ` / ${popi.department}` : ""}`,
+          },
+        ],
+        confidence: 1,
+        analyzedAt: ext.analyzed_at,
+        explicitCrossPopi: false,
+      });
+    }
 
     // Mapa local_id / normalized_key -> canonicalKey dentro deste POPI
     const localKeyMap = new Map<string, string>();
     localKeyMap.set(procNodeKey, procNodeKey);
     localKeyMap.set("procedimento_atual", procNodeKey);
     localKeyMap.set(popi.id, procNodeKey);
+
+    const entidadesExcluidas = new Set<string>();
 
     for (const ent of ext.entities || []) {
       if (ent.entity_type === "procedimento") {
@@ -471,8 +508,13 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
 
       const baseNormKey =
         ent.normalized_key || buildNormalizedEntityKey(ent.entity_type, ent.name);
-      const canonicalKey = resolveKey(baseNormKey);
-      const resolution = equivalencias.get(baseNormKey) || null;
+      const mencao = resolverMencao(baseNormKey, ent.catalogo_ref);
+      if (mencao.excluida) {
+        entidadesExcluidas.add(ent.local_id);
+        continue;
+      }
+      const canonicalKey = mencao.chave;
+      const resolution = mencao.resolution;
 
       localKeyMap.set(ent.local_id, canonicalKey);
       localKeyMap.set(baseNormKey, canonicalKey);
@@ -493,7 +535,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       });
     }
 
-    const connectedToProc = new Set<string>([canonicalSectorKey]);
+    const connectedToProc = new Set<string>(setorDoCabecalho.excluida ? [] : [canonicalSectorKey]);
 
     for (const rel of ext.relations || []) {
       const resolvedSource =
@@ -525,7 +567,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
 
     // Garante que nenhuma entidade extraída de um POPI fique desconectada do seu procedimento de origem
     for (const ent of ext.entities || []) {
-      if (ent.entity_type === "procedimento") continue;
+      if (ent.entity_type === "procedimento" || entidadesExcluidas.has(ent.local_id)) continue;
       const canonicalKey =
         localKeyMap.get(ent.local_id) ||
         resolveKey(ent.normalized_key || buildNormalizedEntityKey(ent.entity_type, ent.name));

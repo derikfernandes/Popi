@@ -51,6 +51,7 @@ import type {
   KgDiagnosticDoc,
   KgRunDoc,
   KgValidationDoc,
+  KnowledgeEntityType,
   DiagnosticView,
   PerspectiveId,
   PopiIndexStatus,
@@ -58,6 +59,7 @@ import type {
   ProjectedSubgraph,
 } from "../types/intelligence";
 import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
+import { tipoCatalogoRestrito } from "../utils/catalogoEntidades";
 import {
   EMPTY_DIAGNOSTIC_SCOPE,
   buildDiagnosticScopeOptions,
@@ -177,7 +179,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     () => readLocalIntelligenceCache(uid, orgId).extractions
   );
   const [relacoes, setRelacoes] = useState<RelacaoCatalogo[]>([]);
-  const { catalogo, recarregar: recarregarCatalogo } = useCatalogo();
+  const { catalogo, recarregar: recarregarCatalogo, carregando: carregandoCatalogo, tiposComFalha: tiposCatalogoComFalha, ehAdmin: ehAdminCatalogo } =
+    useCatalogo();
   const sincronizacoesPendentesRef = useRef<Promise<unknown>[]>([]);
   const [crossRelations, setCrossRelations] = useState<KgCrossRelationDoc[]>(
     () => readLocalIntelligenceCache(uid, orgId).crossRelations
@@ -355,6 +358,14 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     [visiblePopis, extractions, inputs, documents]
   );
 
+  const cobreTipoDoCatalogo = useCallback(
+    (tipo: KnowledgeEntityType) =>
+      !carregandoCatalogo &&
+      !tiposCatalogoComFalha.includes(tipo) &&
+      (ehAdminCatalogo || !tipoCatalogoRestrito(tipo)),
+    [carregandoCatalogo, tiposCatalogoComFalha, ehAdminCatalogo]
+  );
+
   const graph = useMemo<AssembledKnowledgeGraph>(
     () =>
       assembleKnowledgeGraph({
@@ -368,8 +379,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         loadedInputs: inputs,
         loadedDocuments: documents,
         organizacaoId: orgId,
+        cobreTipoDoCatalogo,
       }),
     [
+      cobreTipoDoCatalogo,
       orgId,
       visiblePopis,
       extractions,
