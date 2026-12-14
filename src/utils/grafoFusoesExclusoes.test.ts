@@ -11,7 +11,9 @@ import {
 import { agruparCatalogoPorTipo, criarEntidadeCatalogo, idEntidadeCatalogo } from "./catalogoEntidades.ts";
 import { buildNormalizedEntityKey, normalizeEntityStem } from "./entityNormalization.ts";
 import { assembleKnowledgeGraph } from "./knowledgeGraph.ts";
-import { montarResolucaoDoCatalogo } from "./relacoesCatalogo.ts";
+import { montarResolucaoDoCatalogo, separarSigla } from "./relacoesCatalogo.ts";
+import { planejarDesfazerEntidades, planejarFusao } from "./fusaoEntidades.ts";
+import { planejarDesfazerRenomeacao, planejarRenomeacao } from "./renomearEntidade.ts";
 
 const agora = "2026-03-01T10:00:00.000Z";
 let ok = 0;
@@ -337,6 +339,186 @@ check("junção de outra organização não muda o grafo desta", () => {
   assert.deepEqual(nomesDosNos(grafo, "setor"), ["CGM"]);
   const outra = montar({ "popi-9": "CGM" }, [analise("popi-9", "CGM", [], [], "org-b")], [fimB, cascaB], { org: "org-b" });
   assert.deepEqual(nomesDosNos(outra, "setor"), [CGM_FIM]);
+});
+
+console.log("== Siglas ==");
+
+check("separarSigla só aceita sigla de verdade", () => {
+  assert.deepEqual(separarSigla("Controladoria Geral do Município (CGM)"), {
+    sigla: "CGM",
+    semSigla: "Controladoria Geral do Município",
+  });
+  assert.equal(separarSigla("Compras (antigo)"), null);
+  assert.equal(separarSigla("Compras (A)"), null);
+  assert.equal(separarSigla("Compras (DOIS NOMES)"), null);
+  assert.equal(separarSigla("Compras"), null);
+});
+
+check("sigla entre parênteses no nome casa com a menção da sigla e com o nome sem a sigla", () => {
+  const fim = ent("setor", "Controladoria Geral do Município (CGM)");
+  const grafo = montar(
+    { "popi-1": "CGM", "popi-2": CGM_FIM },
+    [analise("popi-1", "CGM", []), analise("popi-2", CGM_FIM, [])],
+    [fim]
+  );
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["Controladoria Geral do Município (CGM)"]);
+  assert.equal(grafo.nodes.find((n) => n.entity_type === "setor")!.source_popi_ids.length, 2);
+  semDuplicatas(grafo);
+});
+
+check("sigla nos sinônimos também casa", () => {
+  const fim = ent("setor", "Controladoria Geral", { sinonimos: ["Controladoria Geral do Município (CGM)"] });
+  const grafo = montar({ "popi-1": "CGM" }, [analise("popi-1", "CGM", [])], [fim]);
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["Controladoria Geral"]);
+});
+
+check("sigla de duas entidades do mesmo tipo é ambígua: não casa e fica na lista de ambíguas", () => {
+  const a = ent("setor", "Controladoria Geral do Município (CGM)");
+  const b = ent("setor", "Central de Gestão Municipal (CGM)");
+  const catalogo = [a, b];
+  const grafo = montar({ "popi-1": "CGM" }, [analise("popi-1", "CGM", [])], catalogo);
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["CGM"]);
+  const res = montarResolucaoDoCatalogo(agruparCatalogoPorTipo(catalogo));
+  const chave = buildNormalizedEntityKey("setor", "CGM");
+  assert.equal(res.ambiguas.get(chave)?.length, 2);
+  assert.ok(!res.porSigla.has(chave));
+});
+
+check("sigla só casa dentro do mesmo tipo", () => {
+  const sistema = ent("sistema", "Sistema Eletrônico de Informações (SEI)");
+  const grafo = montar({ "popi-1": "SEI" }, [analise("popi-1", "SEI", [])], [sistema]);
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["SEI"]);
+});
+
+check("sigla só casa dentro da organização", () => {
+  const outra = ent("setor", "Controladoria Geral do Município (CGM)", { org: "org-b" });
+  const grafo = montar({ "popi-1": "CGM" }, [analise("popi-1", "CGM", [])], [outra]);
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["CGM"]);
+});
+
+check("nome exato de uma entidade ativa vale mais que a sigla de outra", () => {
+  const sigla = ent("setor", "Controladoria Geral do Município (CGM)");
+  const exata = ent("setor", "CGM");
+  exata.id = "cgm--outra";
+  const grafo = montar({ "popi-1": "CGM" }, [analise("popi-1", "CGM", [])], [sigla, exata]);
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["CGM"]);
+  assert.equal(grafo.nodes.find((n) => n.entity_type === "setor")!.catalogo_ref?.id, "cgm--outra");
+});
+
+console.log("== Junções futuras: o caminho real da tela de junção, renomeação e exclusão ==");
+
+const quem = { uid: "adm", nome: "Ana Admin" };
+const depois = "2026-03-02T10:00:00.000Z";
+
+function fundir(fica: EntidadeCatalogo, duplicado: EntidadeCatalogo) {
+  const plano = planejarFusao({ fica, duplicado, relacoesDoDuplicado: [], existentes: [], quem, agoraIso: depois });
+  if (plano.ok === false) throw new Error(plano.motivo);
+  return {
+    fica: { ...fica, ...plano.camposDoQueFica } as EntidadeCatalogo,
+    duplicado: { ...duplicado, ...plano.camposDoDuplicado } as EntidadeCatalogo,
+  };
+}
+
+function renomear(entidade: EntidadeCatalogo, nomeNovo: string): EntidadeCatalogo {
+  const plano = planejarRenomeacao(entidade, nomeNovo, quem, depois);
+  if (plano.ok === false) throw new Error(plano.motivo);
+  return { ...entidade, ...plano.campos } as EntidadeCatalogo;
+}
+
+for (const tipo of KNOWLEDGE_ENTITY_TYPES.filter((t) => t !== "procedimento")) {
+  check(`${tipo}: depois da fusão feita pela função da tela, a menção antiga cai na entidade que ficou, sem reanálise`, () => {
+    const fica0 = ent(tipo, "Nome Final");
+    const dup0 = ent(tipo, "Nome Antigo", { sinonimos: ["Apelido Antigo"] });
+    const { fica, duplicado } = fundir(fica0, dup0);
+    assert.equal(duplicado.status_registro, "mesclado");
+    assert.deepEqual(duplicado.mesclado_em, { tipo, id: fica.id });
+    assert.ok(duplicado.fusao);
+
+    const a1 = analise("popi-1", "Compras", [mencao(tipo, "Nome Antigo")], [ligacao("popi-1", mencao(tipo, "Nome Antigo"), "procedimento_atual")]);
+    const a2 = analise("popi-2", "Compras", [mencao(tipo, "Apelido Antigo")], [ligacao("popi-2", mencao(tipo, "Apelido Antigo"), "procedimento_atual")]);
+    const a3 = analise("popi-3", "Compras", [mencao(tipo, "Nome Final")], [ligacao("popi-3", mencao(tipo, "Nome Final"), "procedimento_atual")]);
+    const setores = { "popi-1": "Compras", "popi-2": "Compras", "popi-3": "Compras" };
+    const grafo = montar(setores, [a1, a2, a3], [fica, duplicado]);
+    const nos = grafo.nodes.filter((n) => n.name.startsWith("Nome") || n.name.startsWith("Apelido"));
+    assert.deepEqual(nos.map((n) => n.name), ["Nome Final"]);
+    assert.equal(nos[0].source_popi_ids.length, 3);
+    assert.equal(nos[0].catalogo_ref?.id, fica.id);
+    semDuplicatas(grafo);
+
+    // A casca sozinha já basta: sem sinônimos na entidade que ficou o resultado é o mesmo.
+    const semSinonimos = { ...fica, sinonimos: [], sinonimos_normalizados: [] } as EntidadeCatalogo;
+    const g2 = montar(setores, [a1, a3], [semSinonimos, duplicado]);
+    assert.deepEqual(g2.nodes.filter((n) => n.name.startsWith("Nome")).map((n) => n.name), ["Nome Final"]);
+    // E os sinônimos sozinhos também bastam (sem a casca).
+    const g3 = montar(setores, [a1, a2, a3], [fica]);
+    assert.deepEqual(g3.nodes.filter((n) => n.name.startsWith("Nome") || n.name.startsWith("Apelido")).map((n) => n.name), ["Nome Final"]);
+
+    // Desfazer a fusão pelo caminho real devolve a menção ao nó antigo.
+    const plano = planejarDesfazerEntidades(fica, duplicado, { uid: "adm" }, depois, { admin: true });
+    if (plano.ok === false) throw new Error(plano.motivo);
+    const ficaVolta = { ...fica, ...plano.camposDoQueFica } as EntidadeCatalogo;
+    const dupVolta = { ...duplicado, ...plano.camposDoRegistro } as EntidadeCatalogo;
+    const g4 = montar(setores, [a1, a3], [ficaVolta, dupVolta]);
+    assert.deepEqual(g4.nodes.filter((n) => n.name.startsWith("Nome")).map((n) => n.name).sort(), ["Nome Antigo", "Nome Final"]);
+  });
+
+  check(`${tipo}: depois de renomear (e de desfazer), a menção com o nome antigo e com o novo caem na mesma entidade`, () => {
+    const original = ent(tipo, "Nome Original");
+    const renomeada = renomear(original, "Nome Novo");
+    const a1 = analise("popi-1", "Compras", [mencao(tipo, "Nome Original")], [ligacao("popi-1", mencao(tipo, "Nome Original"), "procedimento_atual")]);
+    const a2 = analise("popi-2", "Compras", [mencao(tipo, "Nome Novo")], [ligacao("popi-2", mencao(tipo, "Nome Novo"), "procedimento_atual")]);
+    const setores = { "popi-1": "Compras", "popi-2": "Compras" };
+    const grafo = montar(setores, [a1, a2], [renomeada]);
+    assert.deepEqual(grafo.nodes.filter((n) => n.name.startsWith("Nome")).map((n) => n.name), ["Nome Novo"]);
+    semDuplicatas(grafo);
+
+    const plano = planejarDesfazerRenomeacao(renomeada, quem, depois);
+    if (plano.ok === false) throw new Error(plano.motivo);
+    const volta = { ...renomeada, ...plano.campos } as EntidadeCatalogo;
+    const g2 = montar({ "popi-1": "Compras" }, [a1], [volta]);
+    assert.deepEqual(g2.nodes.filter((n) => n.name.startsWith("Nome")).map((n) => n.name), ["Nome Original"]);
+  });
+
+  check(`${tipo}: fusão seguida de exclusão do destino faz a menção antiga sumir; arquivar também`, () => {
+    const { fica, duplicado } = fundir(ent(tipo, "Nome Final"), ent(tipo, "Nome Antigo"));
+    const a1 = analise("popi-1", "Compras", [mencao(tipo, "Nome Antigo")], [ligacao("popi-1", mencao(tipo, "Nome Antigo"), "procedimento_atual")]);
+    const a3 = analise("popi-3", "Compras", [mencao(tipo, "Nome Final")], [ligacao("popi-3", mencao(tipo, "Nome Final"), "procedimento_atual")]);
+    const setores = { "popi-1": "Compras", "popi-3": "Compras" };
+    const arquivada = { ...fica, status_registro: "arquivado" } as EntidadeCatalogo;
+    const g1 = montar(setores, [a1, a3], [arquivada, duplicado]);
+    assert.deepEqual(g1.nodes.filter((n) => n.name.startsWith("Nome")).map((n) => n.name), []);
+    // Documento apagado de vez: a casca continua apontando para um destino que não existe mais.
+    const g2 = montar({ "popi-1": "Compras" }, [a1], [duplicado], { cobre: true });
+    assert.deepEqual(g2.nodes.filter((n) => n.name.startsWith("Nome")).map((n) => n.name), []);
+    semDuplicatas(g1);
+  });
+}
+
+check("cadeia futura feita pela função da tela: A em B, depois B em C", () => {
+  const a = ent("setor", "Controladoria");
+  const b = ent("setor", "Controladoria Municipal");
+  const c = ent("setor", CGM_FIM);
+  const ab = fundir(b, a);
+  const bc = fundir(c, ab.fica);
+  const grafo = montar(
+    { "popi-1": "Controladoria", "popi-2": "Controladoria Municipal", "popi-3": CGM_FIM },
+    [analise("popi-1", "Controladoria", []), analise("popi-2", "Controladoria Municipal", []), analise("popi-3", CGM_FIM, [])],
+    [ab.duplicado, bc.duplicado, bc.fica]
+  );
+  assert.deepEqual(nomesDosNos(grafo, "setor"), [CGM_FIM]);
+  assert.equal(grafo.nodes.find((n) => n.entity_type === "setor")!.source_popi_ids.length, 3);
+});
+
+check("fusão da tela com nome que só difere por sigla: a menção da sigla cai na entidade que ficou", () => {
+  const fica = ent("setor", "Controladoria Geral do Município (CGM)");
+  const duplicado = ent("setor", "Controladoria");
+  const r = fundir(fica, duplicado);
+  const grafo = montar(
+    { "popi-1": "CGM", "popi-2": "Controladoria" },
+    [analise("popi-1", "CGM", []), analise("popi-2", "Controladoria", [])],
+    [r.fica, r.duplicado]
+  );
+  assert.deepEqual(nomesDosNos(grafo, "setor"), ["Controladoria Geral do Município (CGM)"]);
 });
 
 console.log("== Resolução do catálogo ==");

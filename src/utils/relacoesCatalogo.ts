@@ -127,6 +127,13 @@ export interface ResolucaoDoCatalogo {
   equivalencias: Map<string, EquivalenciaCatalogo>;
   /** Chaves de entidades que saíram do catálogo (arquivadas, fundidas num destino que sumiu). */
   excluidas: Set<string>;
+  /**
+   * Chaves de siglas (ou do nome sem a sigla) que servem a mais de uma entidade do mesmo tipo.
+   * Não casam com nenhuma: ficam aqui para a auditoria reportar.
+   */
+  ambiguas: Map<string, EquivalenciaCatalogo[]>;
+  /** Chaves que só casaram por sigla (ex.: "CGM" para "Controladoria Geral do Município (CGM)"). */
+  porSigla: Set<string>;
   /** Segue a referência `catalogo_ref` guardada na análise, passando por fusões e mudanças de tipo. */
   resolverRef(ref: { tipo: string; id: string }): SituacaoDaRef;
 }
@@ -138,6 +145,26 @@ export interface OpcoesResolucaoDoCatalogo {
    * não prova exclusão e a menção segue como antes.
    */
   cobreOTipo?: (tipo: KnowledgeEntityType) => boolean;
+}
+
+/**
+ * Separa a sigla entre parênteses de um nome. "Controladoria Geral do Município (CGM)" devolve
+ * a sigla "CGM" e o nome sem ela. Só vale sigla de verdade: 2 a 12 caracteres, sem espaço, tudo
+ * em maiúsculas e com pelo menos duas letras. Texto como "(antigo)" não é sigla.
+ */
+export function separarSigla(texto: string): { sigla: string; semSigla: string } | null {
+  for (const achado of String(texto || "").matchAll(/\(([^()]+)\)/g)) {
+    const sigla = achado[1].trim();
+    if (sigla.length < 2 || sigla.length > 12 || /\s/.test(sigla)) continue;
+    if (sigla !== sigla.toUpperCase() || sigla === sigla.toLowerCase()) continue;
+    if ((sigla.match(/\p{L}/gu) || []).length < 2) continue;
+    const semSigla = String(texto)
+      .replace(achado[0], " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return { sigla, semSigla: semSigla.length >= 3 ? semSigla : "" };
+  }
+  return null;
 }
 
 function chavesDaEntidade(ent: EntidadeCatalogo): Set<string> {
@@ -233,6 +260,35 @@ export function montarResolucaoDoCatalogo(
     }
   }
 
+  // Siglas: só quando a chave não é nome nem sinônimo de ninguém e serve a UMA entidade do tipo.
+  const porSigla = new Set<string>();
+  const ambiguas = new Map<string, EquivalenciaCatalogo[]>();
+  const candidatosDeSigla = new Map<string, Map<string, EquivalenciaCatalogo>>();
+  const somarCandidato = (chave: string, eq: EquivalenciaCatalogo) => {
+    const alvos = candidatosDeSigla.get(chave) || new Map<string, EquivalenciaCatalogo>();
+    alvos.set(eq.chave, eq);
+    candidatosDeSigla.set(chave, alvos);
+  };
+  for (const ent of todas) {
+    const eq = equivalenciaDe(ent);
+    if (!eq) continue;
+    for (const texto of [ent.nome, ...(ent.sinonimos || [])]) {
+      const achado = separarSigla(texto);
+      if (!achado) continue;
+      somarCandidato(chaveNoDoGrafo(ent.tipo, normalizeEntityStem(achado.sigla, ent.tipo)), eq);
+      if (achado.semSigla) somarCandidato(chaveNoDoGrafo(ent.tipo, normalizeEntityStem(achado.semSigla, ent.tipo)), eq);
+    }
+  }
+  for (const [chave, alvos] of candidatosDeSigla) {
+    if (equivalencias.has(chave) || excluidas.has(chave)) continue;
+    if (alvos.size === 1) {
+      equivalencias.set(chave, [...alvos.values()][0]);
+      porSigla.add(chave);
+    } else {
+      ambiguas.set(chave, [...alvos.values()]);
+    }
+  }
+
   const resolverRef = (ref: { tipo: string; id: string }): SituacaoDaRef => {
     if (ref.tipo === "procedimento") return { situacao: "desconhecida" };
     const atual = indice.get(chaveRef(ref));
@@ -244,7 +300,7 @@ export function montarResolucaoDoCatalogo(
     return foiExcluida(atual) ? { situacao: "excluida" } : { situacao: "desconhecida" };
   };
 
-  return { equivalencias, excluidas, resolverRef };
+  return { equivalencias, excluidas, ambiguas, porSigla, resolverRef };
 }
 
 /**
