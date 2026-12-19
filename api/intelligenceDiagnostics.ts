@@ -26,6 +26,8 @@ import {
 } from "../src/utils/entityNormalization.js";
 import { OrgMixError, requireSingleOrganizacaoId } from "./orgGuard.js";
 import { MARCADOR_CATALOGO, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
+import { parseModelJson } from "./parseModelJson.js";
+import { intelligenceJsonConfig } from "./vertexJsonConfig.js";
 
 export interface DiagnosticsRouteDeps {
   generateContentWithFallback: (
@@ -547,16 +549,12 @@ export function registerDiagnosticsRoute(app: Express, deps: DiagnosticsRouteDep
       const response = await deps.generateContentWithFallback({
         model: "gemini-3.5-flash",
         contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: diagnosticsSchema,
-          temperature: 0.1,
-        },
+        config: intelligenceJsonConfig(diagnosticsSchema),
       });
 
       let parsed: unknown = {};
       try {
-        parsed = JSON.parse(response.text || "{}");
+        parsed = parseModelJson(response.text || "{}").value;
       } catch {
         return res.status(502).json({
           error: "A IA devolveu uma resposta fora do formato esperado. Tente gerar o diagnóstico novamente.",

@@ -25,14 +25,45 @@ export interface ResolveAndLinkResponse {
   diagnostics: KgDiagnosticDoc[];
 }
 
+const TEMPO_LIMITE_MS = 240_000;
+
+export function mensagemErroAnalise(raw: unknown): string {
+  const texto = String(raw || "").trim();
+  if (!texto) return "Não foi possível concluir a análise de inteligência.";
+  if (/unterminated string|unexpected end of json|JSON incompleto|JSON inválido|resposta incompleta/i.test(texto)) {
+    return "A IA devolveu uma resposta incompleta. Tente analisar de novo.";
+  }
+  if (/timeout|timed out|demorou demais|AbortError/i.test(texto)) {
+    return "A análise demorou demais e foi encerrada. Tente de novo.";
+  }
+  return texto;
+}
+
 async function parseError(res: Response, fallback: string): Promise<string> {
   const withStatus = `${fallback} (HTTP ${res.status})`;
   try {
     const body = (await res.json()) as { error?: string };
-    return body.error || withStatus;
+    return mensagemErroAnalise(body.error || withStatus);
   } catch {
     return withStatus;
   }
+}
+
+function sinalComLimite(signal?: AbortSignal): { signal: AbortSignal; limpar: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEMPO_LIMITE_MS);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    limpar: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
 }
 
 async function postIntelligenceJson<T>(
@@ -40,22 +71,37 @@ async function postIntelligenceJson<T>(
   payload: unknown,
   signal?: AbortSignal
 ): Promise<T> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const limite = sinalComLimite(signal);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: limite.signal,
+    });
 
-  if (signal?.aborted) {
-    throw new RequestAbortedError();
+    if (signal?.aborted) {
+      throw new RequestAbortedError();
+    }
+
+    if (!res.ok) {
+      throw new Error(await parseError(res, "Falha na comunicação com o serviço de IA."));
+    }
+
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new Error("A IA devolveu uma resposta incompleta. Tente analisar de novo.");
+    }
+  } catch (err: any) {
+    if (signal?.aborted) throw new RequestAbortedError();
+    if (err?.name === "AbortError") {
+      throw new Error("A análise demorou demais e foi encerrada. Tente de novo.");
+    }
+    throw err;
+  } finally {
+    limite.limpar();
   }
-
-  if (!res.ok) {
-    throw new Error(await parseError(res, "Falha na comunicação com o serviço de IA."));
-  }
-
-  return (await res.json()) as T;
 }
 
 export async function extractPopiIntelligence(params: {

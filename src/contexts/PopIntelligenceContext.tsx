@@ -39,6 +39,7 @@ import type { RelacaoCatalogo } from "../types/relacao";
 import {
   extractPopiIntelligence,
   generateOrganizationalDiagnostics,
+  mensagemErroAnalise,
   resolveAndLinkKnowledge,
 } from "../services/intelligenceApi";
 import { RequestAbortedError } from "../services/popiApi";
@@ -719,14 +720,26 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
                   })
                 : null;
 
-            const aiResult = await extractPopiIntelligence({
-              popi,
-              inputs: inputData,
-              document: docData,
-              customPrompt: customPromptsRef.current["intelligence-extract-popi"],
-              catalogo: catalogoParaIA,
-              signal: controller.signal,
-            });
+            let aiResult;
+            try {
+              aiResult = await extractPopiIntelligence({
+                popi,
+                inputs: inputData,
+                document: docData,
+                customPrompt: customPromptsRef.current["intelligence-extract-popi"],
+                catalogo: catalogoParaIA,
+                signal: controller.signal,
+              });
+            } catch (err: any) {
+              if (controller.signal.aborted || err instanceof RequestAbortedError) throw err;
+              console.error("Erro ao extrair conhecimento do procedimento:", err);
+              lastError = mensagemErroAnalise(
+                err?.message || `Não foi possível analisar "${popi.title}".`
+              );
+              completed++;
+              setProgress((prev) => ({ ...prev, completedCount: completed }));
+              continue;
+            }
 
             const nowIso = new Date().toISOString();
             // POPI de outra organização nunca é analisado dentro da organização ativa.
@@ -790,12 +803,22 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       } catch (err: any) {
         if (!(err instanceof RequestAbortedError)) {
           console.error("Erro durante análise do POP Intelligence:", err);
-          lastError =
-            err?.message || "Não foi possível concluir a análise de inteligência.";
+          lastError = mensagemErroAnalise(
+            err?.message || "Não foi possível concluir a análise de inteligência."
+          );
         }
       } finally {
         abortRef.current = null;
         const finishedAt = new Date().toISOString();
+        // Sai do loading antes de esperar o catálogo, para a tela não ficar presa.
+        setProgress({
+          running: false,
+          phase: "idle",
+          completedCount: 0,
+          totalCount: 0,
+          currentLabel: "",
+          error: lastError,
+        });
         const pendentesFinais = sincronizacoesPendentesRef.current;
         sincronizacoesPendentesRef.current = [];
         await Promise.allSettled(pendentesFinais);
@@ -832,15 +855,6 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             void saveKgRunToFirestore(runDoc);
           }
         }
-
-        setProgress({
-          running: false,
-          phase: "idle",
-          completedCount: 0,
-          totalCount: 0,
-          currentLabel: "",
-          error: lastError,
-        });
       }
     },
     [
@@ -893,7 +907,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
           completedCount: 0,
           totalCount: 0,
           currentLabel: "",
-          error: err?.message || "Falha ao atualizar conexões transversais.",
+          error: mensagemErroAnalise(err?.message || "Falha ao atualizar conexões transversais."),
         });
       } finally {
         abortRef.current = null;
@@ -936,7 +950,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         completedCount: 0,
         totalCount: 0,
         currentLabel: "",
-        error: err instanceof RequestAbortedError ? null : err?.message || "Erro na análise transversal.",
+        error: err instanceof RequestAbortedError ? null : mensagemErroAnalise(err?.message || "Erro na análise transversal."),
       });
     } finally {
       abortRef.current = null;

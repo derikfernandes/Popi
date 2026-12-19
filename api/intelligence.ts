@@ -18,6 +18,12 @@ import { registerJuntarDefinicoesRoute } from "./juntarDefinicoes.js";
 import { OrgMixError, requireSingleOrganizacaoId, withOrganizacaoId } from "./orgGuard.js";
 import { MARCADOR_CATALOGO, aplicarCatalogoAoPrompt, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
 import { decidirReuso, type ContextoCatalogoIA } from "../src/utils/catalogoContexto.js";
+import { isUsableExtractPayload, ModelJsonError, parseModelJson } from "./parseModelJson.js";
+import {
+  COMPACT_JSON_INSTRUCTION,
+  intelligenceJsonConfig,
+  RETRY_JSON_INSTRUCTION,
+} from "./vertexJsonConfig.js";
 import {
   buildDeterministicFirestoreId,
   buildNormalizedEntityKey,
@@ -35,7 +41,7 @@ export interface VertexIntelligenceDeps {
   generateContentWithFallback: (
     params: { model: string; contents: any; config?: any },
     maxRetries?: number
-  ) => Promise<{ text: string; modelUsed?: string }>;
+  ) => Promise<{ text: string; modelUsed?: string; finishReason?: string | null }>;
   getVertexAccessToken: () => Promise<string>;
   renderPrompt: (template: string, values: Record<string, any>) => string;
 }
@@ -745,6 +751,58 @@ function buildTransversalCandidateBatches(
   return batches;
 }
 
+const ERRO_JSON_IA =
+  "A IA devolveu uma resposta incompleta ao analisar este procedimento. Tente de novo.";
+
+async function gerarJsonDaIA(
+  deps: VertexIntelligenceDeps,
+  prompt: string,
+  schema: unknown,
+  conferir?: (value: unknown) => boolean
+): Promise<unknown> {
+  const pedir = (texto: string) =>
+    deps.generateContentWithFallback({
+      model: "gemini-3.5-flash",
+      contents: texto,
+      config: intelligenceJsonConfig(schema),
+    });
+
+  const interpretar = (texto: string) => {
+    const parsed = parseModelJson(texto);
+    if (conferir && !conferir(parsed.value)) {
+      throw new ModelJsonError("A IA devolveu um JSON incompleto.", true);
+    }
+    return parsed;
+  };
+
+  const primeira = await pedir(`${prompt}\n\n${COMPACT_JSON_INSTRUCTION}`);
+  try {
+    const parsed = interpretar(primeira.text || "{}");
+    const cortada = primeira.finishReason === "MAX_TOKENS" || parsed.repaired;
+    if (!cortada) return parsed.value;
+    console.warn("JSON da IA veio cortado ou reparado; pedindo de novo uma versão compacta.");
+  } catch (err) {
+    if (!(err instanceof ModelJsonError)) throw err;
+    console.warn("JSON da IA inválido na primeira tentativa:", err.message);
+  }
+
+  const segunda = await pedir(`${prompt}\n\n${RETRY_JSON_INSTRUCTION}`);
+  try {
+    return interpretar(segunda.text || "{}").value;
+  } catch (err) {
+    try {
+      const reparo = parseModelJson(primeira.text || "{}");
+      if (!conferir || conferir(reparo.value)) {
+        console.warn("Usando JSON reparado da primeira resposta da IA.");
+        return reparo.value;
+      }
+    } catch {
+      // segue para o erro amigável
+    }
+    throw new ModelJsonError(ERRO_JSON_IA, true);
+  }
+}
+
 export function registerIntelligenceRoutes(
   app: Express,
   deps: VertexIntelligenceDeps
@@ -789,17 +847,12 @@ export function registerIntelligenceRoutes(
             })()
           : aplicarCatalogoAoPrompt(buildDefaultExtractPopiPrompt(popiContext), blocoCatalogo);
 
-      const response = await deps.generateContentWithFallback({
-        model: "gemini-3.5-flash",
-        contents: activePrompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: extractPopiSchema,
-          temperature: 0.1,
-        },
-      });
-
-      const parsed = JSON.parse(response.text || "{}");
+      const parsed = await gerarJsonDaIA(
+        deps,
+        activePrompt,
+        extractPopiSchema,
+        isUsableExtractPayload
+      );
       const sanitized = sanitizeExtractedPopiResult(popi, parsed, catalogo);
       const [embedding] = await computeEmbeddingsWithFallback(
         [sanitized.summary_digest],
@@ -813,8 +866,11 @@ export function registerIntelligenceRoutes(
       });
     } catch (error: any) {
       console.error("Erro em /api/intelligence/extract-popi:", error);
-      return res.status(500).json({
-        error: error?.message || "Erro ao extrair conhecimento do procedimento com IA.",
+      const jsonRuim = error instanceof ModelJsonError || /unterminated string|unexpected end of json|JSON incompleto|JSON inválido/i.test(String(error?.message || ""));
+      return res.status(jsonRuim ? 502 : 500).json({
+        error: jsonRuim
+          ? ERRO_JSON_IA
+          : error?.message || "Erro ao extrair conhecimento do procedimento com IA.",
       });
     }
   });
@@ -870,12 +926,12 @@ export function registerIntelligenceRoutes(
       const crossRelMap = new Map<string, KgCrossRelationDoc>();
       const diagnosticMap = new Map<string, KgDiagnosticDoc>();
 
-      for (const batch of batches) {
+      const processarLote = async (batch: (typeof batches)[number]) => {
         const batchExtractions = batch.popiIds
           .map((id) => extByPopiId.get(id))
           .filter((e): e is PopiIntelligenceDoc => Boolean(e));
 
-        if (batchExtractions.length < 2) continue;
+        if (batchExtractions.length < 2) return;
 
         // Mapa de entidades válidas neste lote -> metadados e POPIs onde aparecem
         const catalogMeta = new Map<
@@ -951,17 +1007,7 @@ export function registerIntelligenceRoutes(
             ? deps.renderPrompt(customPrompt, { catalog_and_digests: catalogContext })
             : buildDefaultResolveAndLinkPrompt(catalogContext);
 
-        const response = await deps.generateContentWithFallback({
-          model: "gemini-3.5-flash",
-          contents: activePrompt,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: resolveAndLinkSchema,
-            temperature: 0.1,
-          },
-        });
-
-        const parsed = JSON.parse(response.text || "{}");
+        const parsed = (await gerarJsonDaIA(deps, activePrompt, resolveAndLinkSchema)) as any;
 
         // Sanitiza relações transversais
         for (const rawRel of Array.isArray(parsed?.cross_relations)
@@ -1120,6 +1166,11 @@ export function registerIntelligenceRoutes(
             generated_by: "resolve_and_link" as const,
           });
         }
+      };
+
+      const LIMITE_LOTES_PARALELOS = 2;
+      for (let i = 0; i < batches.length; i += LIMITE_LOTES_PARALELOS) {
+        await Promise.all(batches.slice(i, i + LIMITE_LOTES_PARALELOS).map((batch) => processarLote(batch)));
       }
 
       return res.json({
@@ -1128,10 +1179,12 @@ export function registerIntelligenceRoutes(
       });
     } catch (error: any) {
       console.error("Erro em /api/intelligence/resolve-and-link:", error);
-      return res.status(500).json({
-        error:
-          error?.message ||
-          "Erro ao consolidar entidades equivalentes e relações transversais.",
+      const jsonRuim = error instanceof ModelJsonError || /unterminated string|unexpected end of json|JSON incompleto|JSON inválido/i.test(String(error?.message || ""));
+      return res.status(jsonRuim ? 502 : 500).json({
+        error: jsonRuim
+          ? "A IA devolveu uma resposta incompleta ao cruzar os procedimentos. Tente de novo."
+          : error?.message ||
+            "Erro ao consolidar entidades equivalentes e relações transversais.",
       });
     }
   });
