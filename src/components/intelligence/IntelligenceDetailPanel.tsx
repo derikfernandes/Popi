@@ -12,6 +12,7 @@ import {
   Sparkles,
   BookOpen,
   GitFork,
+  EyeOff,
 } from "lucide-react";
 import { Link } from "../../router";
 import EntityTypeHelp from "./EntityTypeHelp";
@@ -35,6 +36,7 @@ interface IntelligenceDetailPanelProps {
   selectedEdge: GraphEdge | null;
   onClose: () => void;
   onSelectNode: (nodeId: string) => void;
+  onHideNode: (nodeId: string) => void;
   onSelectEdge: (edgeId: string) => void;
   onValidateRelation: (
     edge: GraphEdge,
@@ -78,6 +80,7 @@ function IntelligenceDetailPanel({
   selectedEdge,
   onClose,
   onSelectNode,
+  onHideNode,
   onSelectEdge,
   onValidateRelation,
   onClearValidation,
@@ -219,14 +222,26 @@ function IntelligenceDetailPanel({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0 cursor-pointer"
-              title="Fechar detalhes"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                data-testid="btn-ocultar-do-grafo"
+                onClick={() => onHideNode(selectedNode.id)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer"
+                title="Ocultar do grafo nesta sessão"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Ocultar do grafo</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0 cursor-pointer"
+                title="Fechar detalhes"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5">

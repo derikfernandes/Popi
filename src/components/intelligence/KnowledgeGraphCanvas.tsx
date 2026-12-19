@@ -78,6 +78,8 @@ interface KnowledgeGraphCanvasProps {
   /** Há destaque múltiplo ativo (ex.: elementos de um diagnóstico) sem nó ou conexão selecionada. */
   highlightActive?: boolean;
   leftCollapsed: boolean;
+  headerCollapsed?: boolean;
+  hiddenCount?: number;
   isFullscreen: boolean;
   isAnalyzing: boolean;
   onExpandLeftPanel: () => void;
@@ -177,6 +179,8 @@ function KnowledgeGraphCanvas({
   selectedEdgeId,
   highlightActive = false,
   leftCollapsed,
+  headerCollapsed = false,
+  hiddenCount = 0,
   isFullscreen,
   isAnalyzing,
   onExpandLeftPanel,
@@ -249,8 +253,17 @@ function KnowledgeGraphCanvas({
     updateSize();
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [leftCollapsed, isFullscreen, viewMode]);
+    let reler2 = 0;
+    const reler1 = window.requestAnimationFrame(() => {
+      updateSize();
+      reler2 = window.requestAnimationFrame(updateSize);
+    });
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(reler1);
+      window.cancelAnimationFrame(reler2);
+    };
+  }, [leftCollapsed, headerCollapsed, isFullscreen, viewMode]);
 
   useEffect(() => {
     setWebglDisponivel(navegadorTemWebGL());
@@ -877,11 +890,27 @@ function KnowledgeGraphCanvas({
         <button
           type="button"
           onClick={onExpandLeftPanel}
-          className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 bg-white/95 backdrop-blur border border-slate-200 shadow-sm rounded-xl px-3 py-2 text-xs font-bold text-slate-700 hover:bg-white transition cursor-pointer"
+          className={`absolute ${headerCollapsed ? "top-10" : "top-3"} left-3 z-20 inline-flex items-center gap-1.5 bg-white/95 backdrop-blur border border-slate-200 shadow-sm rounded-xl px-3 py-2 text-xs font-bold text-slate-700 hover:bg-white transition cursor-pointer`}
         >
           <PanelLeftOpen className="w-4 h-4 text-blue-600" />
           <span>Filtros</span>
+          {hiddenCount > 0 && (
+            <span
+              data-testid="grafo-indicador-ocultas"
+              className="ml-0.5 bg-slate-100 text-slate-600 text-[10px] font-extrabold px-1.5 py-0.5 rounded-full"
+            >
+              {hiddenCount} oculta{hiddenCount === 1 ? "" : "s"}
+            </span>
+          )}
         </button>
+      )}
+      {!leftCollapsed && hiddenCount > 0 && (
+        <div
+          data-testid="grafo-indicador-ocultas"
+          className={`absolute ${headerCollapsed ? "top-10" : "top-3"} left-3 z-20 inline-flex items-center gap-1.5 bg-white/95 backdrop-blur border border-slate-200 shadow-sm rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-600`}
+        >
+          {hiddenCount} entidade{hiddenCount === 1 ? "" : "s"} oculta{hiddenCount === 1 ? "" : "s"}
+        </div>
       )}
 
       {/* Estado vazio real quando nenhum procedimento foi analisado ainda */}
@@ -937,7 +966,7 @@ function KnowledgeGraphCanvas({
               Nenhuma entidade corresponde aos filtros atuais
             </p>
             <p className="text-xs text-slate-500">
-              Ajuste os critérios de pesquisa, confiança ou categorias no painel lateral para visualizar os elementos do grafo.
+              Ajuste os critérios de pesquisa, confiança, categorias ou entidades ocultas no painel lateral para visualizar os elementos do grafo.
             </p>
             <button
               type="button"

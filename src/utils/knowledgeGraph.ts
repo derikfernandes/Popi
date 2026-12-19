@@ -53,7 +53,26 @@ export function createDefaultGraphFilterState(): GraphFilterState {
     minConfidence: "all",
     showRejected: false,
     regrasLigacoes: [],
+    hiddenNodeIds: new Set<string>(),
   };
+}
+
+export function ocultarEntidadeDoGrafo(
+  ids: ReadonlySet<string> | undefined,
+  nodeId: string
+): Set<string> {
+  const next = new Set(ids || []);
+  next.add(nodeId);
+  return next;
+}
+
+export function restaurarEntidadeDoGrafo(
+  ids: ReadonlySet<string> | undefined,
+  nodeId: string
+): Set<string> {
+  const next = new Set(ids || []);
+  next.delete(nodeId);
+  return next;
 }
 
 function toRelatedPopiSummary(popi: POPI): RelatedPopiSummary {
@@ -948,9 +967,9 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
 export type { ProjectedSubgraph };
 
 /**
- * Aplica filtros interativos (busca, secretaria, setor, categoria, relação, origem
- * e confiança) sobre o grafo montado. A seleção de um nó destaca a vizinhança
- * imediata, sem restringir o grafo por saltos.
+ * Aplica filtros interativos (busca, secretaria, setor, categoria, relação, origem,
+ * confiança e entidades ocultas da sessão) sobre o grafo montado. A seleção de um nó
+ * destaca a vizinhança imediata, sem restringir o grafo por saltos.
  */
 export function projectFilteredGraph(
   graph: AssembledKnowledgeGraph,
@@ -972,12 +991,14 @@ export function projectFilteredGraph(
       : null;
 
   const minimoGeral = minimoGeralDeLigacoes(filters.regrasLigacoes);
+  const ocultas = filters.hiddenNodeIds ?? new Set<string>();
 
   // 1. Filtra nós elegíveis por secretaria, departamento e categoria
   const baseAllowedNodes = new Set<string>();
   const searchMatchedNodeIds = new Set<string>();
 
   for (const node of graph.nodes) {
+    if (ocultas.has(node.id)) continue;
     if (!filters.entityTypes.has(node.entity_type)) continue;
     if (perspectiveEntityTypes && !perspectiveEntityTypes.has(node.entity_type)) continue;
     if (!passaMinimoDeLigacoes(node.degree, minimoGeral)) continue;

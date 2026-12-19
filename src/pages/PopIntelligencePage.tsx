@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { linkEhDoCatalogo } from "../utils/linkEntidade";
-import { AlertCircle, X } from "lucide-react";
+import { ocultarEntidadeDoGrafo, restaurarEntidadeDoGrafo } from "../utils/knowledgeGraph";
+import { AlertCircle, ChevronDown, PanelTopClose, X } from "lucide-react";
 import { usePopiData } from "../contexts/PopiDataContext";
 import {
   PopIntelligenceProvider,
@@ -77,6 +78,7 @@ function PopIntelligenceWorkspace() {
   }, [progress.running, recarregarCatalogo]);
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showScopeModal, setShowScopeModal] = useState(false);
   const [focusRequestNodeId, setFocusRequestNodeId] = useState<string | null>(null);
@@ -163,6 +165,42 @@ function PopIntelligenceWorkspace() {
     }));
   }, [setFilters]);
 
+  const handleHideNode = useCallback(
+    (nodeId: string) => {
+      setFilters((prev) => ({
+        ...prev,
+        hiddenNodeIds: ocultarEntidadeDoGrafo(prev.hiddenNodeIds, nodeId),
+      }));
+    },
+    [setFilters]
+  );
+
+  const handleRestoreNode = useCallback(
+    (nodeId: string) => {
+      setFilters((prev) => ({
+        ...prev,
+        hiddenNodeIds: restaurarEntidadeDoGrafo(prev.hiddenNodeIds, nodeId),
+      }));
+    },
+    [setFilters]
+  );
+
+  const handleRestoreAllHidden = useCallback(() => {
+    setFilters((prev) => ({ ...prev, hiddenNodeIds: new Set<string>() }));
+  }, [setFilters]);
+
+  useEffect(() => {
+    const ocultas = filters.hiddenNodeIds;
+    if (!ocultas || ocultas.size === 0) return;
+    if (selectedNodeId && ocultas.has(selectedNodeId)) {
+      clearSelection();
+      return;
+    }
+    if (selectedEdge && (ocultas.has(selectedEdge.source) || ocultas.has(selectedEdge.target))) {
+      clearSelection();
+    }
+  }, [filters.hiddenNodeIds, selectedNodeId, selectedEdge, clearSelection]);
+
   if ((loading || syncingCloud) && graph.nodes.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -175,40 +213,64 @@ function PopIntelligenceWorkspace() {
     <div
       className={
         isFullscreen
-          ? "fixed inset-0 z-50 bg-slate-50 flex flex-col overflow-hidden"
-          : "flex-1 flex flex-col h-full overflow-hidden"
+          ? "fixed inset-0 z-50 bg-slate-50 flex flex-col overflow-hidden relative"
+          : "flex-1 flex flex-col h-full overflow-hidden relative"
       }
       data-testid="pop-intelligence-workspace"
     >
-      <div className="px-4 py-2 bg-white border-b border-slate-200 shrink-0 flex items-center gap-3">
-        <OrgFilter compact />
-        <span className="text-[11px] text-slate-500">
-          O grafo e os diagnósticos consideram só os procedimentos desta organização.
-        </span>
-      </div>
+      {headerCollapsed ? (
+        <button
+          type="button"
+          onClick={() => setHeaderCollapsed(false)}
+          data-testid="btn-expand-intelligence-header"
+          title="Mostrar organização, métricas e abas"
+          className="absolute top-1.5 left-1/2 z-30 -translate-x-1/2 inline-flex items-center gap-1.5 bg-white/95 backdrop-blur border border-slate-200 shadow-sm rounded-xl px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-white transition cursor-pointer"
+        >
+          <ChevronDown className="w-3.5 h-3.5 text-blue-600" />
+          <span>Mostrar topo</span>
+        </button>
+      ) : (
+        <div data-testid="intelligence-header-block">
+          <div className="px-4 py-2 bg-white border-b border-slate-200 shrink-0 flex items-center gap-3">
+            <OrgFilter compact />
+            <span className="text-[11px] text-slate-500 flex-1 min-w-0">
+              O grafo e os diagnósticos consideram só os procedimentos desta organização.
+            </span>
+            <button
+              type="button"
+              onClick={() => setHeaderCollapsed(true)}
+              data-testid="btn-collapse-intelligence-header"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer shrink-0"
+              title="Recolher cabeçalho"
+            >
+              <PanelTopClose className="w-4 h-4" />
+            </button>
+          </div>
 
-      {/* Área A: Indicadores Superiores com dados reais */}
-      <IntelligenceTopMetrics
-        metrics={graph.metrics}
-        progress={progress}
-        onAnalyzePending={analyzePendingOrOutdatedPopis}
-        onOpenScopeModal={() => setShowScopeModal(true)}
-        onCancelAnalysis={cancelAnalysis}
-      />
+          {/* Área A: Indicadores Superiores com dados reais */}
+          <IntelligenceTopMetrics
+            metrics={graph.metrics}
+            progress={progress}
+            onAnalyzePending={analyzePendingOrOutdatedPopis}
+            onOpenScopeModal={() => setShowScopeModal(true)}
+            onCancelAnalysis={cancelAnalysis}
+          />
 
-      <IntelligencePerspectiveBar
-        perspective={perspective}
-        onChangePerspective={setPerspective}
-        mainView={mainView}
-        onChangeMainView={setMainView}
-        openDiagnosticsCount={openDiagnosticsCount}
-        insights={perspectiveInsights}
-        onHighlightNodes={highlightNodes}
-        canGenerate={graph.metrics.analyzedProceduresCount > 0}
-        isRunning={progress.running}
-        onGenerateDiagnostics={handleGenerateDiagnostics}
-        scopeLabel={diagnosticScope.label}
-      />
+          <IntelligencePerspectiveBar
+            perspective={perspective}
+            onChangePerspective={setPerspective}
+            mainView={mainView}
+            onChangeMainView={setMainView}
+            openDiagnosticsCount={openDiagnosticsCount}
+            insights={perspectiveInsights}
+            onHighlightNodes={highlightNodes}
+            canGenerate={graph.metrics.analyzedProceduresCount > 0}
+            isRunning={progress.running}
+            onGenerateDiagnostics={handleGenerateDiagnostics}
+            scopeLabel={diagnosticScope.label}
+          />
+        </div>
+      )}
 
       {/* Alerta de erro de processamento IA (se houver) */}
       {progress.error && (
@@ -261,6 +323,9 @@ function PopIntelligenceWorkspace() {
               setFilters={setFilters}
               onResetFilters={resetFilters}
               onFocusNode={handleFocusNode}
+              onHideNode={handleHideNode}
+              onRestoreNode={handleRestoreNode}
+              onRestoreAllHidden={handleRestoreAllHidden}
               onCollapse={() => setLeftCollapsed(true)}
               pendentes={pendentes}
             />
@@ -273,6 +338,8 @@ function PopIntelligenceWorkspace() {
             selectedEdgeId={selectedEdgeId}
             highlightActive={highlightNodeIds.length > 0}
             leftCollapsed={leftCollapsed}
+            headerCollapsed={headerCollapsed}
+            hiddenCount={filters.hiddenNodeIds?.size || 0}
             isFullscreen={isFullscreen}
             isAnalyzing={progress.running}
             onExpandLeftPanel={() => setLeftCollapsed(false)}
@@ -293,6 +360,7 @@ function PopIntelligenceWorkspace() {
             selectedEdge={selectedEdge}
             onClose={clearSelection}
             onSelectNode={handleFocusNode}
+            onHideNode={handleHideNode}
             onSelectEdge={selectEdge}
             onValidateRelation={validateRelation}
             onClearValidation={clearValidation}

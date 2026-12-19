@@ -6,6 +6,7 @@ import {
   ChevronRight,
   PanelLeftClose,
   Filter,
+  EyeOff,
 } from "lucide-react";
 import SearchableSelect from "../SearchableSelect";
 import type { Secretaria } from "../../types";
@@ -39,6 +40,9 @@ interface IntelligenceFilterPanelProps {
   setFilters: React.Dispatch<React.SetStateAction<GraphFilterState>>;
   onResetFilters: () => void;
   onFocusNode: (nodeId: string) => void;
+  onHideNode: (nodeId: string) => void;
+  onRestoreNode: (nodeId: string) => void;
+  onRestoreAllHidden: () => void;
   onCollapse: () => void;
   /** Entidades ativas de cada tipo, no Catálogo que a pessoa pode ver, ainda a validar. */
   pendentes?: Partial<Record<KnowledgeEntityType, number>>;
@@ -54,19 +58,25 @@ function IntelligenceFilterPanel({
   setFilters,
   onResetFilters,
   onFocusNode,
+  onHideNode,
+  onRestoreNode,
+  onRestoreAllHidden,
   onCollapse,
   pendentes = {},
 }: IntelligenceFilterPanelProps) {
   const [showRelationsSection, setShowRelationsSection] = useState(false);
+  const [hideSearchQuery, setHideSearchQuery] = useState("");
+  const ocultas = filters.hiddenNodeIds ?? new Set<string>();
 
   const entityCounts = useMemo(() => {
     const counts = new Map<KnowledgeEntityType, number>();
     for (const node of graph.nodes) {
+      if (ocultas.has(node.id)) continue;
       if (!passaRegrasNaVistaDoGrafo(node.id, node.entity_type, node.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) continue;
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
+  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, idsNaVista, ocultas]);
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
@@ -118,6 +128,7 @@ function IntelligenceFilterPanel({
     if (!q) return [];
     return graph.nodes
       .filter((n) => {
+        if (ocultas.has(n.id)) return false;
         if (!passaRegrasNaVistaDoGrafo(n.id, n.entity_type, n.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) return false;
         const hay = [
           n.name,
@@ -127,7 +138,26 @@ function IntelligenceFilterPanel({
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
+  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, idsNaVista, ocultas]);
+
+  const hideSearchMatches = useMemo<GraphNode[]>(() => {
+    const q = normalizePlainText(hideSearchQuery);
+    if (!q) return [];
+    return graph.nodes
+      .filter((n) => {
+        if (ocultas.has(n.id)) return false;
+        const hay = [n.name, ...n.aliases];
+        return hay.some((h) => normalizePlainText(h).includes(q));
+      })
+      .slice(0, 6);
+  }, [graph.nodes, hideSearchQuery, ocultas]);
+
+  const entidadesOcultas = useMemo(() => {
+    return Array.from(ocultas)
+      .map((id) => graph.nodesById.get(id))
+      .filter((n): n is GraphNode => Boolean(n))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  }, [graph.nodesById, ocultas]);
 
   const hasActiveFilters =
     filters.searchQuery.trim() !== "" ||
@@ -138,7 +168,8 @@ function IntelligenceFilterPanel({
     filters.showRejected ||
     regrasDeLigacoesLigadas(filters.regrasLigacoes) ||
     filters.entityTypes.size < KNOWLEDGE_ENTITY_TYPES.length ||
-    filters.relationTypes.size < KNOWLEDGE_RELATION_TYPES.length;
+    filters.relationTypes.size < KNOWLEDGE_RELATION_TYPES.length ||
+    ocultas.size > 0;
 
   const toggleEntityType = (type: KnowledgeEntityType) => {
     setFilters((prev) => {
@@ -236,13 +267,15 @@ function IntelligenceFilterPanel({
               {quickSearchMatches.map((node) => {
                 const meta = ENTITY_TYPE_META[node.entity_type];
                 return (
-                  <button
+                  <div
                     key={node.id}
-                    type="button"
-                    onClick={() => onFocusNode(node.id)}
-                    className="w-full text-left px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2 cursor-pointer"
+                    className="w-full px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onFocusNode(node.id)}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: meta.color }}
@@ -250,11 +283,20 @@ function IntelligenceFilterPanel({
                       <span className="text-xs font-semibold text-slate-700 truncate">
                         {node.name}
                       </span>
-                    </div>
+                    </button>
                     <span className="text-[10px] text-slate-400 font-medium shrink-0">
                       {meta.label.split(" ")[0]}
                     </span>
-                  </button>
+                    <button
+                      type="button"
+                      data-testid={`btn-ocultar-busca-${node.id}`}
+                      title="Ocultar do grafo"
+                      onClick={() => onHideNode(node.id)}
+                      className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition cursor-pointer shrink-0"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -270,15 +312,17 @@ function IntelligenceFilterPanel({
               {maisConectados.map((item, index) => {
                 const meta = ENTITY_TYPE_META[item.entity_type];
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => onFocusNode(item.id)}
-                    data-testid={`grafo-mais-conectado-${item.id}`}
-                    title={`${item.name} · ${item.grau} ligações neste recorte`}
-                    className="w-full text-left px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2 cursor-pointer"
+                    className="w-full px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onFocusNode(item.id)}
+                      data-testid={`grafo-mais-conectado-${item.id}`}
+                      title={`${item.name} · ${item.grau} ligações neste recorte`}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
                       <span className="text-[10px] font-black text-slate-400 tabular-nums w-4 shrink-0">
                         {index + 1}
                       </span>
@@ -289,16 +333,124 @@ function IntelligenceFilterPanel({
                       <span className="text-xs font-semibold text-slate-700 truncate" title={item.name}>
                         {item.name}
                       </span>
-                    </div>
+                    </button>
                     <span className="text-[10px] text-slate-500 font-bold tabular-nums shrink-0">
                       {item.grau}
                     </span>
-                  </button>
+                    <button
+                      type="button"
+                      data-testid={`btn-ocultar-ranking-${item.id}`}
+                      title="Ocultar do grafo"
+                      onClick={() => onHideNode(item.id)}
+                      className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition cursor-pointer shrink-0"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 );
               })}
             </div>
           </div>
         )}
+
+        <div className="space-y-2" data-testid="grafo-entidades-ocultas">
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Ocultar do grafo
+            </label>
+            {entidadesOcultas.length > 0 && (
+              <button
+                type="button"
+                data-testid="btn-mostrar-todas-ocultas"
+                onClick={onRestoreAllHidden}
+                className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+              >
+                Mostrar todas
+              </button>
+            )}
+          </div>
+          <p className="text-[10px] text-slate-500 leading-relaxed">
+            Só nesta sessão. O Catálogo e os dados da organização continuam iguais.
+          </p>
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={hideSearchQuery}
+              onChange={(e) => setHideSearchQuery(e.target.value)}
+              placeholder="Buscar entidade para ocultar..."
+              data-testid="input-ocultar-entidade"
+              className="w-full pl-8 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-blue-500 focus:bg-white transition"
+            />
+            {hideSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setHideSearchQuery("")}
+                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          {hideSearchMatches.length > 0 && (
+            <div className="border border-slate-200 rounded-xl bg-slate-50/70 divide-y divide-slate-100 overflow-hidden">
+              {hideSearchMatches.map((node) => {
+                const meta = ENTITY_TYPE_META[node.entity_type];
+                return (
+                  <div
+                    key={node.id}
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <span className="text-xs font-semibold text-slate-700 truncate">
+                        {node.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`btn-ocultar-filtro-${node.id}`}
+                      title="Ocultar do grafo"
+                      onClick={() => onHideNode(node.id)}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                      Ocultar
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {entidadesOcultas.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" data-testid="grafo-chips-ocultas">
+              {entidadesOcultas.map((node) => (
+                <span
+                  key={node.id}
+                  data-testid={`chip-oculta-${node.id}`}
+                  className="inline-flex items-center gap-1 max-w-full px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700"
+                >
+                  <EyeOff className="w-3 h-3 text-slate-400 shrink-0" />
+                  <span className="truncate" title={node.name}>
+                    {node.name}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid={`btn-restaurar-oculta-${node.id}`}
+                    title={`Mostrar ${node.name} no grafo`}
+                    onClick={() => onRestoreNode(node.id)}
+                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
 
         <FiltroMinimoLigacoes
           regras={filters.regrasLigacoes}
