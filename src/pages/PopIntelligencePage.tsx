@@ -27,7 +27,7 @@ import { computePerspectiveInsights } from "../utils/perspectiveInsights";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
-  const { recarregar: recarregarCatalogo, pendentes } = useCatalogo();
+  const { recarregar: recarregarCatalogo, catalogo } = useCatalogo();
   const {
     loading,
     graph,
@@ -260,7 +260,7 @@ function PopIntelligenceWorkspace() {
               onResetFilters={resetFilters}
               onFocusNode={handleFocusNode}
               onCollapse={() => setLeftCollapsed(true)}
-              pendentes={pendentes}
+              catalogo={catalogo}
             />
           )}
 

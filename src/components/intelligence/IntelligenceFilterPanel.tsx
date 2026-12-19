@@ -23,6 +23,8 @@ import {
 import { normalizePlainText } from "../../utils/entityNormalization";
 import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
 import { definirRegraDeLigacoes, passaRegrasNaVistaDoGrafo, regrasDeLigacoesLigadas, removerRegraDeLigacoes } from "../../utils/minimoLigacoes";
+import { pendentesDosNosPorTipo } from "../../utils/catalogoEntidades";
+import type { CatalogoPorTipo } from "../../types/catalogo";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
@@ -35,8 +37,8 @@ interface IntelligenceFilterPanelProps {
   onResetFilters: () => void;
   onFocusNode: (nodeId: string) => void;
   onCollapse: () => void;
-  /** Quantas entidades de cada tipo ainda estão "a validar" no Catálogo. */
-  pendentes?: Partial<Record<KnowledgeEntityType, number>>;
+  /** Catálogo da organização; a pendência de cada categoria conta só os nós do total ao lado. */
+  catalogo?: CatalogoPorTipo;
 }
 
 function IntelligenceFilterPanel({
@@ -48,18 +50,31 @@ function IntelligenceFilterPanel({
   onResetFilters,
   onFocusNode,
   onCollapse,
-  pendentes = {},
+  catalogo,
 }: IntelligenceFilterPanelProps) {
   const [showRelationsSection, setShowRelationsSection] = useState(false);
 
-  const entityCounts = useMemo(() => {
-    const counts = new Map<KnowledgeEntityType, number>();
+  const nosDasCategorias = useMemo(() => {
+    const nos: GraphNode[] = [];
     for (const node of graph.nodes) {
       if (!passaRegrasNaVistaDoGrafo(node.id, node.entity_type, node.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) continue;
+      nos.push(node);
+    }
+    return nos;
+  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
+
+  const entityCounts = useMemo(() => {
+    const counts = new Map<KnowledgeEntityType, number>();
+    for (const node of nosDasCategorias) {
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
+  }, [nosDasCategorias]);
+
+  const pendentes = useMemo(
+    () => (catalogo ? pendentesDosNosPorTipo(nosDasCategorias, catalogo) : {}),
+    [catalogo, nosDasCategorias]
+  );
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
@@ -437,6 +452,7 @@ function IntelligenceFilterPanel({
                     <span
                       className="pl-[18px] text-left text-[10px] font-bold text-amber-700"
                       data-testid={`filter-entity-pendentes-${type}`}
+                      title="Quantas entidades deste total ainda estão a validar no Catálogo"
                     >
                       {aValidar} a validar
                     </span>

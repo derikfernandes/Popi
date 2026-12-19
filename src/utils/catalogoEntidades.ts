@@ -587,6 +587,29 @@ export function pendentesPorTipo(catalogo: CatalogoPorTipo): Partial<Record<Know
 }
 
 /**
+ * Entre os nós que o painel do grafo já conta em cada categoria, quantos ainda estão
+ * "a validar" no Catálogo. Nó sem entidade no catálogo não entra nesta conta.
+ */
+export function pendentesDosNosPorTipo(
+  nos: readonly {
+    entity_type: KnowledgeEntityType;
+    name: string;
+    aliases?: string[];
+    popi_id?: string | null;
+    secretaria_ids?: string[];
+  }[],
+  catalogo: CatalogoPorTipo
+): Partial<Record<KnowledgeEntityType, number>> {
+  const out: Partial<Record<KnowledgeEntityType, number>> = {};
+  for (const no of nos) {
+    const ent = buscarEntidadeDoNo(catalogo, no);
+    if (!ent || ent.status_registro !== "ativo" || ent.validacao?.status !== "pendente") continue;
+    out[no.entity_type] = (out[no.entity_type] || 0) + 1;
+  }
+  return out;
+}
+
+/**
  * Se a entidade foi movida de tipo ou fundida em outra, a IA passa a registrar o uso no novo
  * lugar e não recria a antiga (o nome dela já virou sinônimo de quem ficou).
  */

@@ -9,6 +9,7 @@ import {
   entradasDoPopi,
   idEntidadeCatalogo,
   montarValidacao,
+  pendentesDosNosPorTipo,
   pendentesPorTipo,
   planejarEdicaoDefinicao,
   planejarMigracaoCatalogo,
@@ -352,6 +353,27 @@ check("o nó do grafo encontra a entidade do catálogo (por nome, apelido ou POP
   assert.equal(pendentesPorTipo(cat).setor, 2);
   const validado = { ...sei, validacao: montarValidacao("validar", pessoa, agora) };
   assert.equal(pendentesPorTipo(agruparCatalogoPorTipo([validado])).sistema, undefined);
+});
+
+check("a pendência da categoria do grafo conta só os nós daquele total, não o Catálogo inteiro", () => {
+  const noGrafo = entidadeDoCatalogo("setor", "Compras", "sec-1");
+  const foraDoGrafo = entidadeDoCatalogo("setor", "Arquivo", "sec-1");
+  const validado = { ...entidadeDoCatalogo("setor", "Financeiro", "sec-1"), validacao: montarValidacao("validar", pessoa, agora) };
+  const rejeitado = { ...entidadeDoCatalogo("setor", "Almoxarifado", "sec-1"), validacao: montarValidacao("rejeitar", pessoa, agora, "Não existe") };
+  const cat = agruparCatalogoPorTipo([noGrafo, foraDoGrafo, validado, rejeitado]);
+  assert.equal(pendentesPorTipo(cat).setor, 2);
+  assert.equal(
+    pendentesDosNosPorTipo(
+      [
+        { entity_type: "setor", name: "Compras", secretaria_ids: ["sec-1"] },
+        { entity_type: "setor", name: "Financeiro", secretaria_ids: ["sec-1"] },
+        { entity_type: "setor", name: "Almoxarifado", secretaria_ids: ["sec-1"] },
+        { entity_type: "setor", name: "Sem catálogo", secretaria_ids: ["sec-1"] },
+      ],
+      cat
+    ).setor,
+    1
+  );
 });
 
 console.log(`\n${ok} verificações passaram.`);
