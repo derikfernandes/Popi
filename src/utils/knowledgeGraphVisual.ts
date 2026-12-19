@@ -6,18 +6,73 @@ import {
   type KnowledgeEntityType,
 } from "../types/intelligence";
 
-/** A partir deste tamanho o 3D deixa de rotular nós comuns. */
+/** A partir deste tamanho o 3D deixa de rotular nós comuns mesmo com a câmera perto. */
 export const LIMITE_NOS_ROTULO_3D = 1000;
 
-export function getNodeRadius(node: Pick<GraphNode, "entity_type" | "degree">): number {
-  const base = node.entity_type === "procedimento" ? 7.5 : 5.2;
-  const growth = Math.log(1 + Math.max(1, node.degree)) * 2.45;
-  return Math.min(20, base + growth);
+/** Quantos nós entram no ranking "Mais conectados" da lateral. */
+export const TOP_MAIS_CONECTADOS = 8;
+
+/** Grau mínimo para um nó poder ser tratado como hub no recorte. */
+export const MIN_GRAU_HUB = 4;
+
+/** Teto de hubs com badge/anel no recorte atual. */
+export const MAX_HUBS_NO_RECORTE = 8;
+
+/** Zoom 2D a partir do qual nós pouco conectados mostram o rótulo. */
+export const ZOOM_ROTULO_COMUM_2D = 1.08;
+
+export interface NoDoRecorte {
+  id: string;
+  name: string;
+  entity_type: KnowledgeEntityType;
+}
+
+export interface ItemMaisConectado {
+  id: string;
+  name: string;
+  entity_type: KnowledgeEntityType;
+  grau: number;
+}
+
+/**
+ * Conta as ligações de cada nó no recorte visível (as arestas que estão no grafo agora).
+ * O grau do nó completo pode ser maior quando filtros escondem vizinhos.
+ */
+export function grausNoRecorteVisivel(
+  nos: ReadonlyArray<{ id: string }>,
+  arestas: ReadonlyArray<{ source: string; target: string }>
+): Map<string, number> {
+  const graus = new Map<string, number>();
+  for (const n of nos) graus.set(n.id, 0);
+  for (const a of arestas) {
+    if (graus.has(a.source)) graus.set(a.source, (graus.get(a.source) || 0) + 1);
+    if (a.target !== a.source && graus.has(a.target)) {
+      graus.set(a.target, (graus.get(a.target) || 0) + 1);
+    }
+  }
+  return graus;
+}
+
+export function grauVisivelDoNo(
+  node: Pick<GraphNode, "id" | "degree">,
+  graus: ReadonlyMap<string, number>
+): number {
+  return graus.get(node.id) ?? node.degree;
+}
+
+/**
+ * Raio proporcional ao grau no recorte, com curva suave (raiz).
+ * O tipo da entidade não entra na conta: um POP com poucas ligações fica menor
+ * que um setor ou sistema muito conectado.
+ */
+export function getNodeRadius(grau: number): number {
+  const g = Math.max(0, grau);
+  return Math.min(26, 4.4 + Math.sqrt(g) * 3.2);
 }
 
 /** Volume da esfera 3D, proporcional ao raio 2D (a lib usa raiz cúbica). */
-export function getNodeVal3D(node: Pick<GraphNode, "entity_type" | "degree">): number {
-  const radius = getNodeRadius(node);
+export function getNodeVal3D(grau: number): number {
+  const radius = getNodeRadius(grau);
   return Math.max(0.6, (radius * radius * radius) / 140);
 }
 
@@ -42,6 +97,58 @@ export function navegadorTemWebGL(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Hubs do recorte: os mais conectados, com pelo menos MIN_GRAU_HUB ligações.
+ * Sempre inclui os 3 primeiros que passam o mínimo; os demais precisam estar
+ * perto do grau do topo, até o teto MAX_HUBS_NO_RECORTE.
+ */
+export function idsDosHubsDoRecorte(graus: ReadonlyMap<string, number>): Set<string> {
+  const ranked = [...graus.entries()]
+    .filter(([, grau]) => grau >= MIN_GRAU_HUB)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (ranked.length === 0) return new Set();
+
+  const limiar = Math.max(MIN_GRAU_HUB, Math.ceil(ranked[0][1] * 0.42));
+  const ids = new Set<string>();
+  for (let i = 0; i < ranked.length && ids.size < MAX_HUBS_NO_RECORTE; i++) {
+    const [id, grau] = ranked[i];
+    if (i < 3 || grau >= limiar) ids.add(id);
+  }
+  return ids;
+}
+
+export function rankingMaisConectados(
+  nos: ReadonlyArray<NoDoRecorte>,
+  arestas: ReadonlyArray<{ source: string; target: string }>,
+  limite = TOP_MAIS_CONECTADOS
+): ItemMaisConectado[] {
+  const graus = grausNoRecorteVisivel(nos, arestas);
+  return nos
+    .map((n) => ({
+      id: n.id,
+      name: n.name,
+      entity_type: n.entity_type,
+      grau: graus.get(n.id) || 0,
+    }))
+    .filter((n) => n.grau > 0)
+    .sort((a, b) => b.grau - a.grau || a.name.localeCompare(b.name, "pt-BR"))
+    .slice(0, Math.max(0, limite));
+}
+
+export function deveMostrarRotuloGrafo(opts: {
+  ehHub: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isSearchMatch: boolean;
+  noOuVizinhoSelecionado: boolean;
+  zoomAproximado: boolean;
+}): boolean {
+  if (opts.isSelected || opts.isHovered || opts.isSearchMatch) return true;
+  if (opts.noOuVizinhoSelecionado) return true;
+  if (opts.ehHub) return true;
+  return opts.zoomAproximado;
 }
 
 export interface ContextoDestaqueGrafo {
@@ -101,6 +208,30 @@ export function conjuntoArestasAtivas(ctx: ContextoDestaqueGrafo): Set<string> {
     return new Set<string>([ctx.hoveredEdgeId]);
   }
   return new Set<string>();
+}
+
+/** O nó selecionado, a conexão selecionada e os vizinhos imediatos deles. */
+export function noOuVizinhoEstaSelecionado(
+  nodeId: string,
+  opts: {
+    selectedNodeId: string | null;
+    selectedEdgeId: string | null;
+    edges: ReadonlyArray<{ id: string; source: string; target: string }>;
+  }
+): boolean {
+  if (opts.selectedNodeId) {
+    if (nodeId === opts.selectedNodeId) return true;
+    for (const e of opts.edges) {
+      if (e.source === opts.selectedNodeId && e.target === nodeId) return true;
+      if (e.target === opts.selectedNodeId && e.source === nodeId) return true;
+    }
+    return false;
+  }
+  if (opts.selectedEdgeId) {
+    const edge = opts.edges.find((e) => e.id === opts.selectedEdgeId);
+    return Boolean(edge && (edge.source === nodeId || edge.target === nodeId));
+  }
+  return false;
 }
 
 export function corDaConexao(
@@ -179,49 +310,6 @@ export function corDoNo3D(
   const meta = ENTITY_TYPE_META[node.entity_type];
   const destacado = !opts.hasFocusContext || opts.activeNeighborSet.has(node.id);
   return destacado ? meta.color : hexWithAlpha(meta.color, 0.16);
-}
-
-export function deveMostrarRotulo3D(opts: {
-  nodeCount: number;
-  node: Pick<GraphNode, "id" | "entity_type" | "degree">;
-  selectedNodeId: string | null;
-  hoveredNodeId: string | null;
-  isSearchMatch: boolean;
-  hasFocusContext: boolean;
-  isHighlighted: boolean;
-  highlightedCount: number;
-}): boolean {
-  const {
-    nodeCount,
-    node,
-    selectedNodeId,
-    hoveredNodeId,
-    isSearchMatch,
-    hasFocusContext,
-    isHighlighted,
-    highlightedCount,
-  } = opts;
-
-  if (node.id === selectedNodeId || node.id === hoveredNodeId || isSearchMatch) {
-    return true;
-  }
-
-  const grafoGrande = nodeCount >= LIMITE_NOS_ROTULO_3D;
-  const principal =
-    node.entity_type === "procedimento" ||
-    node.degree >= (grafoGrande ? 10 : 5);
-
-  if (hasFocusContext && isHighlighted) {
-    if (!grafoGrande) return true;
-    if (highlightedCount <= 24) return true;
-    return principal;
-  }
-
-  if (grafoGrande) {
-    return principal && (node.entity_type === "procedimento" || node.degree >= 14);
-  }
-
-  return principal;
 }
 
 export function rotuloCurto(nome: string, maxChars: number): string {

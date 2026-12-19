@@ -56,6 +56,8 @@ const painel = (pendentes?: Partial<Record<"procedimento" | "setor", number>>) =
     React.createElement(IntelligenceFilterPanel, {
       graph,
       idsNaVista: new Set([no.id]),
+      nosDoRecorte: [no],
+      arestasDoRecorte: [],
       secretarias: [],
       filters: createDefaultGraphFilterState(),
       setFilters: () => {},
@@ -90,6 +92,7 @@ assert.match(htmlComPendentes, /data-testid="filter-entity-count-procedimento"[^
 assert.match(htmlComPendentes, /data-testid="filter-entity-pendentes-setor"[^>]*>3 a validar no Catálogo</);
 assert.match(htmlComPendentes, /data-testid="filter-entity-count-setor"[^>]*>0</);
 assert.doesNotMatch(painel({ setor: 0 }), /filter-entity-pendentes-setor/);
+assert.doesNotMatch(html, /grafo-mais-conectados/);
 
 console.log("ok  painel de filtros do grafo sem o controle de profundidade da seleção");
 console.log("ok  categorias mostram pendências do Catálogo sem esconder o total do grafo");

@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import {
-  LIMITE_NOS_ROTULO_3D,
+  TOP_MAIS_CONECTADOS,
+  ZOOM_ROTULO_COMUM_2D,
   conjuntoArestasAtivas,
   conjuntoNosAtivos,
   corDaConexao,
   corDoNo3D,
-  deveMostrarRotulo3D,
+  deveMostrarRotuloGrafo,
   getNodeRadius,
   getNodeVal3D,
+  grausNoRecorteVisivel,
+  idsDosHubsDoRecorte,
   larguraDaConexao3D,
+  noOuVizinhoEstaSelecionado,
+  rankingMaisConectados,
   temContextoDeFoco,
 } from "./knowledgeGraphVisual";
 
@@ -19,13 +24,149 @@ function check(nome: string, fn: () => void) {
   console.log(`  ok  ${nome}`);
 }
 
-check("raio cresce com o grau e respeita o teto", () => {
-  const baixo = getNodeRadius({ entity_type: "setor", degree: 1 });
-  const alto = getNodeRadius({ entity_type: "setor", degree: 40 });
-  const teto = getNodeRadius({ entity_type: "procedimento", degree: 400 });
-  assert.ok(alto > baixo);
-  assert.equal(teto, 20);
-  assert.ok(getNodeVal3D({ entity_type: "procedimento", degree: 8 }) > getNodeVal3D({ entity_type: "setor", degree: 1 }));
+check("raio cresce com o grau pela raiz e respeita o teto", () => {
+  const baixo = getNodeRadius(1);
+  const medio = getNodeRadius(4);
+  const alto = getNodeRadius(36);
+  const teto = getNodeRadius(400);
+  assert.ok(medio > baixo);
+  assert.ok(alto > medio);
+  assert.ok(alto - medio > medio - baixo, "hubs devem saltar em relação a nós com poucas ligações");
+  assert.equal(teto, 26);
+  assert.ok(getNodeRadius(25) > getNodeRadius(3), "POP ou entidade com 3 ligações não vence hub de 25");
+  assert.ok(getNodeVal3D(8) > getNodeVal3D(1));
+});
+
+check("grau no recorte conta só as ligações visíveis", () => {
+  const graus = grausNoRecorteVisivel(
+    [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "isolado" }],
+    [
+      { source: "a", target: "b" },
+      { source: "a", target: "c" },
+    ]
+  );
+  assert.equal(graus.get("a"), 2);
+  assert.equal(graus.get("b"), 1);
+  assert.equal(graus.get("c"), 1);
+  assert.equal(graus.get("isolado"), 0);
+});
+
+check("hubs do recorte são os mais conectados, com teto e mínimo", () => {
+  const graus = new Map<string, number>([
+    ["hub", 40],
+    ["quase", 18],
+    ["medio", 8],
+    ["fraco", 3],
+    ["folha", 1],
+  ]);
+  const hubs = idsDosHubsDoRecorte(graus);
+  assert.equal(hubs.has("hub"), true);
+  assert.equal(hubs.has("quase"), true);
+  assert.equal(hubs.has("fraco"), false);
+  assert.equal(hubs.has("folha"), false);
+  assert.ok(hubs.size <= 8);
+});
+
+check("ranking Mais conectados respeita o recorte e o limite", () => {
+  const ranking = rankingMaisConectados(
+    [
+      { id: "sei", name: "SEI", entity_type: "sistema" },
+      { id: "cgm", name: "Controladoria", entity_type: "setor" },
+      { id: "pop", name: "POP Compras", entity_type: "procedimento" },
+      { id: "folha", name: "Anexo", entity_type: "documento" },
+    ],
+    [
+      { source: "sei", target: "cgm" },
+      { source: "sei", target: "pop" },
+      { source: "cgm", target: "pop" },
+      { source: "cgm", target: "folha" },
+    ],
+    3
+  );
+  assert.equal(ranking.length, 3);
+  assert.equal(ranking[0].id, "cgm");
+  assert.equal(ranking[0].grau, 3);
+  assert.equal(ranking[1].grau, 2);
+  assert.ok(ranking.every((item) => item.grau > 0));
+  assert.equal(TOP_MAIS_CONECTADOS, 8);
+});
+
+check("rótulo de nó comum some com zoom afastado e volta no hover ou seleção", () => {
+  assert.equal(
+    deveMostrarRotuloGrafo({
+      ehHub: false,
+      isSelected: false,
+      isHovered: false,
+      isSearchMatch: false,
+      noOuVizinhoSelecionado: false,
+      zoomAproximado: false,
+    }),
+    false
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo({
+      ehHub: false,
+      isSelected: false,
+      isHovered: false,
+      isSearchMatch: false,
+      noOuVizinhoSelecionado: false,
+      zoomAproximado: true,
+    }),
+    true
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo({
+      ehHub: true,
+      isSelected: false,
+      isHovered: false,
+      isSearchMatch: false,
+      noOuVizinhoSelecionado: false,
+      zoomAproximado: false,
+    }),
+    true
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo({
+      ehHub: false,
+      isSelected: false,
+      isHovered: true,
+      isSearchMatch: false,
+      noOuVizinhoSelecionado: false,
+      zoomAproximado: false,
+    }),
+    true
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo({
+      ehHub: false,
+      isSelected: false,
+      isHovered: false,
+      isSearchMatch: false,
+      noOuVizinhoSelecionado: true,
+      zoomAproximado: false,
+    }),
+    true
+  );
+  assert.ok(ZOOM_ROTULO_COMUM_2D > 1);
+});
+
+check("seleção de nó ou conexão mostra o rótulo do vizinho", () => {
+  const edges = [
+    { id: "e1", source: "a", target: "b" },
+    { id: "e2", source: "c", target: "d" },
+  ];
+  assert.equal(
+    noOuVizinhoEstaSelecionado("b", { selectedNodeId: "a", selectedEdgeId: null, edges }),
+    true
+  );
+  assert.equal(
+    noOuVizinhoEstaSelecionado("c", { selectedNodeId: "a", selectedEdgeId: null, edges }),
+    false
+  );
+  assert.equal(
+    noOuVizinhoEstaSelecionado("d", { selectedNodeId: null, selectedEdgeId: "e2", edges }),
+    true
+  );
 });
 
 check("seleção usa o destaque múltiplo do subgrafo", () => {
@@ -111,83 +252,6 @@ check("inferida no 3D usa linha para o tracejado", () => {
   );
   assert.ok(
     larguraDaConexao3D({ id: "d", is_cross_popi: false, origin_kind: "documented" }, opts) > 0
-  );
-});
-
-check("com 1000+ nós só rotula hover, selecionado, busca e principais", () => {
-  const comum = {
-    nodeCount: LIMITE_NOS_ROTULO_3D,
-    selectedNodeId: "sel",
-    hoveredNodeId: "hov",
-    isSearchMatch: false,
-    hasFocusContext: false,
-    isHighlighted: false,
-    highlightedCount: 0,
-  };
-  assert.equal(
-    deveMostrarRotulo3D({
-      ...comum,
-      node: { id: "sel", entity_type: "setor", degree: 1 },
-    }),
-    true
-  );
-  assert.equal(
-    deveMostrarRotulo3D({
-      ...comum,
-      node: { id: "hov", entity_type: "setor", degree: 1 },
-    }),
-    true
-  );
-  assert.equal(
-    deveMostrarRotulo3D({
-      ...comum,
-      node: { id: "x", entity_type: "setor", degree: 2 },
-    }),
-    false
-  );
-  assert.equal(
-    deveMostrarRotulo3D({
-      ...comum,
-      node: { id: "p", entity_type: "procedimento", degree: 3 },
-    }),
-    true
-  );
-  assert.equal(
-    deveMostrarRotulo3D({
-      ...comum,
-      isSearchMatch: true,
-      node: { id: "busca", entity_type: "dado", degree: 1 },
-    }),
-    true
-  );
-});
-
-check("destaque múltiplo grande não rotula todos os nós comuns", () => {
-  assert.equal(
-    deveMostrarRotulo3D({
-      nodeCount: 1200,
-      node: { id: "n", entity_type: "atividade", degree: 2 },
-      selectedNodeId: null,
-      hoveredNodeId: null,
-      isSearchMatch: false,
-      hasFocusContext: true,
-      isHighlighted: true,
-      highlightedCount: 80,
-    }),
-    false
-  );
-  assert.equal(
-    deveMostrarRotulo3D({
-      nodeCount: 1200,
-      node: { id: "hub", entity_type: "setor", degree: 12 },
-      selectedNodeId: null,
-      hoveredNodeId: null,
-      isSearchMatch: false,
-      hasFocusContext: true,
-      isHighlighted: true,
-      highlightedCount: 80,
-    }),
-    true
   );
 });
 

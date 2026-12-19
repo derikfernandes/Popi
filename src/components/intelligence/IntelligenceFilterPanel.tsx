@@ -15,6 +15,7 @@ import {
   KNOWLEDGE_RELATION_TYPES,
   RELATION_TYPE_META,
   type AssembledKnowledgeGraph,
+  type GraphEdge,
   type GraphFilterState,
   type GraphNode,
   type KnowledgeEntityType,
@@ -23,12 +24,16 @@ import {
 import { normalizePlainText } from "../../utils/entityNormalization";
 import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
 import { definirRegraDeLigacoes, passaRegrasNaVistaDoGrafo, regrasDeLigacoesLigadas, removerRegraDeLigacoes } from "../../utils/minimoLigacoes";
+import { rankingMaisConectados } from "../../utils/knowledgeGraphVisual";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
   graph: AssembledKnowledgeGraph;
   /** Ids dos nós que aparecem hoje no grafo; as regras de tipo contam só quem está aqui. */
   idsNaVista: ReadonlySet<string>;
+  /** Nós e ligações do recorte visível, para o ranking Mais conectados. */
+  nosDoRecorte: GraphNode[];
+  arestasDoRecorte: GraphEdge[];
   secretarias: Secretaria[];
   filters: GraphFilterState;
   setFilters: React.Dispatch<React.SetStateAction<GraphFilterState>>;
@@ -42,6 +47,8 @@ interface IntelligenceFilterPanelProps {
 function IntelligenceFilterPanel({
   graph,
   idsNaVista,
+  nosDoRecorte,
+  arestasDoRecorte,
   secretarias,
   filters,
   setFilters,
@@ -100,6 +107,11 @@ function IntelligenceFilterPanel({
     }
     return Array.from(depts).map((d) => ({ value: d, label: d }));
   }, [graph.nodes, filters.secretariaId]);
+
+  const maisConectados = useMemo(
+    () => rankingMaisConectados(nosDoRecorte, arestasDoRecorte),
+    [nosDoRecorte, arestasDoRecorte]
+  );
 
   const quickSearchMatches = useMemo<GraphNode[]>(() => {
     const q = normalizePlainText(filters.searchQuery);
@@ -248,6 +260,45 @@ function IntelligenceFilterPanel({
             </div>
           )}
         </div>
+
+        {maisConectados.length > 0 && (
+          <div className="space-y-2" data-testid="grafo-mais-conectados">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Mais conectados
+            </label>
+            <div className="border border-slate-200 rounded-xl bg-slate-50/70 divide-y divide-slate-100 overflow-hidden">
+              {maisConectados.map((item, index) => {
+                const meta = ENTITY_TYPE_META[item.entity_type];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onFocusNode(item.id)}
+                    data-testid={`grafo-mais-conectado-${item.id}`}
+                    title={`${item.name} · ${item.grau} ligações neste recorte`}
+                    className="w-full text-left px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] font-black text-slate-400 tabular-nums w-4 shrink-0">
+                        {index + 1}
+                      </span>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <span className="text-xs font-semibold text-slate-700 truncate">
+                        {item.name}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-500 font-bold tabular-nums shrink-0">
+                      {item.grau}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <FiltroMinimoLigacoes
           regras={filters.regrasLigacoes}

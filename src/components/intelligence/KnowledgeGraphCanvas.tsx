@@ -37,9 +37,16 @@ import {
   type ProjectedSubgraph,
 } from "../../types/intelligence";
 import {
+  ZOOM_ROTULO_COMUM_2D,
+  deveMostrarRotuloGrafo,
   getNodeRadius,
+  grauVisivelDoNo,
+  grausNoRecorteVisivel,
   hexWithAlpha,
+  idsDosHubsDoRecorte,
   navegadorTemWebGL,
+  noOuVizinhoEstaSelecionado,
+  rotuloCurto,
 } from "../../utils/knowledgeGraphVisual";
 import type { KnowledgeGraphCanvas3DHandle } from "./KnowledgeGraphCanvas3D";
 
@@ -50,6 +57,7 @@ interface CanvasNode extends GraphNode {
   vy?: number;
   fx?: number;
   fy?: number;
+  grauVisivel?: number;
 }
 
 interface CanvasLink extends Omit<GraphEdge, "source" | "target"> {
@@ -239,17 +247,25 @@ function KnowledgeGraphCanvas({
     }
   }, [subgraph.nodes.length, subgraph.edges.length, em3D]);
 
+  const grausVisiveis = useMemo(
+    () => grausNoRecorteVisivel(subgraph.nodes, subgraph.edges),
+    [subgraph.nodes, subgraph.edges]
+  );
+  const idsDosHubs = useMemo(() => idsDosHubsDoRecorte(grausVisiveis), [grausVisiveis]);
+
   const graphData = useMemo(() => {
     const nodes: NodeObject<CanvasNode>[] = subgraph.nodes.map((n, index) => {
+      const grauVisivel = grauVisivelDoNo(n, grausVisiveis);
       const cached = coordsCacheRef.current.get(n.id);
       if (cached) {
-        return { ...n, x: cached.x, y: cached.y };
+        return { ...n, grauVisivel, x: cached.x, y: cached.y };
       }
       // Distribuição espiral determinística inicial para estabilização rápida e suave
       const angle = index * 2.39996;
       const radius = 26 * Math.sqrt(index + 1);
       return {
         ...n,
+        grauVisivel,
         x: Math.cos(angle) * radius,
         y: Math.sin(angle) * radius,
       };
@@ -262,7 +278,7 @@ function KnowledgeGraphCanvas({
     }));
 
     return { nodes, links };
-  }, [subgraph.nodes, subgraph.edges]);
+  }, [subgraph.nodes, subgraph.edges, grausVisiveis]);
 
   // Enquadra automaticamente na primeira carga com nós reais
   useEffect(() => {
@@ -394,12 +410,14 @@ function KnowledgeGraphCanvas({
     (node: NodeObject<CanvasNode>, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const x = node.x ?? 0;
       const y = node.y ?? 0;
-      const r = getNodeRadius(node);
+      const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
+      const r = getNodeRadius(grau);
       const meta = ENTITY_TYPE_META[node.entity_type];
       const isSelected = node.id === selectedNodeId;
       const isHovered = node.id === hoveredNodeId;
       const isSearchMatch = subgraph.searchMatchedNodeIds.has(node.id);
       const isHighlighted = !hasFocusContext || activeNeighborSet.has(node.id);
+      const ehHub = idsDosHubs.has(node.id);
 
       ctx.save();
       ctx.globalAlpha = isHighlighted ? 1 : 0.16;
@@ -417,6 +435,14 @@ function KnowledgeGraphCanvas({
         ctx.arc(x, y, r + 2.8, 0, 2 * Math.PI);
         ctx.strokeStyle = hexWithAlpha(meta.color, 0.35);
         ctx.lineWidth = 1.2 / Math.max(0.6, globalScale);
+        ctx.stroke();
+      }
+
+      if (ehHub) {
+        ctx.beginPath();
+        ctx.arc(x, y, r + 2.6, 0, 2 * Math.PI);
+        ctx.strokeStyle = hexWithAlpha(meta.color, 0.5);
+        ctx.lineWidth = 1.7 / Math.max(0.65, globalScale);
         ctx.stroke();
       }
 
@@ -449,38 +475,61 @@ function KnowledgeGraphCanvas({
         ctx.stroke();
       }
 
-      // Level of Detail (LOD) para rótulos sem poluição visual
-      const showLabel =
-        isSelected ||
-        isHovered ||
-        isSearchMatch ||
-        (hasFocusContext && isHighlighted && globalScale >= 0.65) ||
-        node.entity_type === "procedimento" ||
-        node.degree >= 4 ||
-        globalScale >= 1.12;
+      if (ehHub && grau > 0) {
+        const texto = String(grau);
+        const badgeR = Math.max(5.4, 6.2 / Math.max(0.75, Math.sqrt(globalScale)));
+        const bx = x + r * 0.78;
+        const by = y + r * 0.78;
+        ctx.beginPath();
+        ctx.arc(bx, by, badgeR, 0, 2 * Math.PI);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+        ctx.fill();
+        ctx.lineWidth = 1.1 / Math.max(0.7, globalScale);
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.font = `700 ${Math.max(7.4, badgeR * 1.15)}px Inter, ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(texto, bx, by + 0.3);
+      }
+
+      const vizinhoSelecionado = noOuVizinhoEstaSelecionado(node.id, {
+        selectedNodeId,
+        selectedEdgeId,
+        edges: subgraph.edges,
+      });
+      const showLabel = deveMostrarRotuloGrafo({
+        ehHub,
+        isSelected,
+        isHovered,
+        isSearchMatch,
+        noOuVizinhoSelecionado: vizinhoSelecionado,
+        zoomAproximado: globalScale >= ZOOM_ROTULO_COMUM_2D,
+      });
 
       if (showLabel) {
-        const maxChars = isSelected || isHovered ? 44 : 28;
-        const label =
-          node.name.length > maxChars
-            ? `${node.name.slice(0, maxChars - 1)}…`
-            : node.name;
+        const maxChars = isSelected || isHovered ? 44 : ehHub ? 32 : 28;
+        const label = rotuloCurto(node.name, maxChars);
         const fontSize = Math.max(
-          9.5 / globalScale,
-          Math.min(13 / globalScale, 11.5 / Math.pow(globalScale, 0.78))
+          (ehHub ? 10.6 : 9.5) / globalScale,
+          Math.min((ehHub ? 14.2 : 13) / globalScale, (ehHub ? 12.6 : 11.5) / Math.pow(globalScale, 0.78))
         );
-        ctx.font = `${isSelected || node.entity_type === "procedimento" ? 700 : 600} ${fontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
+        ctx.font = `${isSelected || ehHub ? 700 : 600} ${fontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
         const labelY = y + r + 3.5 / Math.max(0.7, globalScale);
+        const comFundo = ehHub || isSelected || isHovered || isSearchMatch;
 
-        if (isSelected || isHovered || isSearchMatch) {
+        if (comFundo) {
           const textWidth = ctx.measureText(label).width;
           const padX = 5 / globalScale;
           const padY = 2.5 / globalScale;
-          ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
-          ctx.strokeStyle = isSelected ? meta.color : "rgba(203, 213, 225, 0.9)";
+          ctx.fillStyle = ehHub && !isSelected && !isHovered
+            ? "rgba(255, 255, 255, 0.78)"
+            : "rgba(255, 255, 255, 0.94)";
+          ctx.strokeStyle = isSelected ? meta.color : "rgba(203, 213, 225, 0.75)";
           ctx.lineWidth = 1 / globalScale;
           ctx.beginPath();
           ctx.roundRect(
@@ -502,22 +551,27 @@ function KnowledgeGraphCanvas({
     },
     [
       selectedNodeId,
+      selectedEdgeId,
       hoveredNodeId,
       hasFocusContext,
       activeNeighborSet,
       subgraph.searchMatchedNodeIds,
+      subgraph.edges,
+      grausVisiveis,
+      idsDosHubs,
     ]
   );
 
   const paintNodePointerArea = useCallback(
     (node: NodeObject<CanvasNode>, color: string, ctx: CanvasRenderingContext2D) => {
-      const r = getNodeRadius(node) + 5;
+      const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
+      const r = getNodeRadius(grau) + 5;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(node.x ?? 0, node.y ?? 0, r, 0, 2 * Math.PI);
       ctx.fill();
     },
-    []
+    [grausVisiveis]
   );
 
   const getLinkColor = useCallback(
