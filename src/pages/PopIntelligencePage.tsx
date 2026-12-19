@@ -254,6 +254,8 @@ function PopIntelligenceWorkspace() {
             <IntelligenceFilterPanel
               graph={graph}
               idsNaVista={idsNaVista}
+              nosDoRecorte={subgraph.nodes}
+              arestasDoRecorte={subgraph.edges}
               secretarias={formSecretarias}
               filters={filters}
               setFilters={setFilters}
