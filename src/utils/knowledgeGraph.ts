@@ -51,7 +51,6 @@ export function createDefaultGraphFilterState(): GraphFilterState {
     relationTypes: new Set<KnowledgeRelationType>(KNOWLEDGE_RELATION_TYPES),
     originFilter: "all",
     minConfidence: "all",
-    maxDepth: "all",
     showRejected: false,
     regrasLigacoes: [],
   };
@@ -949,8 +948,9 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
 export type { ProjectedSubgraph };
 
 /**
- * Aplica filtros interativos (busca, secretaria, setor, categoria, relação, origem,
- * confiança e profundidade BFS em k-saltos) sobre o grafo montado.
+ * Aplica filtros interativos (busca, secretaria, setor, categoria, relação, origem
+ * e confiança) sobre o grafo montado. A seleção de um nó destaca a vizinhança
+ * imediata, sem restringir o grafo por saltos.
  */
 export function projectFilteredGraph(
   graph: AssembledKnowledgeGraph,
@@ -1057,7 +1057,7 @@ export function projectFilteredGraph(
     }
   }
 
-  // 4. Constrói lista de adjacência para cálculo de vizinhança e profundidade BFS (k-saltos)
+  // 4. Constrói lista de adjacência para cálculo de vizinhança e distâncias BFS
   const adjacency = new Map<string, Array<{ neighbor: string; edgeId: string }>>();
   for (const edge of candidateEdges) {
     const a = adjacency.get(edge.source) || [];
@@ -1089,8 +1089,8 @@ export function projectFilteredGraph(
   }
 
   if (seedNodes.length > 0) {
-    const maxHops = filters.maxDepth === "all" ? 1 : filters.maxDepth;
-    const bfsLimit = filters.maxDepth === "all" ? Infinity : filters.maxDepth;
+    // Destaque só da vizinhança imediata (1 salto). O grafo permanece completo.
+    const hopsDoDestaque = 1;
 
     const queue: Array<{ id: string; dist: number }> = [];
     for (const s of seedNodes) {
@@ -1102,12 +1102,10 @@ export function projectFilteredGraph(
     let head = 0;
     while (head < queue.length) {
       const current = queue[head++];
-      if (current.dist >= bfsLimit) continue;
-
       const neighbors = adjacency.get(current.id) || [];
       for (const { neighbor, edgeId } of neighbors) {
         const nextDist = current.dist + 1;
-        if (nextDist <= maxHops) {
+        if (nextDist <= hopsDoDestaque) {
           highlightedNodeIds.add(neighbor);
           highlightedEdgeIds.add(edgeId);
         }
@@ -1115,27 +1113,6 @@ export function projectFilteredGraph(
           hopDistances.set(neighbor, nextDist);
           queue.push({ id: neighbor, dist: nextDist });
         }
-      }
-    }
-
-    // Quando maxDepth != 'all', projeta somente o subgrafo dentro de `maxDepth` saltos!
-    if (filters.maxDepth !== "all") {
-      const withinDepth = new Set<string>();
-      for (const [nid, dist] of hopDistances.entries()) {
-        if (dist <= filters.maxDepth) withinDepth.add(nid);
-      }
-      candidateEdges = candidateEdges.filter(
-        (e) => withinDepth.has(e.source) && withinDepth.has(e.target)
-      );
-      for (const nid of Array.from(baseAllowedNodes)) {
-        if (!withinDepth.has(nid)) baseAllowedNodes.delete(nid);
-      }
-      // Recalcula arestas destacadas dentro da profundidade escolhida
-      highlightedEdgeIds.clear();
-      for (const e of candidateEdges) {
-        highlightedEdgeIds.add(e.id);
-        highlightedNodeIds.add(e.source);
-        highlightedNodeIds.add(e.target);
       }
     }
   }
