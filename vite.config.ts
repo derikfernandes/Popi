@@ -10,6 +10,7 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+      dedupe: ['three'],
     },
     build: {
       rollupOptions: {
@@ -18,8 +19,19 @@ export default defineConfig(() => {
             if (!id.includes('node_modules')) return;
             // Mermaid faz code-split interno — não forçar chunk único.
             if (id.includes('mermaid') || id.includes('@mermaid-js')) return;
+            // Three.js e o motor 3D só entram quando a pessoa liga o modo 3D.
             if (
-              id.includes('react-force-graph') ||
+              id.includes('react-force-graph-3d') ||
+              id.includes('3d-force-graph') ||
+              id.includes('three-forcegraph') ||
+              id.includes('three-render-objects') ||
+              id.includes('/three/') ||
+              id.includes('\\three\\')
+            ) {
+              return 'graph-3d-vendor';
+            }
+            if (
+              id.includes('react-force-graph-2d') ||
               id.includes('force-graph') ||
               id.includes('react-kapsule') ||
               id.includes('kapsule') ||
