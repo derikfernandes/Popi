@@ -18,6 +18,7 @@
     "catalogo:ensaio": "tsx scripts/migrate-catalogo-entidades.mts",
     "relacoes:ensaio": "tsx scripts/migrate-relacoes.mts",
     "test:entity-definitions": "tsx src/constants/entityTypeDefinitions.test.ts",
+    "test:intelligence-json": "tsx api/parseModelJson.test.ts && tsx api/extractPopiJson.test.ts",
     "test:admin-global": "tsx src/utils/adminGlobal.test.ts",
     "migrate:organizacoes": "tsx scripts/migrate-organizacoes.mts"
   },

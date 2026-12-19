@@ -5,6 +5,12 @@ import mammoth from "mammoth";
 import { registerIntelligenceRoutes } from "./intelligence.js";
 import { MARCADOR_CATALOGO, blocoDoCatalogo, resolverContextoCatalogo } from "./catalogoIA.js";
 import { OrgMixError } from "./orgGuard.js";
+import {
+  isTransientVertexError,
+  pareceErroDeThinking,
+  textoDaRespostaVertex,
+  thinkingConfigForModel,
+} from "./vertexJsonConfig.js";
 
 dotenv.config();
 
@@ -290,55 +296,69 @@ async function callVertexAI(
     if (params.config.temperature !== undefined) {
       payload.generationConfig.temperature = params.config.temperature;
     }
+    if (params.config.maxOutputTokens !== undefined) {
+      payload.generationConfig.maxOutputTokens = params.config.maxOutputTokens;
+    }
+    const thinking =
+      params.config.thinkingConfig ||
+      thinkingConfigForModel(model, params.config.thinkingMode);
+    if (thinking) {
+      payload.generationConfig.thinkingConfig = thinking;
+    }
   }
 
   // Dual API version support: fallback between v1 and v1beta1 endpoints
   const apiVersions = ["v1", "v1beta1"];
-  let lastErrorText = "";
-  let lastStatus = 200;
-  let response: any = null;
 
-  for (const apiVersion of apiVersions) {
-    const url = `https://${location}-aiplatform.googleapis.com/${apiVersion}/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`;
-    
-    try {
-      console.log(`Sending Vertex AI request using version ${apiVersion} for model ${model}...`);
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
+  const tentarVersoes = async (): Promise<Response> => {
+    let lastErrorText = "";
+    let lastStatus = 200;
+    for (const apiVersion of apiVersions) {
+      const url = `https://${location}-aiplatform.googleapis.com/${apiVersion}/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`;
 
-      if (res.ok) {
-        response = res;
-        break; // Successfully got response
-      } else {
+      try {
+        console.log(`Sending Vertex AI request using version ${apiVersion} for model ${model}...`);
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (res.ok) return res;
+
         if (res.status === 401) {
           cachedVertexToken = null;
         }
         lastStatus = res.status;
         lastErrorText = await res.text();
         console.warn(`Vertex AI apiVersion ${apiVersion} returned status ${lastStatus}: ${lastErrorText}`);
+      } catch (err: any) {
+        lastStatus = 500;
+        lastErrorText = err?.message || String(err);
+        console.error(`Fetch exception for Vertex version ${apiVersion}:`, err);
       }
-    } catch (err: any) {
-      lastStatus = 500;
-      lastErrorText = err?.message || String(err);
-      console.error(`Fetch exception for Vertex version ${apiVersion}:`, err);
+    }
+    throw new Error(`Vertex AI REST API error (${lastStatus}): ${lastErrorText || "Internal/Unknown network error"}`);
+  };
+
+  let response: Response;
+  try {
+    response = await tentarVersoes();
+  } catch (err) {
+    if (payload.generationConfig?.thinkingConfig && pareceErroDeThinking(err)) {
+      console.warn("Vertex recusou thinkingConfig; repetindo sem esse campo.");
+      delete payload.generationConfig.thinkingConfig;
+      response = await tentarVersoes();
+    } else {
+      throw err;
     }
   }
 
-  if (!response || !response.ok) {
-    throw new Error(`Vertex AI REST API error (${lastStatus}): ${lastErrorText || "Internal/Unknown network error"}`);
-  }
-
   const data = await response.json() as any;
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (text === undefined) {
-    throw new Error("Resposta do Vertex AI não conteve texto válido nos parts.");
-  }
+  const { text, finishReason } = textoDaRespostaVertex(data);
 
   const usage = data.usageMetadata;
   if (usage) {
@@ -352,7 +372,7 @@ async function callVertexAI(
     console.warn(`[Vertex AI tokens] model=${model} — usageMetadata ausente na resposta`);
   }
 
-  return { text };
+  return { text, finishReason };
 }
 
 // Helper function to call Vertex AI generateContent with retry for transient errors
@@ -390,10 +410,11 @@ async function generateContentWithFallback(
           `Vertex Exception on model '${currentModel}' (attempt ${attempt}/${maxRetries}):`,
           err?.message || JSON.stringify(err)
         );
-        if (attempt < maxRetries) {
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          delay *= 2;
+        if (!isTransientVertexError(err) || attempt >= maxRetries) {
+          break;
         }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay *= 2;
       }
     }
   }

@@ -140,7 +140,8 @@ ${buildRelationTypeGuide()}
    - 'inferred': relação deduzida semanticamente pela IA a partir do contexto operacional (ex: vulnerabilidade implícita num controle paralelo em planilha, ou dependência operacional implícita).
 6. Em 'evidence_snippet', copie ou sintetize fielmente o trecho curto do procedimento (até 220 caracteres) e informe 'source_field' (ex: 'Q8 - Participantes', 'Q11 - Sistemas', 'Q14 - Gargalos', 'POP AS-IS §5').
 7. Evite pulverizar dezenas de micro-atividades triviais: priorize as macro-etapas significativas e as entidades estruturantes que possam se conectar a outros procedimentos da organização.
-8. Retorne estritamente o JSON definido pelo schema.`;
+8. Seja conciso no JSON: description e justification em uma frase; evidence_snippet curto. Não pulverize o mesmo fato.
+9. Retorne estritamente o JSON definido pelo schema, completo, sem cortar no meio.`;
 }
 
 export function buildDiagnosticCategoryGuide(): string {
