@@ -39,7 +39,7 @@ function DefinitionBody({
   );
 }
 
-/** Cartão com a definição do tipo (usado no painel de detalhe e na legenda). */
+/** Cartão com a definição do tipo (usado no painel de detalhe). */
 export default function EntityTypeHelp({
   type,
   detailed = true,

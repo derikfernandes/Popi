@@ -51,27 +51,43 @@ const graph = {
   metrics: {},
 } as unknown as AssembledKnowledgeGraph;
 
-const html = renderToStaticMarkup(
-  React.createElement(IntelligenceFilterPanel, {
-    graph,
-    idsNaVista: new Set([no.id]),
-    secretarias: [],
-    filters: createDefaultGraphFilterState(),
-    setFilters: () => {},
-    onResetFilters: () => {},
-    onFocusNode: () => {},
-    onCollapse: () => {},
-  })
-);
+const painel = (pendentes?: Partial<Record<"procedimento" | "setor", number>>) =>
+  renderToStaticMarkup(
+    React.createElement(IntelligenceFilterPanel, {
+      graph,
+      idsNaVista: new Set([no.id]),
+      secretarias: [],
+      filters: createDefaultGraphFilterState(),
+      setFilters: () => {},
+      onResetFilters: () => {},
+      onFocusNode: () => {},
+      onCollapse: () => {},
+      pendentes,
+    })
+  );
+
+const html = painel();
 
 assert.match(html, /Exploração e Filtros/);
 assert.match(html, /Mínimo de ligações por tipo/);
 assert.match(html, /Secretaria \/ Unidade/);
 assert.match(html, /Categorias de Entidades/);
+assert.match(html, /data-testid="grafo-estilos-relacao"/);
+assert.match(html, /Documentada/);
+assert.match(html, /Inferida pela IA/);
+assert.match(html, /Não confunda com:/);
 assert.doesNotMatch(html, /Profundidade da Seleção/);
 assert.doesNotMatch(html, /btn-depth-/);
 assert.doesNotMatch(html, /1 salto/);
 assert.doesNotMatch(html, /2 saltos/);
 assert.doesNotMatch(html, /3 saltos/);
+assert.doesNotMatch(html, /a validar/);
+assert.match(html, /data-testid="filter-entity-count-procedimento"[^>]*>1</);
+
+const htmlComPendentes = painel({ procedimento: 2, setor: 0 });
+assert.match(htmlComPendentes, /data-testid="filter-entity-pendentes-procedimento"[^>]*>2 a validar</);
+assert.match(htmlComPendentes, /data-testid="filter-entity-count-procedimento"[^>]*>1</);
+assert.doesNotMatch(htmlComPendentes, /filter-entity-pendentes-setor/);
 
 console.log("ok  painel de filtros do grafo sem o controle de profundidade da seleção");
+console.log("ok  categorias mostram pendências do catálogo sem esconder o total");

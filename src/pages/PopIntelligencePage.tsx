@@ -19,18 +19,15 @@ import IntelligencePerspectiveBar, {
 import IntelligenceDiagnosticsPanel from "../components/intelligence/IntelligenceDiagnosticsPanel";
 import { CatalogoProvider, useCatalogo } from "../contexts/CatalogoContext";
 import CatalogoEntidadesPanel from "../components/intelligence/CatalogoEntidadesPanel";
-import { PERSPECTIVE_META } from "../constants/intelligencePerspectives";
 import {
   KNOWLEDGE_ENTITY_TYPES,
   type DiagnosticView,
-  type KnowledgeEntityType,
 } from "../types/intelligence";
 import { computePerspectiveInsights } from "../utils/perspectiveInsights";
-import { passaRegrasNaVistaDoGrafo } from "../utils/minimoLigacoes";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
-  const { recarregar: recarregarCatalogo } = useCatalogo();
+  const { recarregar: recarregarCatalogo, pendentes } = useCatalogo();
   const {
     loading,
     graph,
@@ -95,15 +92,6 @@ function PopIntelligenceWorkspace() {
 
   const idsNaVista = useMemo(() => new Set(subgraph.nodes.map((n) => n.id)), [subgraph.nodes]);
 
-  const legendNodes = useMemo(() => {
-    const allowed = PERSPECTIVE_META[perspective].entityTypes;
-    const doGrafo = graph.nodes.filter((n) =>
-      passaRegrasNaVistaDoGrafo(n.id, n.entity_type, n.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)
-    );
-    if (allowed.length === 0) return doGrafo;
-    return doGrafo.filter((n) => allowed.includes(n.entity_type));
-  }, [graph.nodes, perspective, filters.regrasLigacoes, filters.entityTypes, idsNaVista]);
-
   const openDiagnosticsCount = useMemo(
     () => diagnosticViews.filter((d) => d.validation_status !== "rejected").length,
     [diagnosticViews]
@@ -166,24 +154,6 @@ function PopIntelligenceWorkspace() {
       highlightNodes(view.related_nodes.map((n) => n.id));
     },
     [resetFilters, highlightNodes]
-  );
-
-  const handleToggleLegendCategory = useCallback(
-    (type: KnowledgeEntityType, solo?: boolean) => {
-      setFilters((prev) => {
-        if (solo) {
-          return { ...prev, entityTypes: new Set<KnowledgeEntityType>([type]) };
-        }
-        const next = new Set(prev.entityTypes);
-        if (next.has(type)) {
-          if (next.size > 1) next.delete(type);
-        } else {
-          next.add(type);
-        }
-        return { ...prev, entityTypes: next };
-      });
-    },
-    [setFilters]
   );
 
   const handleResetLegendCategories = useCallback(() => {
@@ -290,17 +260,16 @@ function PopIntelligenceWorkspace() {
               onResetFilters={resetFilters}
               onFocusNode={handleFocusNode}
               onCollapse={() => setLeftCollapsed(true)}
+              pendentes={pendentes}
             />
           )}
 
           <KnowledgeGraphCanvas
-            allNodes={legendNodes}
             subgraph={subgraph}
             metrics={graph.metrics}
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
             highlightActive={highlightNodeIds.length > 0}
-            activeEntityTypes={filters.entityTypes}
             leftCollapsed={leftCollapsed}
             isFullscreen={isFullscreen}
             isAnalyzing={progress.running}
@@ -309,7 +278,6 @@ function PopIntelligenceWorkspace() {
             onSelectNode={selectNode}
             onSelectEdge={selectEdge}
             onClearSelection={clearSelection}
-            onToggleLegendCategory={handleToggleLegendCategory}
             onResetLegendCategories={handleResetLegendCategories}
             onAnalyzeEmptyState={analyzePendingOrOutdatedPopis}
             onOpenScopeModal={() => setShowScopeModal(true)}

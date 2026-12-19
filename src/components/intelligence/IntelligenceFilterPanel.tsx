@@ -35,6 +35,8 @@ interface IntelligenceFilterPanelProps {
   onResetFilters: () => void;
   onFocusNode: (nodeId: string) => void;
   onCollapse: () => void;
+  /** Quantas entidades de cada tipo ainda estão "a validar" no Catálogo. */
+  pendentes?: Partial<Record<KnowledgeEntityType, number>>;
 }
 
 function IntelligenceFilterPanel({
@@ -46,6 +48,7 @@ function IntelligenceFilterPanel({
   onResetFilters,
   onFocusNode,
   onCollapse,
+  pendentes = {},
 }: IntelligenceFilterPanelProps) {
   const [showRelationsSection, setShowRelationsSection] = useState(false);
 
@@ -323,6 +326,19 @@ function IntelligenceFilterPanel({
               );
             })}
           </div>
+          <div
+            className="flex items-center gap-3 pt-1 text-[10px] font-semibold text-slate-500"
+            data-testid="grafo-estilos-relacao"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-5 h-0.5 bg-slate-500 inline-block rounded" />
+              Documentada
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-5 border-t-2 border-dashed border-indigo-500 inline-block" />
+              Inferida pela IA
+            </span>
+          </div>
         </div>
 
         {/* Nível de Confiança */}
@@ -384,6 +400,7 @@ function IntelligenceFilterPanel({
               const meta = ENTITY_TYPE_META[type];
               const count = entityCounts.get(type) || 0;
               const checked = filters.entityTypes.has(type);
+              const aValidar = pendentes[type] || 0;
 
               return (
                 <button
@@ -392,25 +409,38 @@ function IntelligenceFilterPanel({
                   data-testid={`filter-entity-${type}`}
                   title={formatEntityTypeTooltip(type, meta.label)}
                   onClick={() => toggleEntityType(type)}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+                  className={`w-full flex flex-col items-stretch gap-0.5 px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
                     checked
                       ? "bg-slate-50 text-slate-800 font-semibold border border-slate-200/80"
                       : "text-slate-400 hover:bg-slate-50/50 border border-transparent"
                   }`}
                 >
-                  <span className="flex items-center gap-2 truncate">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 transition-opacity"
+                        style={{
+                          backgroundColor: meta.color,
+                          opacity: checked ? 1 : 0.3,
+                        }}
+                      />
+                      <span className="truncate">{meta.pluralLabel}</span>
+                    </span>
                     <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0 transition-opacity"
-                      style={{
-                        backgroundColor: meta.color,
-                        opacity: checked ? 1 : 0.3,
-                      }}
-                    />
-                    <span className="truncate">{meta.pluralLabel}</span>
+                      className="text-[10px] font-mono font-bold text-slate-400 tabular-nums shrink-0"
+                      data-testid={`filter-entity-count-${type}`}
+                    >
+                      {count}
+                    </span>
                   </span>
-                  <span className="text-[10px] font-mono font-bold text-slate-400 ml-2">
-                    {count}
-                  </span>
+                  {aValidar > 0 && (
+                    <span
+                      className="pl-[18px] text-left text-[10px] font-bold text-amber-700"
+                      data-testid={`filter-entity-pendentes-${type}`}
+                    >
+                      {aValidar} a validar
+                    </span>
+                  )}
                 </button>
               );
             })}
