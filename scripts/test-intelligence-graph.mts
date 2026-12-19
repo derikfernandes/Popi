@@ -72,7 +72,7 @@ async function runTests() {
   assert.ok(VALID_FIRESTORE_ID.test(detId), `ID válido para Firestore: ${detId}`);
   assert.ok(detId.length <= 128, "ID respeita limite <= 128 chars");
 
-  console.log("2. Testando compartilhamento de entidades, documentadas vs inferidas e BFS em k-saltos...");
+  console.log("2. Testando compartilhamento de entidades, documentadas vs inferidas e seleção sem restrição por saltos...");
 
   const popiSaude1 = makePopi({
     id: "popi-saude-1",
@@ -456,26 +456,20 @@ async function runTests() {
   assert.ok(adminGraph.metrics.documentedConnectionsCount >= 4);
   assert.ok(adminGraph.metrics.inferredConnectionsCount >= 3);
 
-  // Teste de profundidade BFS (1 salto vs 2 saltos)
+  // Selecionar um nó não restringe o grafo por saltos (equivalente ao antigo "Tudo")
   const leiKey = buildNormalizedEntityKey("legislacao", "Lei Federal 8080/1990");
-  const filterDepth1 = { ...createDefaultGraphFilterState(), maxDepth: 1 as const };
-  const subDepth1 = projectFilteredGraph(adminGraph, filterDepth1, {
+  const subSelecao = projectFilteredGraph(adminGraph, createDefaultGraphFilterState(), {
     nodeId: procKeyS1,
     edgeId: null,
   });
   assert.ok(
-    !subDepth1.nodes.some((n) => n.id === leiKey),
-    "Lei 8080 (a 2 saltos de popi-saude-1) não deve aparecer em maxDepth=1"
+    subSelecao.nodes.some((n) => n.id === leiKey),
+    "Lei 8080 (a 2 saltos de popi-saude-1) continua visível ao selecionar o procedimento"
   );
-
-  const filterDepth2 = { ...createDefaultGraphFilterState(), maxDepth: 2 as const };
-  const subDepth2 = projectFilteredGraph(adminGraph, filterDepth2, {
-    nodeId: procKeyS1,
-    edgeId: null,
-  });
-  assert.ok(
-    subDepth2.nodes.some((n) => n.id === leiKey),
-    "Lei 8080 (conectada a popi-saude-2, vizinho de popi-saude-1) deve aparecer em maxDepth=2"
+  assert.equal(
+    subSelecao.nodes.length,
+    adminGraph.nodes.length,
+    "Selecionar um nó não esconde entidades distantes"
   );
 
   console.log("3. Testando validação e rejeição humana persistente após reanálise...");

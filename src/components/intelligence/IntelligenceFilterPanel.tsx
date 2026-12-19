@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronRight,
   PanelLeftClose,
-  Layers,
   Filter,
 } from "lucide-react";
 import SearchableSelect from "../SearchableSelect";
@@ -121,7 +120,6 @@ function IntelligenceFilterPanel({
     filters.department !== "all" ||
     filters.originFilter !== "all" ||
     filters.minConfidence !== "all" ||
-    filters.maxDepth !== "all" ||
     filters.showRejected ||
     regrasDeLigacoesLigadas(filters.regrasLigacoes) ||
     filters.entityTypes.size < KNOWLEDGE_ENTITY_TYPES.length ||
@@ -246,45 +244,6 @@ function IntelligenceFilterPanel({
               })}
             </div>
           )}
-        </div>
-
-        {/* Profundidade das conexões */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <Layers className="w-3 h-3" />
-              Profundidade da Seleção
-            </span>
-          </div>
-          <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
-            {(
-              [
-                { val: "all", label: "Tudo" },
-                { val: 1, label: "1 salto" },
-                { val: 2, label: "2 saltos" },
-                { val: 3, label: "3 saltos" },
-              ] as const
-            ).map((opt) => {
-              const active = filters.maxDepth === opt.val;
-              return (
-                <button
-                  key={String(opt.val)}
-                  type="button"
-                  data-testid={`btn-depth-${opt.val}`}
-                  onClick={() =>
-                    setFilters((prev) => ({ ...prev, maxDepth: opt.val }))
-                  }
-                  className={`py-1.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
-                    active
-                      ? "bg-white text-blue-700 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         <FiltroMinimoLigacoes

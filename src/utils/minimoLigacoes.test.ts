@@ -601,14 +601,13 @@ check("combina com busca: conta só os vizinhos da vizinhança da busca", () => 
   assert.deepEqual(visiveis(g, [regra("setor", 2)], { searchQuery: "cgm" }), ["pi", "pa", "cgm"], "buscando o próprio setor, os dois vizinhos entram");
 });
 
-check("combina com profundidade: só conta vizinhos dentro dos saltos escolhidos", () => {
+check("selecionar um nó não restringe por saltos: a regra de mínimo vê o grafo inteiro", () => {
   const g = montar(
     [noG("pi", "procedimento", 2), noG("pa", "procedimento", 1), noG("cgm", "setor", 2), noG("o", "setor", 1)],
     [aresta("e1", "pi", "cgm"), aresta("e2", "pa", "cgm"), aresta("e3", "pi", "o")]
   );
   const sel = { nodeId: "pi", edgeId: null };
-  assert.deepEqual(visiveis(g, [regra("setor", 2)], { maxDepth: 2 }, sel), ["pi", "pa", "cgm"], "com 2 saltos o cgm vê pi e pa; o sai");
-  assert.deepEqual(visiveis(g, [regra("setor", 2)], { maxDepth: 1 }, sel), ["pi"], "com 1 salto o cgm só vê pi");
+  assert.deepEqual(visiveis(g, [regra("setor", 2)], {}, sel), ["pi", "pa", "cgm"], "o setor o sai pelo mínimo; pa e cgm ficam mesmo a 2 saltos");
 });
 
 check("realce e busca não ficam com nós que saíram pela regra", () => {

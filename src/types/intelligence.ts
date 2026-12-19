@@ -551,7 +551,6 @@ export interface GraphFilterState {
   relationTypes: Set<KnowledgeRelationType>;
   originFilter: "all" | "documented" | "inferred";
   minConfidence: "all" | "medio" | "alto";
-  maxDepth: 1 | 2 | 3 | "all";
   showRejected: boolean;
   /**
    * Regras de mínimo de ligações, uma por tipo de entidade (ou para "todos os tipos"). Entidade só aparece
