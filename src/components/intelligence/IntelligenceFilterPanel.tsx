@@ -286,7 +286,7 @@ function IntelligenceFilterPanel({
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: meta.color }}
                       />
-                      <span className="text-xs font-semibold text-slate-700 truncate">
+                      <span className="text-xs font-semibold text-slate-700 truncate" title={item.name}>
                         {item.name}
                       </span>
                     </div>

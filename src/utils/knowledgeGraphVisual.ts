@@ -18,8 +18,8 @@ export const MIN_GRAU_HUB = 4;
 /** Teto de hubs com badge/anel no recorte atual. */
 export const MAX_HUBS_NO_RECORTE = 8;
 
-/** Zoom 2D a partir do qual nós pouco conectados mostram o rótulo. */
-export const ZOOM_ROTULO_COMUM_2D = 1.08;
+/** Quanto o zoom 2D precisa passar do enquadramento inicial para mostrar rótulos comuns. */
+export const FATOR_ZOOM_ROTULO_COMUM_2D = 1.28;
 
 export interface NoDoRecorte {
   id: string;
@@ -315,6 +315,113 @@ export function corDoNo3D(
 export function rotuloCurto(nome: string, maxChars: number): string {
   if (nome.length <= maxChars) return nome;
   return `${nome.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+export function rotuloDeHub(nome: string, maxChars: number): string {
+  return rotuloCurto(nome, Math.max(maxChars, 28));
+}
+
+export interface CaixaRotulo {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type LadoRotulo = "abaixo" | "acima" | "direita" | "esquerda";
+
+export interface PedidoRotulo {
+  id: string;
+  x: number;
+  y: number;
+  raio: number;
+  largura: number;
+  altura: number;
+  prioridade: number;
+}
+
+export interface RotuloPosicionado {
+  id: string;
+  lado: LadoRotulo;
+  caixa: CaixaRotulo;
+}
+
+export function caixasSeSobrepoem(a: CaixaRotulo, b: CaixaRotulo, folga = 2): boolean {
+  return !(
+    a.x + a.w + folga <= b.x ||
+    b.x + b.w + folga <= a.x ||
+    a.y + a.h + folga <= b.y ||
+    b.y + b.h + folga <= a.y
+  );
+}
+
+function caixaDoLado(pedido: PedidoRotulo, lado: LadoRotulo, folga: number): CaixaRotulo {
+  if (lado === "acima") {
+    return {
+      x: pedido.x - pedido.largura / 2,
+      y: pedido.y - pedido.raio - folga - pedido.altura,
+      w: pedido.largura,
+      h: pedido.altura,
+    };
+  }
+  if (lado === "direita") {
+    return {
+      x: pedido.x + pedido.raio + folga,
+      y: pedido.y - pedido.altura / 2,
+      w: pedido.largura,
+      h: pedido.altura,
+    };
+  }
+  if (lado === "esquerda") {
+    return {
+      x: pedido.x - pedido.raio - folga - pedido.largura,
+      y: pedido.y - pedido.altura / 2,
+      w: pedido.largura,
+      h: pedido.altura,
+    };
+  }
+  return {
+    x: pedido.x - pedido.largura / 2,
+    y: pedido.y + pedido.raio + folga,
+    w: pedido.largura,
+    h: pedido.altura,
+  };
+}
+
+/** Coloca rótulos visíveis sem empilhar um sobre o outro; hubs e seleção passam na frente. */
+export function posicionarRotulosSemSobrepor(
+  pedidos: PedidoRotulo[],
+  folga: number,
+  obstaculos: CaixaRotulo[] = []
+): Map<string, RotuloPosicionado> {
+  const ordenados = [...pedidos].sort(
+    (a, b) => b.prioridade - a.prioridade || a.id.localeCompare(b.id)
+  );
+  const ocupadas: CaixaRotulo[] = [...obstaculos];
+  const saida = new Map<string, RotuloPosicionado>();
+  const lados: LadoRotulo[] = ["abaixo", "acima", "direita", "esquerda"];
+
+  for (const pedido of ordenados) {
+    let escolhido: RotuloPosicionado | null = null;
+    for (const lado of lados) {
+      const caixa = caixaDoLado(pedido, lado, folga);
+      if (!ocupadas.some((ocupada) => caixasSeSobrepoem(caixa, ocupada, 1))) {
+        escolhido = { id: pedido.id, lado, caixa };
+        break;
+      }
+    }
+    if (!escolhido) {
+      escolhido = {
+        id: pedido.id,
+        lado: "abaixo",
+        caixa: caixaDoLado(pedido, "abaixo", folga),
+      };
+    }
+    ocupadas.push(escolhido.caixa);
+    saida.set(pedido.id, escolhido);
+  }
+
+  return saida;
 }
 
 export function tipoEntidadeLabel(type: KnowledgeEntityType): string {

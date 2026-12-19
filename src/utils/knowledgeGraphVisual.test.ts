@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   TOP_MAIS_CONECTADOS,
-  ZOOM_ROTULO_COMUM_2D,
+  FATOR_ZOOM_ROTULO_COMUM_2D,
   conjuntoArestasAtivas,
   conjuntoNosAtivos,
   corDaConexao,
@@ -13,6 +13,7 @@ import {
   idsDosHubsDoRecorte,
   larguraDaConexao3D,
   noOuVizinhoEstaSelecionado,
+  posicionarRotulosSemSobrepor,
   rankingMaisConectados,
   temContextoDeFoco,
 } from "./knowledgeGraphVisual";
@@ -147,7 +148,28 @@ check("rótulo de nó comum some com zoom afastado e volta no hover ou seleção
     }),
     true
   );
-  assert.ok(ZOOM_ROTULO_COMUM_2D > 1);
+  assert.ok(FATOR_ZOOM_ROTULO_COMUM_2D > 1);
+});
+
+check("rótulos próximos mudam de lado em vez de ficar um sobre o outro", () => {
+  const postos = posicionarRotulosSemSobrepor(
+    [
+      { id: "hub", x: 0, y: 0, raio: 16, largura: 80, altura: 14, prioridade: 20 },
+      { id: "vizinho", x: 4, y: 10, raio: 10, largura: 70, altura: 14, prioridade: 8 },
+    ],
+    4
+  );
+  const hub = postos.get("hub");
+  const vizinho = postos.get("vizinho");
+  assert.ok(hub && vizinho);
+  assert.equal(hub.lado, "abaixo");
+  assert.notEqual(vizinho.lado, "abaixo");
+  const separados =
+    hub.caixa.x + hub.caixa.w + 1 <= vizinho.caixa.x ||
+    vizinho.caixa.x + vizinho.caixa.w + 1 <= hub.caixa.x ||
+    hub.caixa.y + hub.caixa.h + 1 <= vizinho.caixa.y ||
+    vizinho.caixa.y + vizinho.caixa.h + 1 <= hub.caixa.y;
+  assert.equal(separados, true);
 });
 
 check("seleção de nó ou conexão mostra o rótulo do vizinho", () => {

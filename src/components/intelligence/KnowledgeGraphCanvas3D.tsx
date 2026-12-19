@@ -19,12 +19,10 @@ import {
   Line,
   LineDashedMaterial,
   Mesh,
-  MeshBasicMaterial,
   MeshLambertMaterial,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
-  TorusGeometry,
   type Object3D,
 } from "three";
 import {
@@ -48,7 +46,9 @@ import {
   larguraDaConexao3D,
   noOuVizinhoEstaSelecionado,
   rotuloCurto,
+  rotuloDeHub,
   temContextoDeFoco,
+  type LadoRotulo,
   tipoEntidadeLabel,
 } from "../../utils/knowledgeGraphVisual";
 
@@ -102,7 +102,7 @@ function escapeHtml(value: string): string {
 
 function criarSpriteRotulo(
   texto: string,
-  opts: { destaque: boolean; hub: boolean }
+  opts: { destaque: boolean; hub: boolean; lado?: LadoRotulo }
 ): Sprite {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -144,12 +144,24 @@ function criarSpriteRotulo(
     map: texture,
     transparent: true,
     depthWrite: false,
+    depthTest: false,
   });
   const sprite = new Sprite(material);
-  const worldHeight = opts.destaque ? 9.6 : opts.hub ? 8.8 : 7.6;
   const aspect = canvas.width / Math.max(1, canvas.height);
-  sprite.scale.set(worldHeight * aspect, worldHeight, 1);
-  sprite.center.set(0.5, 1);
+  if (opts.destaque || opts.hub) {
+    material.sizeAttenuation = false;
+    const alturaTela = opts.destaque ? 0.034 : 0.03;
+    sprite.scale.set(alturaTela * aspect, alturaTela, 1);
+  } else {
+    const worldHeight = 7.6;
+    sprite.scale.set(worldHeight * aspect, worldHeight, 1);
+  }
+  sprite.renderOrder = 4;
+  const lado = opts.lado ?? "abaixo";
+  if (lado === "acima") sprite.center.set(0.5, 0);
+  else if (lado === "direita") sprite.center.set(0, 0.5);
+  else if (lado === "esquerda") sprite.center.set(1, 0.5);
+  else sprite.center.set(0.5, 1);
   sprite.raycast = () => {};
   return sprite;
 }
@@ -183,8 +195,40 @@ function criarSpriteBadge(grau: number): Sprite {
       depthWrite: false,
     })
   );
-  sprite.scale.set(5.2, 5.2, 1);
+  sprite.material.sizeAttenuation = false;
+  sprite.scale.set(0.024, 0.024, 1);
   sprite.raycast = () => {};
+  sprite.material.depthTest = false;
+  sprite.renderOrder = 5;
+  return sprite;
+}
+
+function criarSpriteAnel(cor: string): Sprite {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  canvas.width = 128;
+  canvas.height = 128;
+  if (ctx) {
+    ctx.beginPath();
+    ctx.arc(64, 64, 52, 0, Math.PI * 2);
+    ctx.strokeStyle = cor;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 8;
+    ctx.stroke();
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  const sprite = new Sprite(
+    new SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    })
+  );
+  sprite.material.sizeAttenuation = false;
+  sprite.raycast = () => {};
+  sprite.renderOrder = 2;
   return sprite;
 }
 
@@ -212,9 +256,11 @@ const KnowledgeGraphCanvas3D = forwardRef<
   >(undefined);
   const coordsCacheRef = useRef<Map<string, { x: number; y: number; z: number }>>(new Map());
   const hasInitialFittedRef = useRef(false);
+  const fit3DAplicadoRef = useRef(false);
   const lastFocusedNodeIdRef = useRef<string | null>(null);
   const dashMaterialCacheRef = useRef<Map<string, LineDashedMaterial>>(new Map());
   const distanciaEnquadradaRef = useRef<number | null>(null);
+  const enquadramento3DProntoRef = useRef(false);
 
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
@@ -225,6 +271,13 @@ const KnowledgeGraphCanvas3D = forwardRef<
     [subgraph.nodes, subgraph.edges]
   );
   const idsDosHubs = useMemo(() => idsDosHubsDoRecorte(grausVisiveis), [grausVisiveis]);
+  const ordemDosHubs = useMemo(
+    () =>
+      [...idsDosHubs].sort(
+        (a, b) => (grausVisiveis.get(b) || 0) - (grausVisiveis.get(a) || 0) || a.localeCompare(b)
+      ),
+    [idsDosHubs, grausVisiveis]
+  );
 
   const graphData = useMemo(() => {
     const nodes: NodeObject<CanvasNode>[] = subgraph.nodes.map((n, index) => {
@@ -316,10 +369,11 @@ const KnowledgeGraphCanvas3D = forwardRef<
     const controls = fg.controls() as GraphControlsLike;
     const target = controls.target ?? { x: 0, y: 0, z: 0 };
     const dist = Math.hypot(cam.x - target.x, cam.y - target.y, cam.z - target.z);
-    if (distanciaEnquadradaRef.current == null && dist > 1) {
+    if (!enquadramento3DProntoRef.current || dist <= 1) return;
+    if (distanciaEnquadradaRef.current == null) {
       distanciaEnquadradaRef.current = dist;
     }
-    const fit = distanciaEnquadradaRef.current ?? dist;
+    const fit = distanciaEnquadradaRef.current;
     const aproximado = dist < fit * 0.7;
     setZoomAproximado((prev) => (prev === aproximado ? prev : aproximado));
   }, []);
@@ -348,10 +402,12 @@ const KnowledgeGraphCanvas3D = forwardRef<
       zoomIn: () => dollyCamera(0.78),
       zoomOut: () => dollyCamera(1.28),
       zoomToFit: () => {
-        fgRef.current?.zoomToFit(420, 72);
+        fgRef.current?.zoomToFit(420, 48);
         window.setTimeout(() => {
+          enquadramento3DProntoRef.current = true;
           distanciaEnquadradaRef.current = null;
           atualizarZoomAproximado();
+          setZoomAproximado(false);
         }, 460);
       },
       reheat: () => fgRef.current?.d3ReheatSimulation(),
@@ -372,7 +428,7 @@ const KnowledgeGraphCanvas3D = forwardRef<
 
       const chargeForce = fg.d3Force("charge");
       if (chargeForce && typeof chargeForce.strength === "function") {
-        chargeForce.strength(-160);
+        chargeForce.strength(-240);
         if (typeof chargeForce.distanceMax === "function") {
           chargeForce.distanceMax(560);
         }
@@ -381,7 +437,7 @@ const KnowledgeGraphCanvas3D = forwardRef<
       const linkForce = fg.d3Force("link");
       if (linkForce && typeof linkForce.distance === "function") {
         linkForce.distance((link: LinkObject<CanvasNode, CanvasLink>) =>
-          link.is_cross_popi ? 92 : 64
+          link.is_cross_popi ? 118 : 82
         );
       }
     };
@@ -391,22 +447,35 @@ const KnowledgeGraphCanvas3D = forwardRef<
     };
   }, [subgraph.nodes.length, subgraph.edges.length]);
 
+  const enquadrar3DInicial = useCallback(() => {
+    if (fit3DAplicadoRef.current || !fgRef.current) return;
+    fit3DAplicadoRef.current = true;
+    fgRef.current.zoomToFit(480, 48);
+    window.setTimeout(() => {
+      enquadramento3DProntoRef.current = true;
+      distanciaEnquadradaRef.current = null;
+      atualizarZoomAproximado();
+      setZoomAproximado(false);
+    }, 560);
+  }, [atualizarZoomAproximado]);
+
   useEffect(() => {
     if (graphData.nodes.length > 0 && !hasInitialFittedRef.current) {
       hasInitialFittedRef.current = true;
-      const timer = setTimeout(() => {
-        fgRef.current?.zoomToFit(480, 76);
-        window.setTimeout(() => {
-          distanciaEnquadradaRef.current = null;
-          atualizarZoomAproximado();
-        }, 520);
-      }, 360);
-      return () => clearTimeout(timer);
+      const timer = setTimeout(() => enquadrar3DInicial(), 2800);
+      return () => {
+        clearTimeout(timer);
+        hasInitialFittedRef.current = false;
+        fit3DAplicadoRef.current = false;
+      };
     }
     if (graphData.nodes.length === 0) {
       hasInitialFittedRef.current = false;
+      fit3DAplicadoRef.current = false;
+      enquadramento3DProntoRef.current = false;
+      distanciaEnquadradaRef.current = null;
     }
-  }, [graphData.nodes.length, atualizarZoomAproximado]);
+  }, [graphData.nodes.length, enquadrar3DInicial]);
 
   useEffect(() => {
     if (!focusRequestNodeId) return;
@@ -543,20 +612,14 @@ const KnowledgeGraphCanvas3D = forwardRef<
       }
 
       if (ehHub) {
-        const anel = new Mesh(
-          new TorusGeometry(Math.max(2.2, radius * 1.22), 0.22, 8, 28),
-          new MeshBasicMaterial({
-            color: "#334155",
-            transparent: true,
-            opacity: 0.38,
-          })
-        );
-        anel.raycast = () => {};
+        const anel = criarSpriteAnel("#334155");
+        const anelTamanho = Math.min(0.07, Math.max(0.042, radius * 0.006));
+        anel.scale.set(anelTamanho, anelTamanho, 1);
         group.add(anel);
 
         if (grau > 0) {
           const badge = criarSpriteBadge(grau);
-          badge.position.set(radius * 0.95, radius * 0.85, radius * 0.4);
+          badge.position.set(radius * 1.7, radius * 1.45, 0);
           group.add(badge);
         }
       }
@@ -572,14 +635,25 @@ const KnowledgeGraphCanvas3D = forwardRef<
       }
 
       if (showLabel) {
+        const ladosHub: LadoRotulo[] = ["abaixo", "acima", "direita", "esquerda"];
+        const indiceHub = ehHub ? ordemDosHubs.indexOf(node.id) : -1;
+        const lado: LadoRotulo =
+          ehHub && !isSelected && !isHovered && indiceHub >= 0
+            ? ladosHub[indiceHub % ladosHub.length]
+            : "abaixo";
         const sprite = criarSpriteRotulo(
-          rotuloCurto(node.name, isSelected || isHovered ? 42 : ehHub ? 32 : 26),
+          (ehHub ? rotuloDeHub : rotuloCurto)(node.name, isSelected || isHovered ? 42 : ehHub ? 30 : 26),
           {
             destaque: isSelected || isHovered || isSearchMatch,
             hub: ehHub,
+            lado,
           }
         );
-        sprite.position.set(0, -(radius + 2.4), 0);
+        const folga = radius + 2.4;
+        if (lado === "acima") sprite.position.set(0, folga, 0);
+        else if (lado === "direita") sprite.position.set(folga, 0, 0);
+        else if (lado === "esquerda") sprite.position.set(-folga, 0, 0);
+        else sprite.position.set(0, -folga, 0);
         group.add(sprite);
       }
 
@@ -594,6 +668,7 @@ const KnowledgeGraphCanvas3D = forwardRef<
       graphData.nodes.length,
       grausVisiveis,
       idsDosHubs,
+      ordemDosHubs,
       zoomAproximado,
     ]
   );
@@ -644,7 +719,7 @@ const KnowledgeGraphCanvas3D = forwardRef<
         backgroundColor="#f8fafc"
         controlType="orbit"
         showNavInfo={false}
-        nodeRelSize={3.2}
+        nodeRelSize={4.4}
         nodeVal={(node) => getNodeVal3D(node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis))}
         nodeColor={(node) =>
           corDoNo3D(node, { hasFocusContext, activeNeighborSet })
@@ -696,6 +771,7 @@ const KnowledgeGraphCanvas3D = forwardRef<
         onNodeHover={(node) => setHoveredNodeId(node ? String(node.id) : null)}
         onLinkHover={(link) => setHoveredEdgeId(link ? String(link.id) : null)}
         onBackgroundClick={() => onClearSelection()}
+        onEngineStop={() => enquadrar3DInicial()}
       />
       <div className="pointer-events-none absolute bottom-3 right-3 z-10 rounded-lg bg-white/90 border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-500 shadow-sm">
         Arraste para girar · role para aproximar

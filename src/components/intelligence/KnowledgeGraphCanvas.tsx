@@ -11,6 +11,7 @@ import React, {
   type ErrorInfo,
   type ReactNode,
 } from "react";
+import { forceCollide } from "d3-force";
 import ForceGraph2D, {
   type ForceGraphMethods,
   type LinkObject,
@@ -37,7 +38,7 @@ import {
   type ProjectedSubgraph,
 } from "../../types/intelligence";
 import {
-  ZOOM_ROTULO_COMUM_2D,
+  FATOR_ZOOM_ROTULO_COMUM_2D,
   deveMostrarRotuloGrafo,
   getNodeRadius,
   grauVisivelDoNo,
@@ -46,7 +47,11 @@ import {
   idsDosHubsDoRecorte,
   navegadorTemWebGL,
   noOuVizinhoEstaSelecionado,
+  posicionarRotulosSemSobrepor,
   rotuloCurto,
+  rotuloDeHub,
+  type PedidoRotulo,
+  type RotuloPosicionado,
 } from "../../utils/knowledgeGraphVisual";
 import type { KnowledgeGraphCanvas3DHandle } from "./KnowledgeGraphCanvas3D";
 
@@ -190,6 +195,11 @@ function KnowledgeGraphCanvas({
   const graph3dRef = useRef<KnowledgeGraphCanvas3DHandle | null>(null);
   const coordsCacheRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const hasInitialFittedRef = useRef(false);
+  const fit2DAplicadoRef = useRef(false);
+  const zoomEnquadradoRef = useRef<number | null>(null);
+  const enquadramento2DProntoRef = useRef(false);
+  const rotulos2DRef = useRef<Map<string, RotuloPosicionado>>(new Map());
+  const medidaRotuloRef = useRef<CanvasRenderingContext2D | null>(null);
 
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: 800,
@@ -199,7 +209,28 @@ function KnowledgeGraphCanvas({
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<GraphViewMode>("2d");
   const [webglDisponivel, setWebglDisponivel] = useState(true);
+  const [zoomAproximado2D, setZoomAproximado2D] = useState(false);
   const em3D = viewMode === "3d";
+
+  const registrarZoom2D = (zoom: number) => {
+    if (!enquadramento2DProntoRef.current) return;
+    if (!Number.isFinite(zoom) || zoom <= 0 || zoomEnquadradoRef.current == null) return;
+    const aproximado = zoom >= zoomEnquadradoRef.current * FATOR_ZOOM_ROTULO_COMUM_2D;
+    window.requestAnimationFrame(() => {
+      setZoomAproximado2D((prev) => (prev === aproximado ? prev : aproximado));
+    });
+  };
+
+  const marcarEnquadramento2D = () => {
+    window.setTimeout(() => {
+      const zoom = fgRef.current?.zoom();
+      if (typeof zoom === "number" && zoom > 0) {
+        zoomEnquadradoRef.current = zoom;
+        enquadramento2DProntoRef.current = true;
+        setZoomAproximado2D(false);
+      }
+    }, 520);
+  };
 
   useEffect(() => {
     const el = containerRef.current;
@@ -225,6 +256,12 @@ function KnowledgeGraphCanvas({
     setWebglDisponivel(navegadorTemWebGL());
   }, []);
 
+  const grausVisiveis = useMemo(
+    () => grausNoRecorteVisivel(subgraph.nodes, subgraph.edges),
+    [subgraph.nodes, subgraph.edges]
+  );
+  const idsDosHubs = useMemo(() => idsDosHubsDoRecorte(grausVisiveis), [grausVisiveis]);
+
   // Configura forças estilo Obsidian quando o grafo monta ou muda densidade
   useEffect(() => {
     if (em3D) return;
@@ -245,13 +282,14 @@ function KnowledgeGraphCanvas({
         link.is_cross_popi ? 115 : 76
       );
     }
-  }, [subgraph.nodes.length, subgraph.edges.length, em3D]);
 
-  const grausVisiveis = useMemo(
-    () => grausNoRecorteVisivel(subgraph.nodes, subgraph.edges),
-    [subgraph.nodes, subgraph.edges]
-  );
-  const idsDosHubs = useMemo(() => idsDosHubsDoRecorte(grausVisiveis), [grausVisiveis]);
+    fg.d3Force(
+      "collide",
+      forceCollide<NodeObject<CanvasNode>>((node) =>
+        getNodeRadius(node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis)) + 14
+      ).iterations(2)
+    );
+  }, [subgraph.nodes.length, subgraph.edges.length, em3D, grausVisiveis]);
 
   const graphData = useMemo(() => {
     const nodes: NodeObject<CanvasNode>[] = subgraph.nodes.map((n, index) => {
@@ -280,20 +318,32 @@ function KnowledgeGraphCanvas({
     return { nodes, links };
   }, [subgraph.nodes, subgraph.edges, grausVisiveis]);
 
-  // Enquadra automaticamente na primeira carga com nós reais
+  const enquadrar2DInicial = useCallback(() => {
+    if (fit2DAplicadoRef.current || !fgRef.current) return;
+    fit2DAplicadoRef.current = true;
+    fgRef.current.zoomToFit(450, 92);
+    marcarEnquadramento2D();
+  }, []);
+
+  // Enquadra depois que o layout assenta, para o recorte não cortar nós nas bordas
   useEffect(() => {
     if (em3D) return;
     if (graphData.nodes.length > 0 && !hasInitialFittedRef.current) {
       hasInitialFittedRef.current = true;
-      const timer = setTimeout(() => {
-        fgRef.current?.zoomToFit(450, 68);
-      }, 280);
-      return () => clearTimeout(timer);
+      const timer = setTimeout(() => enquadrar2DInicial(), 2600);
+      return () => {
+        clearTimeout(timer);
+        hasInitialFittedRef.current = false;
+        fit2DAplicadoRef.current = false;
+      };
     }
     if (graphData.nodes.length === 0) {
       hasInitialFittedRef.current = false;
+      fit2DAplicadoRef.current = false;
+      enquadramento2DProntoRef.current = false;
+      zoomEnquadradoRef.current = null;
     }
-  }, [graphData.nodes.length, em3D]);
+  }, [graphData.nodes.length, em3D, enquadrar2DInicial]);
 
   // Centraliza suavemente quando solicitado pelo buscador ou painel direito
   useEffect(() => {
@@ -376,8 +426,87 @@ function KnowledgeGraphCanvas({
     }
   }, [graphData.nodes]);
 
+  const medirRotulo = (texto: string, fonte: string): number => {
+    if (!medidaRotuloRef.current) {
+      const canvas = document.createElement("canvas");
+      medidaRotuloRef.current = canvas.getContext("2d");
+    }
+    const ctx = medidaRotuloRef.current;
+    if (!ctx) return texto.length * 7;
+    ctx.font = fonte;
+    return ctx.measureText(texto).width;
+  };
+
+  const atualizarRotulos2D = useCallback(
+    (globalScale: number) => {
+      const pedidos: PedidoRotulo[] = [];
+      const obstaculos = graphData.nodes.flatMap((node) => {
+        if (typeof node.x !== "number" || typeof node.y !== "number") return [];
+        const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
+        const raio = getNodeRadius(grau);
+        return [{ x: node.x - raio, y: node.y - raio, w: raio * 2, h: raio * 2 }];
+      });
+      for (const node of graphData.nodes) {
+        if (typeof node.x !== "number" || typeof node.y !== "number") continue;
+        const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
+        const ehHub = idsDosHubs.has(node.id);
+        const isSelected = node.id === selectedNodeId;
+        const isHovered = node.id === hoveredNodeId;
+        const isSearchMatch = subgraph.searchMatchedNodeIds.has(node.id);
+        const vizinhoSelecionado = noOuVizinhoEstaSelecionado(node.id, {
+          selectedNodeId,
+          selectedEdgeId,
+          edges: subgraph.edges,
+        });
+        const showLabel = deveMostrarRotuloGrafo({
+          ehHub,
+          isSelected,
+          isHovered,
+          isSearchMatch,
+          noOuVizinhoSelecionado: vizinhoSelecionado,
+          zoomAproximado: zoomAproximado2D,
+        });
+        if (!showLabel) continue;
+        const maxChars = isSelected || isHovered ? 44 : ehHub ? 32 : 28;
+        const label = ehHub ? rotuloDeHub(node.name, maxChars) : rotuloCurto(node.name, maxChars);
+        const fontSize = Math.max(
+          (ehHub ? 10.6 : 9.5) / globalScale,
+          Math.min((ehHub ? 14.2 : 13) / globalScale, (ehHub ? 12.6 : 11.5) / Math.pow(globalScale, 0.78))
+        );
+        const fonte = `${isSelected || ehHub ? 700 : 600} ${fontSize}px Inter, ui-sans-serif, system-ui, sans-serif`;
+        const largura = medirRotulo(label, fonte) + 10 / globalScale;
+        pedidos.push({
+          id: node.id,
+          x: node.x,
+          y: node.y,
+          raio: getNodeRadius(grau),
+          largura,
+          altura: fontSize + 5 / globalScale,
+          prioridade: (isSelected ? 1000 : 0) + (isHovered ? 800 : 0) + (ehHub ? 200 : 0) + grau,
+        });
+      }
+      rotulos2DRef.current = posicionarRotulosSemSobrepor(
+        pedidos,
+        4 / Math.max(0.6, globalScale),
+        obstaculos
+      );
+    },
+    [
+      graphData.nodes,
+      grausVisiveis,
+      idsDosHubs,
+      selectedNodeId,
+      selectedEdgeId,
+      hoveredNodeId,
+      subgraph.searchMatchedNodeIds,
+      subgraph.edges,
+      zoomAproximado2D,
+    ]
+  );
+
   const drawBackgroundGrid = useCallback(
     (ctx: CanvasRenderingContext2D, globalScale: number) => {
+      atualizarRotulos2D(globalScale);
       if (globalScale < 0.38) return;
       const step = globalScale < 0.8 ? 56 : 32;
       const canvas = ctx.canvas;
@@ -403,7 +532,7 @@ function KnowledgeGraphCanvas({
       }
       ctx.restore();
     },
-    []
+    [atualizarRotulos2D]
   );
 
   const paintNode = useCallback(
@@ -478,8 +607,8 @@ function KnowledgeGraphCanvas({
       if (ehHub && grau > 0) {
         const texto = String(grau);
         const badgeR = Math.max(5.4, 6.2 / Math.max(0.75, Math.sqrt(globalScale)));
-        const bx = x + r * 0.78;
-        const by = y + r * 0.78;
+        const bx = x + r * 0.72;
+        const by = y - r * 0.72;
         ctx.beginPath();
         ctx.arc(bx, by, badgeR, 0, 2 * Math.PI);
         ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
@@ -505,12 +634,12 @@ function KnowledgeGraphCanvas({
         isHovered,
         isSearchMatch,
         noOuVizinhoSelecionado: vizinhoSelecionado,
-        zoomAproximado: globalScale >= ZOOM_ROTULO_COMUM_2D,
+        zoomAproximado: zoomAproximado2D,
       });
 
       if (showLabel) {
         const maxChars = isSelected || isHovered ? 44 : ehHub ? 32 : 28;
-        const label = rotuloCurto(node.name, maxChars);
+        const label = ehHub ? rotuloDeHub(node.name, maxChars) : rotuloCurto(node.name, maxChars);
         const fontSize = Math.max(
           (ehHub ? 10.6 : 9.5) / globalScale,
           Math.min((ehHub ? 14.2 : 13) / globalScale, (ehHub ? 12.6 : 11.5) / Math.pow(globalScale, 0.78))
@@ -519,7 +648,9 @@ function KnowledgeGraphCanvas({
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
-        const labelY = y + r + 3.5 / Math.max(0.7, globalScale);
+        const colocado = rotulos2DRef.current.get(node.id);
+        const labelX = colocado ? colocado.caixa.x + colocado.caixa.w / 2 : x;
+        const labelY = colocado ? colocado.caixa.y : y + r + 3.5 / Math.max(0.7, globalScale);
         const comFundo = ehHub || isSelected || isHovered || isSearchMatch;
 
         if (comFundo) {
@@ -533,7 +664,7 @@ function KnowledgeGraphCanvas({
           ctx.lineWidth = 1 / globalScale;
           ctx.beginPath();
           ctx.roundRect(
-            x - textWidth / 2 - padX,
+            labelX - textWidth / 2 - padX,
             labelY - padY,
             textWidth + padX * 2,
             fontSize + padY * 2,
@@ -544,7 +675,7 @@ function KnowledgeGraphCanvas({
         }
 
         ctx.fillStyle = isSelected ? "#0f172a" : "#1e293b";
-        ctx.fillText(label, x, labelY);
+        ctx.fillText(label, labelX, labelY);
       }
 
       ctx.restore();
@@ -559,6 +690,7 @@ function KnowledgeGraphCanvas({
       subgraph.edges,
       grausVisiveis,
       idsDosHubs,
+      zoomAproximado2D,
     ]
   );
 
@@ -704,7 +836,8 @@ function KnowledgeGraphCanvas({
       graph3dRef.current?.zoomToFit();
       return;
     }
-    fgRef.current?.zoomToFit(400, 64);
+    fgRef.current?.zoomToFit(400, 88);
+    marcarEnquadramento2D();
   };
 
   const handleReheat = () => {
@@ -880,6 +1013,8 @@ function KnowledgeGraphCanvas({
           onNodeHover={(node) => setHoveredNodeId(node ? String(node.id) : null)}
           onLinkHover={(link) => setHoveredEdgeId(link ? String(link.id) : null)}
           onBackgroundClick={() => onClearSelection()}
+          onZoom={({ k }) => registrarZoom2D(k)}
+          onEngineStop={() => enquadrar2DInicial()}
         />
       )}
 
