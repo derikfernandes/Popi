@@ -221,7 +221,7 @@ export function idsQueSobramComRegrasDeLigacoes(
 }
 
 /**
- * Para contadores e legenda do grafo: "Todos os tipos" olha as relações ativas do nó (grau); a regra do
+ * Para os contadores do grafo: "Todos os tipos" olha as relações ativas do nó (grau); a regra do
  * próprio tipo exige que o item esteja na vista atual do grafo (só vale para tipos que estão marcados
  * como visíveis; tipo desmarcado não tem o que contar e segue só com a regra geral).
  */

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {
   ENTITY_DISAMBIGUATION_GROUPS,
   ENTITY_TYPE_DEFINITIONS,
-  ENTITY_TYPE_SHORT_LABEL,
   formatEntityTypeTooltip,
 } from "./entityTypeDefinitions.ts";
 import { ENTITY_TYPE_META, KNOWLEDGE_ENTITY_TYPES } from "../types/intelligence.ts";
@@ -29,17 +28,20 @@ for (const type of KNOWLEDGE_ENTITY_TYPES) {
   assert.ok(def.perguntaTeste.trim().endsWith("?"), `${type}: pergunta-teste termina com ?`);
   assert.ok(def.exemplos.length >= 2, `${type}: pelo menos 2 exemplos`);
   assert.ok(def.naoConfundirCom.length > 10, `${type}: diz do que diferenciar`);
-  assert.equal(ENTITY_TYPE_META[type].description, def.definicao, `${type}: legenda usa a mesma definição`);
-  assert.ok(ENTITY_TYPE_SHORT_LABEL[type].length > 0, `${type}: rótulo curto`);
+  assert.equal(ENTITY_TYPE_META[type].description, def.definicao, `${type}: a interface usa a mesma definição`);
 
   const tooltip = formatEntityTypeTooltip(type, ENTITY_TYPE_META[type].label);
-  assert.ok(tooltip.includes(def.definicao) && tooltip.includes(def.perguntaTeste), `${type}: dica completa`);
+  assert.ok(
+    tooltip.includes(def.definicao) &&
+      tooltip.includes(def.perguntaTeste) &&
+      tooltip.includes(def.naoConfundirCom),
+    `${type}: dica completa`
+  );
 
   const todoTexto = [def.definicao, def.perguntaTeste, def.naoConfundirCom, ...def.exemplos].join(" ");
   for (const re of termosProibidos) assert.ok(!re.test(todoTexto), `${type}: sem jargão (${re})`);
 }
 
-assert.equal(ENTITY_TYPE_SHORT_LABEL.entrada_saida, "Entrada/Saída");
 assert.ok(
   ENTITY_TYPE_DEFINITIONS.entrada_saida.definicao.includes("entrada") &&
     ENTITY_TYPE_DEFINITIONS.entrada_saida.definicao.includes("saída"),

@@ -21,21 +21,15 @@ import {
   PanelLeftOpen,
   Sparkles,
   Network,
-  Eye,
 } from "lucide-react";
 import {
   ENTITY_TYPE_META,
-  KNOWLEDGE_ENTITY_TYPES,
   RELATION_TYPE_META,
   type GraphEdge,
   type GraphNode,
   type IntelligenceMetrics,
-  type KnowledgeEntityType,
   type ProjectedSubgraph,
 } from "../../types/intelligence";
-import { ENTITY_TYPE_SHORT_LABEL } from "../../constants/entityTypeDefinitions";
-import { useCatalogo } from "../../contexts/CatalogoContext";
-import EntityTypeHelp from "./EntityTypeHelp";
 
 interface CanvasNode extends GraphNode {
   x?: number;
@@ -52,14 +46,12 @@ interface CanvasLink extends Omit<GraphEdge, "source" | "target"> {
 }
 
 interface KnowledgeGraphCanvasProps {
-  allNodes: GraphNode[];
   subgraph: ProjectedSubgraph;
   metrics: IntelligenceMetrics;
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
   /** Há destaque múltiplo ativo (ex.: elementos de um diagnóstico) sem nó ou conexão selecionada. */
   highlightActive?: boolean;
-  activeEntityTypes: Set<KnowledgeEntityType>;
   leftCollapsed: boolean;
   isFullscreen: boolean;
   isAnalyzing: boolean;
@@ -68,7 +60,6 @@ interface KnowledgeGraphCanvasProps {
   onSelectNode: (nodeId: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
   onClearSelection: () => void;
-  onToggleLegendCategory: (type: KnowledgeEntityType, solo?: boolean) => void;
   onResetLegendCategories: () => void;
   onAnalyzeEmptyState: () => void;
   onOpenScopeModal: () => void;
@@ -92,13 +83,11 @@ function hexWithAlpha(hex: string, alpha: number): string {
 }
 
 function KnowledgeGraphCanvas({
-  allNodes,
   subgraph,
   metrics,
   selectedNodeId,
   selectedEdgeId,
   highlightActive = false,
-  activeEntityTypes,
   leftCollapsed,
   isFullscreen,
   isAnalyzing,
@@ -107,7 +96,6 @@ function KnowledgeGraphCanvas({
   onSelectNode,
   onSelectEdge,
   onClearSelection,
-  onToggleLegendCategory,
   onResetLegendCategories,
   onAnalyzeEmptyState,
   onOpenScopeModal,
@@ -125,8 +113,6 @@ function KnowledgeGraphCanvas({
   });
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
-  const [legendExpanded, setLegendExpanded] = useState(true);
-  const { pendentes: pendentesNoCatalogo } = useCatalogo();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -279,14 +265,6 @@ function KnowledgeGraphCanvas({
     subgraph.highlightedEdgeIds,
     subgraph.edges,
   ]);
-
-  const presentCategories = useMemo(() => {
-    const counts = new Map<KnowledgeEntityType, number>();
-    for (const n of allNodes) {
-      counts.set(n.entity_type, (counts.get(n.entity_type) || 0) + 1);
-    }
-    return KNOWLEDGE_ENTITY_TYPES.filter((t) => (counts.get(t) || 0) > 0);
-  }, [allNodes]);
 
   const handleEngineTick = useCallback(() => {
     for (const n of graphData.nodes) {
@@ -756,90 +734,6 @@ function KnowledgeGraphCanvas({
               <Maximize2 className="w-4 h-4" />
             )}
           </button>
-        </div>
-      )}
-
-      {/* Legenda interativa inferior */}
-      {metrics.analyzedProceduresCount > 0 && presentCategories.length > 0 && (
-        <div
-          className="absolute bottom-3 left-3 right-3 pointer-events-none flex items-end justify-between gap-3 z-20"
-          data-testid="intelligence-interactive-legend"
-        >
-          <div className="pointer-events-auto max-w-full bg-white/95 backdrop-blur border border-slate-200 shadow-sm rounded-xl px-3 py-2 space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <button
-                type="button"
-                onClick={() => setLegendExpanded((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                <Eye className="w-3.5 h-3.5 text-blue-600" />
-                <span>
-                  Legenda Interativa ({subgraph.nodes.length} nós · {subgraph.edges.length} conexões)
-                </span>
-              </button>
-
-              <div className="hidden sm:flex items-center gap-3 text-[10px] font-semibold text-slate-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-5 h-0.5 bg-slate-500 inline-block rounded" />
-                  Documentada
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-5 border-t-2 border-dashed border-indigo-500 inline-block" />
-                  Inferida pela IA
-                </span>
-              </div>
-            </div>
-
-            {legendExpanded && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {presentCategories.map((cat) => {
-                  const meta = ENTITY_TYPE_META[cat];
-                  const active = activeEntityTypes.has(cat);
-                  return (
-                    <div key={cat} className="relative group">
-                      <button
-                        type="button"
-                        data-testid={`legend-chip-${cat}`}
-                        onClick={(e) => onToggleLegendCategory(cat, e.altKey || e.metaKey)}
-                        aria-describedby={`legend-help-${cat}`}
-                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-                          active
-                            ? "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
-                            : "bg-white border-slate-100 text-slate-400 opacity-55 hover:opacity-90"
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: meta.color }}
-                        />
-                        <span>{ENTITY_TYPE_SHORT_LABEL[cat]}</span>
-                        {(pendentesNoCatalogo[cat] || 0) > 0 && (
-                          <span
-                            className="text-[10px] font-bold text-amber-700"
-                            data-testid={`legend-pendentes-${cat}`}
-                          >
-                            · {pendentesNoCatalogo[cat]} a validar
-                          </span>
-                        )}
-                      </button>
-                      <div
-                        id={`legend-help-${cat}`}
-                        role="tooltip"
-                        data-testid={`legend-help-${cat}`}
-                        className="hidden group-hover:block group-focus-within:block absolute bottom-full left-0 mb-2 w-72 max-w-[80vw] z-30 bg-white border border-slate-200 shadow-lg rounded-xl p-3 space-y-1.5"
-                      >
-                        <p className="text-[11px] font-black text-slate-900">{meta.label}</p>
-                        <EntityTypeHelp type={cat} detailed />
-                        <p className="text-[10px] text-slate-400">
-                          Clique para mostrar ou esconder este tipo no grafo.
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>

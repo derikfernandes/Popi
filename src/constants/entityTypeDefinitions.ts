@@ -2,7 +2,7 @@ import type { KnowledgeEntityType } from "../types/intelligence.js";
 
 /**
  * Definição clara de cada um dos 14 tipos de entidade do POP Intelligence.
- * Fonte única: alimenta a legenda, o painel de detalhe, os filtros e o texto enviado à IA.
+ * Fonte única: alimenta o painel de detalhe, os filtros e o texto enviado à IA.
  */
 export interface EntityTypeDefinition {
   /** O que é, em uma frase simples. */
@@ -175,7 +175,7 @@ export const ENTITY_TYPE_DEFINITIONS: Record<KnowledgeEntityType, EntityTypeDefi
   },
 };
 
-/** Regras para as confusões mais comuns, usadas na legenda e no texto da IA. */
+/** Regras para as confusões mais comuns, usadas no texto da IA. */
 export const ENTITY_DISAMBIGUATION_GROUPS: readonly {
   titulo: string;
   tipos: readonly KnowledgeEntityType[];
@@ -217,26 +217,8 @@ export function getEntityTypeDefinition(type: KnowledgeEntityType): EntityTypeDe
   return ENTITY_TYPE_DEFINITIONS[type];
 }
 
-/** Texto curto para dicas de mouse (title): definição e pergunta-teste. */
+/** Texto curto para dicas de mouse (title): definição, pergunta-teste, exemplos e o que não confundir. */
 export function formatEntityTypeTooltip(type: KnowledgeEntityType, label: string): string {
   const def = ENTITY_TYPE_DEFINITIONS[type];
-  return `${label}: ${def.definicao}\nPergunta-teste: ${def.perguntaTeste}\nExemplos: ${def.exemplos.join("; ")}`;
+  return `${label}: ${def.definicao}\nPergunta-teste: ${def.perguntaTeste}\nExemplos: ${def.exemplos.join("; ")}\nNão confunda com: ${def.naoConfundirCom}`;
 }
-
-/** Rótulo curto para chips da legenda. */
-export const ENTITY_TYPE_SHORT_LABEL: Record<KnowledgeEntityType, string> = {
-  procedimento: "Procedimento",
-  processo: "Processo",
-  atividade: "Atividade",
-  setor: "Setor",
-  cargo: "Cargo",
-  responsabilidade: "Responsabilidade",
-  sistema: "Sistema",
-  documento: "Documento",
-  legislacao: "Legislação",
-  dado: "Dado",
-  risco: "Risco",
-  controle: "Controle",
-  indicador: "Indicador",
-  entrada_saida: "Entrada/Saída",
-};
