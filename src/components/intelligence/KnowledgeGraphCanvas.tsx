@@ -1,10 +1,15 @@
 import React, {
+  Component,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ErrorInfo,
+  type ReactNode,
 } from "react";
 import ForceGraph2D, {
   type ForceGraphMethods,
@@ -21,6 +26,7 @@ import {
   PanelLeftOpen,
   Sparkles,
   Network,
+  Box,
 } from "lucide-react";
 import {
   ENTITY_TYPE_META,
@@ -30,6 +36,12 @@ import {
   type IntelligenceMetrics,
   type ProjectedSubgraph,
 } from "../../types/intelligence";
+import {
+  getNodeRadius,
+  hexWithAlpha,
+  navegadorTemWebGL,
+} from "../../utils/knowledgeGraphVisual";
+import type { KnowledgeGraphCanvas3DHandle } from "./KnowledgeGraphCanvas3D";
 
 interface CanvasNode extends GraphNode {
   x?: number;
@@ -67,19 +79,82 @@ interface KnowledgeGraphCanvasProps {
   onFocusHandled: () => void;
 }
 
-function getNodeRadius(node: GraphNode): number {
-  const base = node.entity_type === "procedimento" ? 7.5 : 5.2;
-  const growth = Math.log(1 + Math.max(1, node.degree)) * 2.45;
-  return Math.min(20, base + growth);
+const KnowledgeGraphCanvas3D = lazy(() => import("./KnowledgeGraphCanvas3D"));
+
+type GraphViewMode = "2d" | "3d";
+
+class Graph3DErrorBoundary extends Component<
+  { children: ReactNode; onFallback: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // A visualização 3D cai no fallback amigável; o modo 2D continua disponível.
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <Graph3DFallback
+          title="Não foi possível abrir o grafo em 3D"
+          detail="A visualização 3D falhou neste navegador. Você pode continuar no modo 2D, com os mesmos filtros e detalhes."
+          onBack={this.props.onFallback}
+        />
+      );
+    }
+    return this.props.children;
+  }
 }
 
-function hexWithAlpha(hex: string, alpha: number): string {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return `rgba(71, 85, 105, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+function Graph3DFallback({
+  title,
+  detail,
+  onBack,
+}: {
+  title: string;
+  detail: string;
+  onBack: () => void;
+}) {
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center p-6"
+      data-testid="knowledge-graph-3d-fallback"
+    >
+      <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl shadow-sm p-6 text-center space-y-3">
+        <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center mx-auto">
+          <Box className="w-5 h-5" />
+        </div>
+        <h2 className="text-sm font-black text-slate-800">{title}</h2>
+        <p className="text-xs text-slate-500 leading-relaxed">{detail}</p>
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="btn-graph-fallback-2d"
+          className="inline-flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer"
+        >
+          Continuar no modo 2D
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Graph3DLoading() {
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center"
+      data-testid="knowledge-graph-3d-loading"
+    >
+      <div className="bg-white/95 border border-slate-200 rounded-xl px-4 py-3 text-xs font-bold text-slate-600 shadow-sm">
+        Carregando visualização 3D…
+      </div>
+    </div>
+  );
 }
 
 function KnowledgeGraphCanvas({
@@ -104,6 +179,7 @@ function KnowledgeGraphCanvas({
 }: KnowledgeGraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<ForceGraphMethods<NodeObject<CanvasNode>, LinkObject<CanvasNode, CanvasLink>> | undefined>(undefined);
+  const graph3dRef = useRef<KnowledgeGraphCanvas3DHandle | null>(null);
   const coordsCacheRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const hasInitialFittedRef = useRef(false);
 
@@ -113,6 +189,9 @@ function KnowledgeGraphCanvas({
   });
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<GraphViewMode>("2d");
+  const [webglDisponivel, setWebglDisponivel] = useState(true);
+  const em3D = viewMode === "3d";
 
   useEffect(() => {
     const el = containerRef.current;
@@ -132,10 +211,15 @@ function KnowledgeGraphCanvas({
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [leftCollapsed, isFullscreen]);
+  }, [leftCollapsed, isFullscreen, viewMode]);
+
+  useEffect(() => {
+    setWebglDisponivel(navegadorTemWebGL());
+  }, []);
 
   // Configura forças estilo Obsidian quando o grafo monta ou muda densidade
   useEffect(() => {
+    if (em3D) return;
     const fg = fgRef.current;
     if (!fg) return;
 
@@ -153,7 +237,7 @@ function KnowledgeGraphCanvas({
         link.is_cross_popi ? 115 : 76
       );
     }
-  }, [subgraph.nodes.length, subgraph.edges.length]);
+  }, [subgraph.nodes.length, subgraph.edges.length, em3D]);
 
   const graphData = useMemo(() => {
     const nodes: NodeObject<CanvasNode>[] = subgraph.nodes.map((n, index) => {
@@ -182,6 +266,7 @@ function KnowledgeGraphCanvas({
 
   // Enquadra automaticamente na primeira carga com nós reais
   useEffect(() => {
+    if (em3D) return;
     if (graphData.nodes.length > 0 && !hasInitialFittedRef.current) {
       hasInitialFittedRef.current = true;
       const timer = setTimeout(() => {
@@ -192,10 +277,11 @@ function KnowledgeGraphCanvas({
     if (graphData.nodes.length === 0) {
       hasInitialFittedRef.current = false;
     }
-  }, [graphData.nodes.length]);
+  }, [graphData.nodes.length, em3D]);
 
   // Centraliza suavemente quando solicitado pelo buscador ou painel direito
   useEffect(() => {
+    if (em3D) return;
     if (!focusRequestNodeId) return;
     const targetNode = graphData.nodes.find((n) => n.id === focusRequestNodeId);
     if (targetNode && fgRef.current && targetNode.x !== undefined && targetNode.y !== undefined) {
@@ -206,7 +292,7 @@ function KnowledgeGraphCanvas({
       }
     }
     onFocusHandled();
-  }, [focusRequestNodeId, graphData.nodes, onFocusHandled]);
+  }, [focusRequestNodeId, graphData.nodes, onFocusHandled, em3D]);
 
   const hasFocusContext = Boolean(
     selectedNodeId || selectedEdgeId || highlightActive || hoveredNodeId || hoveredEdgeId
@@ -542,27 +628,61 @@ function KnowledgeGraphCanvas({
   );
 
   const handleZoomIn = () => {
+    if (em3D) {
+      graph3dRef.current?.zoomIn();
+      return;
+    }
     if (!fgRef.current) return;
     fgRef.current.zoom(Math.min(6, fgRef.current.zoom() * 1.3), 260);
   };
 
   const handleZoomOut = () => {
+    if (em3D) {
+      graph3dRef.current?.zoomOut();
+      return;
+    }
     if (!fgRef.current) return;
     fgRef.current.zoom(Math.max(0.2, fgRef.current.zoom() / 1.3), 260);
   };
 
   const handleZoomToFit = () => {
+    if (em3D) {
+      graph3dRef.current?.zoomToFit();
+      return;
+    }
     fgRef.current?.zoomToFit(400, 64);
   };
 
   const handleReheat = () => {
+    if (em3D) {
+      graph3dRef.current?.reheat();
+      return;
+    }
     fgRef.current?.d3ReheatSimulation();
+  };
+
+  const ativarModo2D = () => {
+    setViewMode("2d");
+    setHoveredNodeId(null);
+    setHoveredEdgeId(null);
+  };
+
+  const ativarModo3D = () => {
+    if (!navegadorTemWebGL()) {
+      setWebglDisponivel(false);
+      setViewMode("3d");
+      return;
+    }
+    setWebglDisponivel(true);
+    setViewMode("3d");
+    setHoveredNodeId(null);
+    setHoveredEdgeId(null);
   };
 
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 h-full bg-slate-50 overflow-hidden select-none"
+      className="relative flex-1 min-w-0 h-full w-full bg-slate-50 overflow-hidden select-none"
       data-testid="knowledge-graph-canvas"
     >
       {/* Botão para reabrir painel esquerdo quando recolhido */}
@@ -641,6 +761,33 @@ function KnowledgeGraphCanvas({
             </button>
           </div>
         </div>
+      ) : em3D ? (
+        !webglDisponivel ? (
+          <Graph3DFallback
+            title="Este navegador não consegue mostrar o grafo em 3D"
+            detail="O modo 3D precisa de WebGL. Ative a aceleração gráfica ou continue no modo 2D, que mantém filtros, seleção e detalhes."
+            onBack={ativarModo2D}
+          />
+        ) : (
+          <Graph3DErrorBoundary onFallback={ativarModo2D}>
+            <Suspense fallback={<Graph3DLoading />}>
+              <KnowledgeGraphCanvas3D
+                ref={graph3dRef}
+                subgraph={subgraph}
+                selectedNodeId={selectedNodeId}
+                selectedEdgeId={selectedEdgeId}
+                highlightActive={highlightActive}
+                width={size.width}
+                height={size.height}
+                onSelectNode={onSelectNode}
+                onSelectEdge={onSelectEdge}
+                onClearSelection={onClearSelection}
+                focusRequestNodeId={focusRequestNodeId}
+                onFocusHandled={onFocusHandled}
+              />
+            </Suspense>
+          </Graph3DErrorBoundary>
+        )
       ) : (
         <ForceGraph2D
           ref={fgRef}
@@ -685,6 +832,42 @@ function KnowledgeGraphCanvas({
       {/* Controles flutuantes de câmera e tela cheia */}
       {metrics.analyzedProceduresCount > 0 && (
         <div className="absolute top-3 right-3 z-20 flex items-center gap-1 bg-white/95 backdrop-blur border border-slate-200 shadow-sm rounded-xl p-1">
+          <div
+            className="flex items-center rounded-lg bg-slate-100 p-0.5 mr-0.5"
+            role="group"
+            aria-label="Modo de visualização do grafo"
+            data-testid="graph-view-mode-toggle"
+          >
+            <button
+              type="button"
+              onClick={ativarModo2D}
+              title="Ver o grafo em 2D"
+              data-testid="btn-graph-mode-2d"
+              aria-pressed={!em3D}
+              className={`px-2.5 py-1.5 rounded-md text-[11px] font-black tracking-wide transition cursor-pointer ${
+                !em3D
+                  ? "bg-white text-blue-700 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              2D
+            </button>
+            <button
+              type="button"
+              onClick={ativarModo3D}
+              title="Ver o grafo em 3D"
+              data-testid="btn-graph-mode-3d"
+              aria-pressed={em3D}
+              className={`px-2.5 py-1.5 rounded-md text-[11px] font-black tracking-wide transition cursor-pointer ${
+                em3D
+                  ? "bg-white text-blue-700 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              3D
+            </button>
+          </div>
+          <div className="w-px h-5 bg-slate-200 mx-0.5" />
           <button
             type="button"
             onClick={handleZoomIn}
