@@ -557,6 +557,11 @@ export interface GraphFilterState {
    * com pelo menos o mínimo de relações ativas (não rejeitadas). Tipo sem regra não é filtrado.
    */
   regrasLigacoes: RegraMinimoLigacoes[];
+  /**
+   * Entidades ocultas só nesta sessão da análise do grafo. Não altera o Catálogo nem o Firestore.
+   * O nó e as ligações dele saem do recorte visível em 2D e 3D.
+   */
+  hiddenNodeIds: Set<string>;
 }
 
 export interface DiagnosticContextPopi {

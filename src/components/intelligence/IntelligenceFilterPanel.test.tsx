@@ -63,6 +63,9 @@ const painel = (pendentes?: Partial<Record<"procedimento" | "setor", number>>) =
       setFilters: () => {},
       onResetFilters: () => {},
       onFocusNode: () => {},
+      onHideNode: () => {},
+      onRestoreNode: () => {},
+      onRestoreAllHidden: () => {},
       onCollapse: () => {},
       pendentes,
     })
@@ -93,6 +96,32 @@ assert.match(htmlComPendentes, /data-testid="filter-entity-pendentes-setor"[^>]*
 assert.match(htmlComPendentes, /data-testid="filter-entity-count-setor"[^>]*>0</);
 assert.doesNotMatch(painel({ setor: 0 }), /filter-entity-pendentes-setor/);
 assert.doesNotMatch(html, /grafo-mais-conectados/);
+assert.match(html, /data-testid="grafo-entidades-ocultas"/);
+assert.match(html, /Ocultar do grafo/);
+assert.match(html, /data-testid="input-ocultar-entidade"/);
+assert.doesNotMatch(html, /Mostrar todas/);
+
+const htmlComOculta = renderToStaticMarkup(
+  React.createElement(IntelligenceFilterPanel, {
+    graph,
+    idsNaVista: new Set<string>(),
+    nosDoRecorte: [],
+    arestasDoRecorte: [],
+    secretarias: [],
+    filters: { ...createDefaultGraphFilterState(), hiddenNodeIds: new Set([no.id]) },
+    setFilters: () => {},
+    onResetFilters: () => {},
+    onFocusNode: () => {},
+    onHideNode: () => {},
+    onRestoreNode: () => {},
+    onRestoreAllHidden: () => {},
+    onCollapse: () => {},
+  })
+);
+assert.match(htmlComOculta, /data-testid="chip-oculta-pi"/);
+assert.match(htmlComOculta, /Mostrar todas/);
+assert.match(htmlComOculta, /data-testid="btn-mostrar-todas-ocultas"/);
 
 console.log("ok  painel de filtros do grafo sem o controle de profundidade da seleção");
 console.log("ok  categorias mostram pendências do Catálogo sem esconder o total do grafo");
+console.log("ok  painel de filtros permite ocultar e restaurar entidades da sessão");
