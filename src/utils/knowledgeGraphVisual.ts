@@ -24,8 +24,40 @@ export const MIN_POPIS_HUB = 2;
 
 export const CRITERIO_MAIS_CONECTADOS_PADRAO: CriterioMaisConectados = "popis";
 
-/** Quanto o zoom 2D precisa passar do enquadramento inicial para mostrar rótulos comuns. */
-export const FATOR_ZOOM_ROTULO_COMUM_2D = 1.28;
+/** Zoom 2D relativo ao enquadramento inicial a partir do qual entram entidades relevantes. */
+export const FATOR_ZOOM_ROTULO_MEDIO_2D = 1.28;
+
+/** Zoom 2D relativo ao enquadramento inicial a partir do qual entram nós comuns. */
+export const FATOR_ZOOM_ROTULO_PROXIMO_2D = 1.72;
+
+/** No celular a tela é menor: as camadas pedem um pouco mais de aproximação. */
+export const FATOR_ZOOM_ROTULO_MEDIO_2D_CELULAR = 1.38;
+
+export const FATOR_ZOOM_ROTULO_PROXIMO_2D_CELULAR = 1.95;
+
+/** Folga para não piscar de camada quando o zoom oscila no limiar. */
+export const FOLGA_HISTERESE_CAMADA_ROTULO_2D = 0.06;
+
+/** No zoom médio, entidade com pelo menos este tanto de POPIs no recorte é relevante. */
+export const MIN_POPIS_ROTULO_MEDIO_2D = 2;
+
+/** No zoom médio, grau visível a partir daqui também conta como relevante. */
+export const MIN_GRAU_ROTULO_MEDIO_2D = 3;
+
+export const MARGEM_VIEWPORT_ROTULO_2D_PX = 72;
+
+export const MARGEM_VIEWPORT_ROTULO_2D_CELULAR_PX = 40;
+
+export const LARGURA_MAX_CELULAR_GRAFO_2D = 720;
+
+export type CamadaRotulo2D = "longe" | "medio" | "proximo";
+
+export interface ViewportGrafo2D {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
 
 export interface NoDoRecorte {
   id: string;
@@ -469,6 +501,128 @@ export function deveMostrarRotuloGrafo(opts: {
   return opts.zoomAproximado;
 }
 
+export function ehViewportCelularGrafo2D(largura: number): boolean {
+  return largura > 0 && largura < LARGURA_MAX_CELULAR_GRAFO_2D;
+}
+
+export function fatoresDeCamadaRotulo2D(celular: boolean): { medio: number; proximo: number } {
+  if (celular) {
+    return {
+      medio: FATOR_ZOOM_ROTULO_MEDIO_2D_CELULAR,
+      proximo: FATOR_ZOOM_ROTULO_PROXIMO_2D_CELULAR,
+    };
+  }
+  return {
+    medio: FATOR_ZOOM_ROTULO_MEDIO_2D,
+    proximo: FATOR_ZOOM_ROTULO_PROXIMO_2D,
+  };
+}
+
+/**
+ * Camada de rótulos do 2D relativa ao enquadramento inicial.
+ * Longe: hubs e interação. Médio: entidades relevantes. Próximo: nós comuns.
+ */
+export function camadaDeRotulo2D(
+  zoom: number,
+  zoomEnquadrado: number,
+  opts: { celular?: boolean; camadaAnterior?: CamadaRotulo2D } = {}
+): CamadaRotulo2D {
+  if (!Number.isFinite(zoom) || zoom <= 0 || !Number.isFinite(zoomEnquadrado) || zoomEnquadrado <= 0) {
+    return "longe";
+  }
+  const fator = zoom / zoomEnquadrado;
+  const { medio, proximo } = fatoresDeCamadaRotulo2D(Boolean(opts.celular));
+  const folga = FOLGA_HISTERESE_CAMADA_ROTULO_2D;
+  const anterior = opts.camadaAnterior ?? "longe";
+  const alcanca = (limiar: number) => fator + 1e-9 >= limiar;
+
+  if (anterior === "proximo") {
+    if (alcanca(proximo - folga)) return "proximo";
+  } else if (alcanca(proximo)) {
+    return "proximo";
+  }
+
+  if (anterior === "medio" || anterior === "proximo") {
+    if (alcanca(medio - folga)) return "medio";
+    return "longe";
+  }
+  if (alcanca(medio)) return "medio";
+  return "longe";
+}
+
+export function entidadeRelevanteParaRotuloMedio2D(opts: {
+  popis: number;
+  grau: number;
+}): boolean {
+  return opts.popis >= MIN_POPIS_ROTULO_MEDIO_2D || opts.grau >= MIN_GRAU_ROTULO_MEDIO_2D;
+}
+
+export function deveMostrarRotuloGrafo2D(opts: {
+  ehHub: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isSearchMatch: boolean;
+  noOuVizinhoSelecionado: boolean;
+  camada: CamadaRotulo2D;
+  relevante: boolean;
+}): boolean {
+  if (opts.isSelected || opts.isHovered || opts.isSearchMatch) return true;
+  if (opts.noOuVizinhoSelecionado) return true;
+  if (opts.ehHub) return true;
+  if (opts.camada === "longe") return false;
+  if (opts.camada === "medio") return opts.relevante;
+  return true;
+}
+
+/** Selecionado > hover > busca > vizinho selecionado > hub > mais POPIs / maior grau. */
+export function prioridadeDoRotulo2D(opts: {
+  isSelected: boolean;
+  isHovered: boolean;
+  isSearchMatch: boolean;
+  noOuVizinhoSelecionado: boolean;
+  ehHub: boolean;
+  popis: number;
+  grau: number;
+}): number {
+  const relevancia = Math.max(0, opts.popis) * 1000 + Math.max(0, opts.grau);
+  if (opts.isSelected) return 1_000_000 + relevancia;
+  if (opts.isHovered) return 800_000 + relevancia;
+  if (opts.isSearchMatch) return 600_000 + relevancia;
+  if (opts.noOuVizinhoSelecionado) return 400_000 + relevancia;
+  if (opts.ehHub) return 200_000 + relevancia;
+  return relevancia;
+}
+
+export function margemViewportRotulo2D(celular: boolean): number {
+  return celular ? MARGEM_VIEWPORT_ROTULO_2D_CELULAR_PX : MARGEM_VIEWPORT_ROTULO_2D_PX;
+}
+
+export function viewportDeCantos2D(
+  topoEsquerdo: { x: number; y: number },
+  baixoDireito: { x: number; y: number }
+): ViewportGrafo2D {
+  return {
+    minX: Math.min(topoEsquerdo.x, baixoDireito.x),
+    maxX: Math.max(topoEsquerdo.x, baixoDireito.x),
+    minY: Math.min(topoEsquerdo.y, baixoDireito.y),
+    maxY: Math.max(topoEsquerdo.y, baixoDireito.y),
+  };
+}
+
+export function noEstaNoViewport2D(
+  x: number,
+  y: number,
+  raio: number,
+  viewport: ViewportGrafo2D
+): boolean {
+  return (
+    x + raio >= viewport.minX &&
+    x - raio <= viewport.maxX &&
+    y + raio >= viewport.minY &&
+    y - raio <= viewport.maxY
+  );
+}
+
 export interface ContextoDestaqueGrafo {
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
@@ -656,6 +810,8 @@ export interface PedidoRotulo {
   largura: number;
   altura: number;
   prioridade: number;
+  /** Seleção ou hover: o rótulo aparece mesmo se os 4 lados colidirem. */
+  obrigatorio?: boolean;
 }
 
 export interface RotuloPosicionado {
@@ -706,7 +862,10 @@ function caixaDoLado(pedido: PedidoRotulo, lado: LadoRotulo, folga: number): Cai
   };
 }
 
-/** Coloca rótulos visíveis sem empilhar um sobre o outro; hubs e seleção passam na frente. */
+/**
+ * Coloca rótulos visíveis sem empilhar um sobre o outro.
+ * Quem não cabe em nenhum dos 4 lados é omitido, salvo seleção ou hover.
+ */
 export function posicionarRotulosSemSobrepor(
   pedidos: PedidoRotulo[],
   folga: number,
@@ -729,6 +888,7 @@ export function posicionarRotulosSemSobrepor(
       }
     }
     if (!escolhido) {
+      if (!pedido.obrigatorio) continue;
       escolhido = {
         id: pedido.id,
         lado: "abaixo",
