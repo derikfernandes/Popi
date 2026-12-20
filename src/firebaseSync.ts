@@ -217,12 +217,12 @@ export async function savePOPIToFirestore(popi: POPI): Promise<void> {
     const gravar = async (comBump: boolean) => {
       const lote = writeBatch(db);
       lote.set(doc(db, 'popis', popi.id), popi);
-      if (comBump) anexarBumpNoBatch(lote, popi.organizacao_id, ['popis_versao']);
+      if (comBump) anexarBumpNoBatch(lote, popi.organizacao_id, ['popis_versao', 'intelligence_versao']);
       await lote.commit();
     };
     await executarEscritaComBump({
       orgId: popi.organizacao_id,
-      campos: ['popis_versao'],
+      campos: ['popis_versao', 'intelligence_versao'],
       comBump: () => gravar(true),
       semBump: () => gravar(false),
     });

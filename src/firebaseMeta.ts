@@ -7,6 +7,7 @@ import {
   doc,
   getDoc,
   increment,
+  runTransaction,
   setDoc,
   type Firestore,
   type Transaction,
@@ -16,6 +17,8 @@ import { db } from "./firebase";
 import {
   CAMPOS_VERSAO,
   normalizarVersoes,
+  snapshotPodeSobrescrever,
+  versoesZeradas,
   type CampoVersao,
   type LeituraVersoes,
   type VersoesOrganizacao,
@@ -143,9 +146,11 @@ export async function lerVersoesOrganizacao(orgId: string): Promise<LeituraVerso
   return dedupeAsync(`meta-versoes:${orgId}`, async () => {
     try {
       const snap = await getDoc(caminhoVersoes(orgId));
+      // Leitura permitida e documento ainda inexistente: versão base 0, cache pode valer.
+      // A primeira edição cria o documento com 1 e invalida esse cache.
       const leitura: LeituraVersoes = snap.exists()
         ? { status: "ok", versoes: normalizarVersoes(snap.data() as Record<string, unknown>) }
-        : { status: "ausente" };
+        : { status: "ok", versoes: versoesZeradas() };
       versoesMemoria.set(orgId, { lidoEm: Date.now(), leitura });
       return leitura;
     } catch (err) {
@@ -230,7 +235,9 @@ export async function lerSnapshotGzip<T>(
       for (let i = 0; i < total; i++) {
         const chunkSnap = await getDoc(caminhoSnapshot(orgId, idChunk(tipo, i)));
         if (!chunkSnap.exists()) return null;
-        const bytes = bytesDoPayload((chunkSnap.data() as CabecaSnapshot).payload);
+        const chunk = chunkSnap.data() as CabecaSnapshot;
+        if (chunk.versao !== versaoEsperada) return null;
+        const bytes = bytesDoPayload(chunk.payload);
         if (!bytes) return null;
         partes.push({ indice: i, bytes });
       }
@@ -264,29 +271,41 @@ export async function gravarSnapshotGzip(
       }
     };
 
-    if (fatias.length === 1) {
-      await setDoc(caminhoSnapshot(orgId, tipo), {
-        organizacao_id: orgId,
-        tipo,
-        versao,
-        chunks: 1,
-        encoding,
-        atualizado_em: agora,
-        payload: payloadDe(fatias[0].bytes),
-      } satisfies CabecaSnapshot);
-      return true;
-    }
+    const cabecaRef = caminhoSnapshot(orgId, tipo);
+    const cabeca: CabecaSnapshot = fatias.length === 1
+      ? {
+          organizacao_id: orgId,
+          tipo,
+          versao,
+          chunks: 1,
+          encoding,
+          atualizado_em: agora,
+          payload: payloadDe(fatias[0].bytes),
+        }
+      : {
+          organizacao_id: orgId,
+          tipo,
+          versao,
+          chunks: fatias.length,
+          encoding,
+          atualizado_em: agora,
+        };
 
-    await setDoc(caminhoSnapshot(orgId, tipo), {
-      organizacao_id: orgId,
-      tipo,
-      versao,
-      chunks: fatias.length,
-      encoding,
-      atualizado_em: agora,
-    } satisfies CabecaSnapshot);
+    const gravouCabeca = await runTransaction(db, async (tx) => {
+      const atual = await tx.get(cabecaRef);
+      const versaoAtual = atual.exists() ? Number((atual.data() as CabecaSnapshot).versao) : null;
+      if (!snapshotPodeSobrescrever(versao, versaoAtual)) return false;
+      tx.set(cabecaRef, cabeca);
+      return true;
+    });
+    if (!gravouCabeca) return false;
+
+    if (fatias.length === 1) return true;
 
     for (const fatia of fatias) {
+      const cabecaAgora = await getDoc(cabecaRef);
+      const versaoCabeca = cabecaAgora.exists() ? Number((cabecaAgora.data() as CabecaSnapshot).versao) : null;
+      if (versaoCabeca !== versao) return false;
       await setDoc(caminhoSnapshot(orgId, idChunk(tipo, fatia.indice)), {
         organizacao_id: orgId,
         tipo,

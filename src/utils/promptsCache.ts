@@ -1,9 +1,7 @@
 /**
  * Cache local de settings/prompts.
- * `prompts_versao` só sobe na organização ativa no momento do save. Outra organização
- * não pode acertar o cache por uma versão que não foi atualizada: ela lê `settings/prompts`.
- * A organização ativa também lê o documento, porque o cliente não sabe se a versão
- * dela acompanhou o último save. `_meta/versoes` ausente ou permission-denied segue o mesmo fluxo.
+ * A carga sempre lê `settings/prompts`. `prompts_versao` não entra nessa decisão,
+ * porque o save só sobe a versão da organização que estava ativa.
  */
 import type { LeituraVersoes } from "./orgMetaVersoes";
 import { versaoBate } from "./orgMetaVersoes";
@@ -96,27 +94,16 @@ export interface ResultadoPromptsCache<T> {
 
 /**
  * Prompts são globais e o save só invalida a organização que estava ativa.
- * Por isso nenhuma organização acerta o cache só porque `prompts_versao` local bate:
- * essa versão pode não ter sido atualizada. A carga lê `settings/prompts` (1 documento).
- * `lerVersoes`, quando existe org ativa, lê só o `_meta/versoes` dessa organização.
+ * A carga lê `settings/prompts` (1 documento) e não consulta `_meta/versoes`.
  */
 export async function resolverPromptsComCache<T>(opts: {
-  orgId: string | null;
-  cacheLocal: T | null;
-  versaoLocal: number | null;
-  versaoSuja: boolean;
-  lerVersoes: (orgId: string) => Promise<LeituraVersoes>;
   lerPrompts: () => Promise<T | null>;
 }): Promise<ResultadoPromptsCache<T>> {
-  let leitura: LeituraVersoes | null = null;
-  if (opts.orgId) leitura = await opts.lerVersoes(opts.orgId);
-
   const prompts = await opts.lerPrompts();
-  const versaoOk = leitura?.status === "ok" ? leitura.versoes.prompts_versao : null;
   return {
     prompts,
-    origem: leitura?.status === "ok" && !opts.versaoSuja ? "firestore" : "firestore-sem-versao",
+    origem: "firestore",
     leuDocumentoPrompts: true,
-    versao: versaoOk && versaoOk > 0 ? versaoOk : null,
+    versao: null,
   };
 }

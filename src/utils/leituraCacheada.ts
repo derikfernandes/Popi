@@ -11,7 +11,7 @@ import {
   lerVersoesOrganizacao,
   type TipoSnapshot,
 } from "../firebaseMeta";
-import { chaveCache, escopoDeCache, versaoBate, type CampoVersao, type LeituraVersoes, type VersoesOrganizacao } from "./orgMetaVersoes";
+import { chaveCache, escopoDeCache, versaoBate, versoesZeradas, type CampoVersao, type LeituraVersoes, type VersoesOrganizacao } from "./orgMetaVersoes";
 import { idbGet, idbSet, type RegistroCache } from "./idbCache";
 import { dedupeAsync } from "./cache";
 import { versaoNaoConfiavel } from "./versoesCacheEstado";
@@ -43,6 +43,7 @@ export interface DependenciasLeituraCache {
   lerIdb: <T>(chave: string) => Promise<RegistroCache<T> | null>;
   gravarIdb: (registro: RegistroCache) => Promise<void>;
   lerSnapshot: <T>(orgId: string, tipo: TipoSnapshot, versaoEsperada: number) => Promise<T | null>;
+  gravarSnapshot: (orgId: string, tipo: TipoSnapshot, versao: number, dados: unknown) => Promise<void>;
   versaoNaoConfiavel: (orgId: string, campo: CampoVersao) => boolean;
 }
 
@@ -51,6 +52,9 @@ const dependenciasPadrao: DependenciasLeituraCache = {
   lerIdb: idbGet,
   gravarIdb: (registro) => idbSet(registro),
   lerSnapshot: lerSnapshotGzip,
+  gravarSnapshot: async (orgId, tipo, versao, dados) => {
+    await gravarSnapshotGzip(orgId, tipo, versao, dados);
+  },
   versaoNaoConfiavel,
 };
 
@@ -59,8 +63,10 @@ async function versoesParaCache(
   deps: DependenciasLeituraCache
 ): Promise<ResultadoVersao> {
   const leitura = await deps.lerVersoes(orgId);
-  if (leitura.status !== "ok") return { usavel: false, versoes: null };
-  return { usavel: true, versoes: leitura.versoes };
+  if (leitura.status === "ok") return { usavel: true, versoes: leitura.versoes };
+  // Documento ausente com leitura permitida: versão base 0. permission-denied e erro desligam o cache.
+  if (leitura.status === "ausente") return { usavel: true, versoes: versoesZeradas() };
+  return { usavel: false, versoes: null };
 }
 
 async function lerIdbSeVersaoBate<T>(
@@ -110,16 +116,17 @@ export function agendarSnapshotAdmin(opts: {
   tipo: TipoSnapshot;
   versao: number;
   acesso: AcessoCache;
-  carregar: () => Promise<unknown>;
+  dados: unknown;
+  gravarSnapshot?: DependenciasLeituraCache["gravarSnapshot"];
 }): void {
-  if (!acessoEhAdmin(opts.acesso) || opts.versao <= 0) return;
+  if (!acessoEhAdmin(opts.acesso) || opts.versao < 0) return;
   const chave = `${opts.orgId}:${opts.tipo}:${opts.versao}`;
   if (snapshotsEmVoo.has(chave)) return;
   snapshotsEmVoo.add(chave);
+  const gravar = opts.gravarSnapshot ?? dependenciasPadrao.gravarSnapshot;
   void (async () => {
     try {
-      const dados = await opts.carregar();
-      await gravarSnapshotGzip(opts.orgId, opts.tipo, opts.versao, dados);
+      await gravar(opts.orgId, opts.tipo, opts.versao, opts.dados);
     } catch (err) {
       console.warn("Cache: snapshot em segundo plano falhou.", err);
     } finally {
@@ -137,8 +144,6 @@ export async function lerColecaoComCache<T>(opts: {
   /** Snapshot completo só para admin. Usuário restrito nunca lê o snapshot da org. */
   snapshotSomenteAdmin?: boolean;
   carregarFirestore: () => Promise<T>;
-  /** Recarrega o conjunto completo (admin) para popular o snapshot. */
-  carregarCompletoAdmin?: () => Promise<unknown>;
   cacheavel?: (dados: T) => boolean;
 }, deps: DependenciasLeituraCache = dependenciasPadrao): Promise<{ dados: T; origem: "idb" | "snapshot" | "firestore" | "firestore-sem-versao"; leiturasColecao: boolean }> {
   const { orgId, acesso, tipo, campoVersao } = opts;
@@ -169,7 +174,7 @@ export async function lerColecaoComCache<T>(opts: {
 
       const podeSnapshot =
         !!opts.snapshot &&
-        versao > 0 &&
+        versao >= 0 &&
         (!opts.snapshotSomenteAdmin || admin);
       if (podeSnapshot && opts.snapshot) {
         const snap = await deps.lerSnapshot<T>(orgId, opts.snapshot, versao);
@@ -183,17 +188,16 @@ export async function lerColecaoComCache<T>(opts: {
     const dados = await opts.carregarFirestore();
     const podeGuardar = opts.cacheavel ? opts.cacheavel(dados) : true;
     if (cacheConfiavel && versoes && podeGuardar) {
-      const versao = versoes[campoVersao] || 0;
-      if (versao > 0) {
-        await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados }, deps);
-      }
-      if (opts.snapshot && admin && opts.carregarCompletoAdmin) {
+      const versao = versoes[campoVersao] ?? 0;
+      await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados }, deps);
+      if (opts.snapshot && admin) {
         agendarSnapshotAdmin({
           orgId,
           tipo: opts.snapshot,
-          versao: versoes[campoVersao] || 0,
+          versao,
           acesso,
-          carregar: opts.carregarCompletoAdmin,
+          dados,
+          gravarSnapshot: deps.gravarSnapshot,
         });
       }
     }

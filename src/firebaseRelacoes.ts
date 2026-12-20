@@ -87,7 +87,7 @@ async function carregarRelacoesDireto(
     return [...unicas.values()].filter((r) => r.organizacao_id === organizacaoId);
   } catch (err) {
     console.warn("Relações: não foi possível ler.", err);
-    return [];
+    throw err;
   }
 }
 
@@ -102,18 +102,22 @@ export async function carregarRelacoesDaOrganizacao(
   membro: MembroOrganizacao | null
 ): Promise<RelacaoCatalogo[]> {
   const uid = perfil?.uid || "";
-  if (!uid || !organizacaoId) return carregarRelacoesDireto(organizacaoId, perfil, membro);
-  const resultado = await lerColecaoComCache<RelacaoCatalogo[]>({
-    orgId: organizacaoId,
-    acesso: { uid, perfil, membro },
-    tipo: "relacoes",
-    campoVersao: "relacoes_versao",
-    snapshot: "snapshot_relacoes",
-    snapshotSomenteAdmin: true,
-    carregarFirestore: () => carregarRelacoesDireto(organizacaoId, perfil, membro),
-    carregarCompletoAdmin: () => carregarRelacoesDireto(organizacaoId, perfil, membro),
-  });
-  return resultado.dados;
+  try {
+    if (!uid || !organizacaoId) return await carregarRelacoesDireto(organizacaoId, perfil, membro);
+    const resultado = await lerColecaoComCache<RelacaoCatalogo[]>({
+      orgId: organizacaoId,
+      acesso: { uid, perfil, membro },
+      tipo: "relacoes",
+      campoVersao: "relacoes_versao",
+      snapshot: "snapshot_relacoes",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: () => carregarRelacoesDireto(organizacaoId, perfil, membro),
+    });
+    return resultado.dados;
+  } catch (err) {
+    console.warn("Relações: leitura falhou; o cache não será gravado.", err);
+    return [];
+  }
 }
 
 /**

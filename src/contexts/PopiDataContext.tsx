@@ -73,14 +73,10 @@ import { cacheGet, cacheSet, cacheInvalidate, dedupeAsync } from "../utils/cache
 import { lerColecaoComCache } from "../utils/leituraCacheada";
 import {
   gravarPromptsUpdatedAtLocal,
-  gravarPromptsVersaoLocal,
-  lerPromptsLocaisBrutos,
-  lerPromptsVersaoLocal,
   resolverPromptsComCache,
 } from "../utils/promptsCache";
 import { idbLimparTudo } from "../utils/idbCache";
-import { invalidarVersoesMemoria, lerVersoesOrganizacao } from "../firebaseMeta";
-import { versaoNaoConfiavel } from "../utils/versoesCacheEstado";
+import { invalidarVersoesMemoria } from "../firebaseMeta";
 import {
   orgScopedKey,
   secretariasMemoryCacheKey,
@@ -338,15 +334,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
 
       const run = (async () => {
         try {
-          const promptsLocais = lerPromptsLocaisBrutos();
           const resolvido = await resolverPromptsComCache({
-            orgId,
-            cacheLocal: promptsLocais
-              ? { prompts: promptsLocais, updated_at: null }
-              : null,
-            versaoLocal: orgId ? lerPromptsVersaoLocal(orgId) : null,
-            versaoSuja: orgId ? versaoNaoConfiavel(orgId, "prompts_versao") : false,
-            lerVersoes: lerVersoesOrganizacao,
             lerPrompts: () =>
               Promise.race([
                 loadGlobalPromptsDocFromFirestore(),
@@ -376,7 +364,6 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
             setCustomPrompts(merged);
             customPromptsRef.current = merged;
             persistPromptsLocally(merged, cloudDoc.updated_at);
-            if (orgId) gravarPromptsVersaoLocal(orgId, resolvido.versao);
             promptsOrgRef.current = orgId;
             if (
               profile.role === "admin" &&

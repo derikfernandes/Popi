@@ -617,7 +617,6 @@ export async function carregarCatalogoDaOrganizacao(
     snapshot: "snapshot_catalogo",
     snapshotSomenteAdmin: true,
     carregarFirestore: () => carregarCatalogoDireto(organizacaoId, perfil, membro),
-    carregarCompletoAdmin: () => carregarCatalogoDireto(organizacaoId, perfil, membro),
     cacheavel: (dados) => dados.tiposComFalha.length === 0,
   });
   return resultado.dados;

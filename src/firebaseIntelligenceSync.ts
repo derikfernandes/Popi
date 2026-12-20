@@ -29,6 +29,7 @@ import {
   executarEscritaComBump,
 } from "./firebaseMeta";
 import { lerColecaoComCache } from "./utils/leituraCacheada";
+import { chaveConjuntoIds } from "./utils/orgMetaVersoes";
 import {
   belongsToOrganizacao,
   effectiveOrganizacaoId,
@@ -425,7 +426,7 @@ export async function loadIntelligenceStateFromFirestore(
   const resultado = await lerColecaoComCache<LocalIntelligenceSnapshot>({
     orgId: scope.organizacaoId,
     acesso: { uid: profile.uid, perfil: profile, membro: scope.membro || null },
-    tipo: "intelligence",
+    tipo: `intelligence:${chaveConjuntoIds(visiblePopiIds)}`,
     campoVersao: "intelligence_versao",
     carregarFirestore: () => loadIntelligenceStateDireto(profile, visiblePopiIds, scope),
   });

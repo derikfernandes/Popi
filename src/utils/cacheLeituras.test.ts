@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   chaveCache,
+  chaveConjuntoIds,
   escopoDeCache,
   normalizarVersoes,
   PONTOS_DE_ESCRITA,
+  snapshotPodeSobrescrever,
   versaoBate,
 } from "./orgMetaVersoes.ts";
 import { idbGet, idbLimparTudo, idbLimparUsuario, idbSet } from "./idbCache.ts";
@@ -64,13 +66,23 @@ async function main() {
   // Hit de versão: mesma versão reaproveita; versão nova invalida.
   assert.equal(versaoBate(3, 3), true);
   assert.equal(versaoBate(3, 4), false);
-  assert.equal(versaoBate(0, 0), false);
+  assert.equal(versaoBate(0, 0), true);
   assert.equal(versaoBate(undefined, 2), false);
 
-  // Fallback conceitual: documento ausente não produz versão utilizável.
+  // Documento ausente equivale à versão base 0. A primeira edição sobe para 1 e invalida.
   const ausente = normalizarVersoes(null);
   assert.equal(ausente.catalogo_versao, 0);
+  assert.equal(versaoBate(0, ausente.catalogo_versao), true);
   assert.equal(versaoBate(1, ausente.catalogo_versao), false);
+
+  assert.equal(chaveConjuntoIds(["p2", "p1", "p2"]), "p1,p2");
+  assert.equal(chaveConjuntoIds(["p1", "p2"]), chaveConjuntoIds(["p2", "p1"]));
+  assert.notEqual(chaveConjuntoIds(["p1"]), chaveConjuntoIds(["p1", "p2"]));
+
+  assert.equal(snapshotPodeSobrescrever(2, null), true);
+  assert.equal(snapshotPodeSobrescrever(2, 2), true);
+  assert.equal(snapshotPodeSobrescrever(3, 2), true);
+  assert.equal(snapshotPodeSobrescrever(1, 2), false);
 
   // Escopo admin vs membro restrito.
   assert.equal(escopoDeCache({ admin: true, secretariaIds: ["sec-b", "sec-a"] }), "admin");
@@ -200,16 +212,25 @@ async function main() {
     leitura: LeituraVersoes;
     idb?: Map<string, RegistroCache>;
     incerto?: boolean;
-  }): DependenciasLeituraCache & { idb: Map<string, RegistroCache> } {
+    snapshot?: unknown;
+  }): DependenciasLeituraCache & {
+    idb: Map<string, RegistroCache>;
+    snapshotsGravados: Array<{ versao: number; dados: unknown }>;
+  } {
     const idb = opts.idb ?? new Map<string, RegistroCache>();
+    const snapshotsGravados: Array<{ versao: number; dados: unknown }> = [];
     return {
       idb,
+      snapshotsGravados,
       lerVersoes: async () => opts.leitura,
       lerIdb: async <T,>(chave: string) => (idb.get(chave) as RegistroCache<T> | undefined) ?? null,
       gravarIdb: async (registro) => {
         idb.set(registro.chave, registro);
       },
-      lerSnapshot: async () => null,
+      lerSnapshot: async () => (opts.snapshot as never) ?? null,
+      gravarSnapshot: async (_orgId, _tipo, versao, dados) => {
+        snapshotsGravados.push({ versao, dados });
+      },
       versaoNaoConfiavel: () => !!opts.incerto,
     };
   }
@@ -265,6 +286,8 @@ async function main() {
   assert.deepEqual(missFluxo.dados, { itens: ["fresco"] });
   assert.equal(leituras, 1);
 
+  // _meta/versoes ausente: versão base 0, grava IndexedDB e a leitura seguinte é hit.
+  const ausenteDeps = depsDeTeste({ leitura: { status: "ausente" } });
   leituras = 0;
   const fallbackAusente = await lerColecaoComCache(
     {
@@ -272,16 +295,96 @@ async function main() {
       acesso,
       tipo: "catalogo-ausente",
       campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
       carregarFirestore: carregar,
     },
-    depsDeTeste({ leitura: { status: "ausente" } })
+    ausenteDeps
   );
-  assert.equal(fallbackAusente.origem, "firestore-sem-versao");
+  assert.equal(fallbackAusente.origem, "firestore");
   assert.equal(fallbackAusente.leiturasColecao, true);
+  assert.equal(leituras, 1);
+  assert.equal(ausenteDeps.idb.size, 1);
+  assert.equal([...ausenteDeps.idb.values()][0]?.versao, 0);
+  for (let i = 0; i < 20 && ausenteDeps.snapshotsGravados.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(ausenteDeps.snapshotsGravados.length, 1);
+  assert.equal(ausenteDeps.snapshotsGravados[0]?.versao, 0);
+  assert.deepEqual(ausenteDeps.snapshotsGravados[0]?.dados, { itens: ["fresco"] });
+
+  leituras = 0;
+  const hitAusente = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-ausente",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    ausenteDeps
+  );
+  assert.equal(hitAusente.origem, "idb");
+  assert.equal(hitAusente.leiturasColecao, false);
+  assert.equal(leituras, 0);
+
+  const snapZeroDeps = depsDeTeste({ leitura: { status: "ausente" }, snapshot: { itens: ["snap0"] } });
+  leituras = 0;
+  const snapZero = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-snap0",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: carregar,
+    },
+    snapZeroDeps
+  );
+  assert.equal(snapZero.origem, "snapshot");
+  assert.equal(snapZero.leiturasColecao, false);
+  assert.deepEqual(snapZero.dados, { itens: ["snap0"] });
+  assert.equal(leituras, 0);
+
+  // Primeira edição sobe a versão para 1 e o cache da versão 0 deixa de valer.
+  const depoisDaEdicao = depsDeTeste({ leitura: versoesOk(1), idb: ausenteDeps.idb });
+  leituras = 0;
+  const missVersao1 = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-ausente",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    depoisDaEdicao
+  );
+  assert.equal(missVersao1.origem, "firestore");
+  assert.equal(missVersao1.leiturasColecao, true);
   assert.equal(leituras, 1);
 
   leituras = 0;
+  const negadoDeps = depsDeTeste({ leitura: { status: "negado" } });
   const negado = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-negado",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      carregarFirestore: carregar,
+    },
+    negadoDeps
+  );
+  assert.equal(negado.origem, "firestore-sem-versao");
+  assert.equal(negado.leiturasColecao, true);
+  assert.equal(leituras, 1);
+  assert.equal(negadoDeps.idb.size, 0);
+  assert.equal(negadoDeps.snapshotsGravados.length, 0);
+
+  leituras = 0;
+  const negadoDeNovo = await lerColecaoComCache(
     {
       orgId: "org-prefeitura-sjc",
       acesso,
@@ -289,10 +392,77 @@ async function main() {
       campoVersao: "catalogo_versao",
       carregarFirestore: carregar,
     },
-    depsDeTeste({ leitura: { status: "negado" } })
+    negadoDeps
   );
-  assert.equal(negado.origem, "firestore-sem-versao");
-  assert.equal(negado.leiturasColecao, true);
+  assert.equal(negadoDeNovo.leiturasColecao, true);
+  assert.equal(leituras, 1);
+  assert.equal(negadoDeps.idb.size, 0);
+
+  // Leitura que falha não grava IndexedDB nem snapshot.
+  const falhaDeps = depsDeTeste({ leitura: versoesOk(2) });
+  await assert.rejects(
+    () =>
+      lerColecaoComCache(
+        {
+          orgId: "org-prefeitura-sjc",
+          acesso,
+          tipo: "relacoes-falha",
+          campoVersao: "relacoes_versao",
+          snapshot: "snapshot_relacoes",
+          snapshotSomenteAdmin: true,
+          carregarFirestore: async () => {
+            throw new Error("falha de leitura");
+          },
+        },
+        falhaDeps
+      ),
+    /falha de leitura/
+  );
+  assert.equal(falhaDeps.idb.size, 0);
+  assert.equal(falhaDeps.snapshotsGravados.length, 0);
+
+  const naoCacheavel = depsDeTeste({ leitura: versoesOk(2) });
+  leituras = 0;
+  await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "relacoes-vazias",
+      campoVersao: "relacoes_versao",
+      snapshot: "snapshot_relacoes",
+      carregarFirestore: async () => {
+        leituras += 1;
+        return [] as string[];
+      },
+      cacheavel: () => false,
+    },
+    naoCacheavel
+  );
+  assert.equal(leituras, 1);
+  assert.equal(naoCacheavel.idb.size, 0);
+  assert.equal(naoCacheavel.snapshotsGravados.length, 0);
+
+  // Miss de admin reaproveita os dados lidos; não há segunda leitura para o snapshot.
+  const missAdmin = depsDeTeste({ leitura: versoesOk(4) });
+  leituras = 0;
+  await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-miss-admin",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: carregar,
+    },
+    missAdmin
+  );
+  assert.equal(leituras, 1);
+  for (let i = 0; i < 20 && missAdmin.snapshotsGravados.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(missAdmin.snapshotsGravados.length, 1);
+  assert.deepEqual(missAdmin.snapshotsGravados[0]?.dados, { itens: ["fresco"] });
   assert.equal(leituras, 1);
 
   // Versão antiga depois de bump falho não vale como hit.
@@ -339,60 +509,17 @@ async function main() {
   );
 
   let leuPrompts = 0;
-  const orgsLidas: string[] = [];
-  // A org que não estava ativa no save não pode servir prompt velho só porque a versão local bate.
-  const outraOrg = await resolverPromptsComCache({
-    orgId: "org-emplog-mxjng87z",
-    cacheLocal: { geracao: "local" },
-    versaoLocal: 2,
-    versaoSuja: false,
-    lerVersoes: async (orgId) => {
-      orgsLidas.push(orgId);
-      return versoesPrompts(2);
-    },
+  // A carga de prompts lê o documento e não consulta _meta/versoes.
+  const promptsLidos = await resolverPromptsComCache({
     lerPrompts: async () => {
       leuPrompts += 1;
       return { geracao: "nuvem" };
     },
   });
-  assert.deepEqual(orgsLidas, ["org-emplog-mxjng87z"]);
-  assert.equal(outraOrg.leuDocumentoPrompts, true);
+  assert.equal(promptsLidos.leuDocumentoPrompts, true);
   assert.equal(leuPrompts, 1);
-  assert.deepEqual(outraOrg.prompts, { geracao: "nuvem" });
-
-  leuPrompts = 0;
-  const missPrompts = await resolverPromptsComCache({
-    orgId: "org-prefeitura-sjc",
-    cacheLocal: { geracao: "local" },
-    versaoLocal: 2,
-    versaoSuja: false,
-    lerVersoes: async () => versoesPrompts(3),
-    lerPrompts: async () => {
-      leuPrompts += 1;
-      return { geracao: "nuvem" };
-    },
-  });
-  assert.equal(missPrompts.leuDocumentoPrompts, true);
-  assert.equal(leuPrompts, 1);
-  assert.deepEqual(missPrompts.prompts, { geracao: "nuvem" });
-
-  for (const status of ["ausente", "negado"] as const) {
-    leuPrompts = 0;
-    const fallback = await resolverPromptsComCache({
-      orgId: "org-prefeitura-sjc",
-      cacheLocal: { geracao: "local" },
-      versaoLocal: 2,
-      versaoSuja: false,
-      lerVersoes: async () => ({ status }),
-      lerPrompts: async () => {
-        leuPrompts += 1;
-        return { geracao: "nuvem" };
-      },
-    });
-    assert.equal(fallback.origem, "firestore-sem-versao");
-    assert.equal(fallback.leuDocumentoPrompts, true);
-    assert.equal(leuPrompts, 1);
-  }
+  assert.deepEqual(promptsLidos.prompts, { geracao: "nuvem" });
+  assert.equal(promptsLidos.versao, null);
 
   const catalogoFonte = readFileSync(resolve(process.cwd(), "src/contexts/CatalogoContext.tsx"), "utf8");
   assert.equal(catalogoFonte.includes("if (!solicitado || !organizacaoId) return;"), true);
@@ -407,6 +534,34 @@ async function main() {
   const hydrateIdx = promptsFonte.indexOf("const hydratePromptsFromCloud");
   const hydrateTrecho = promptsFonte.slice(hydrateIdx, hydrateIdx + 2500);
   assert.equal(hydrateTrecho.indexOf("resolverPromptsComCache") < hydrateTrecho.indexOf("loadGlobalPromptsDocFromFirestore"), true);
+  assert.equal(hydrateTrecho.includes("lerVersoesOrganizacao"), false);
+  assert.equal(hydrateTrecho.includes("lerVersoes"), false);
+  const promptsCacheFonte = readFileSync(resolve(process.cwd(), "src/utils/promptsCache.ts"), "utf8");
+  const resolverIdx = promptsCacheFonte.indexOf("export async function resolverPromptsComCache");
+  const resolverTrecho = promptsCacheFonte.slice(resolverIdx, resolverIdx + 700);
+  assert.equal(resolverTrecho.includes("lerVersoes"), false);
+  const intelSync = readFileSync(resolve(process.cwd(), "src/firebaseIntelligenceSync.ts"), "utf8");
+  const intelLoadIdx = intelSync.indexOf("export async function loadIntelligenceStateFromFirestore");
+  const intelLoad = intelSync.slice(intelLoadIdx, intelLoadIdx + 900);
+  assert.equal(intelLoad.includes("chaveConjuntoIds(visiblePopiIds)"), true);
+  const syncPopiFonte = readFileSync(resolve(process.cwd(), "src/firebaseSync.ts"), "utf8");
+  const savePopiIdx = syncPopiFonte.indexOf("export async function savePOPIToFirestore");
+  const savePopiTrecho = syncPopiFonte.slice(savePopiIdx, savePopiIdx + 900);
+  assert.equal(savePopiTrecho.includes("intelligence_versao"), true);
+  const relFonte = readFileSync(resolve(process.cwd(), "src/firebaseRelacoes.ts"), "utf8");
+  const relDiretoIdx = relFonte.indexOf("async function carregarRelacoesDireto");
+  const relDireto = relFonte.slice(relDiretoIdx, relFonte.indexOf("export async function carregarRelacoesDaOrganizacao"));
+  const relCatch = relDireto.slice(relDireto.indexOf("} catch (err)"));
+  assert.equal(relCatch.includes("throw err"), true);
+  assert.equal(relCatch.includes("return []"), false);
+  const metaFonte = readFileSync(resolve(process.cwd(), "src/firebaseMeta.ts"), "utf8");
+  const gravarSnapIdx = metaFonte.indexOf("export async function gravarSnapshotGzip");
+  const gravarSnap = metaFonte.slice(gravarSnapIdx, gravarSnapIdx + 2200);
+  assert.equal(gravarSnap.includes("runTransaction"), true);
+  assert.equal(gravarSnap.includes("snapshotPodeSobrescrever"), true);
+  const catalogoLoad = readFileSync(resolve(process.cwd(), "src/firebaseCatalogo.ts"), "utf8");
+  assert.equal(catalogoLoad.includes("carregarCompletoAdmin"), false);
+  assert.equal(relFonte.includes("carregarCompletoAdmin"), false);
   const syncPrompts = readFileSync(resolve(process.cwd(), "src/firebaseSync.ts"), "utf8");
   const saveIdx = syncPrompts.indexOf("export async function saveGlobalPromptsToFirestore");
   const saveTrecho = syncPrompts.slice(saveIdx, saveIdx + 1800);

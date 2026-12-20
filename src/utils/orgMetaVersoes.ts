@@ -72,7 +72,25 @@ export function chaveCache(opts: {
 }
 
 export function versaoBate(cacheVersao: number | undefined, atual: number | undefined): boolean {
-  return typeof cacheVersao === "number" && typeof atual === "number" && cacheVersao === atual && atual > 0;
+  return typeof cacheVersao === "number" && typeof atual === "number" && cacheVersao === atual && atual >= 0;
+}
+
+/** Conjunto ordenado e estável de ids, para a chave do cache não depender da ordem de entrada. */
+export function chaveConjuntoIds(ids: readonly string[] | null | undefined): string {
+  return [...new Set((ids || []).filter(Boolean))].sort().join(",");
+}
+
+/**
+ * Snapshot só substitui o documento cabeça se ainda não existir ou se a versão
+ * gravada for maior ou igual à que já está lá. Versão mais nova não é sobrescrita.
+ */
+export function snapshotPodeSobrescrever(
+  versaoNova: number,
+  versaoAtual: number | null | undefined
+): boolean {
+  if (!Number.isFinite(versaoNova) || versaoNova < 0) return false;
+  if (versaoAtual == null || !Number.isFinite(versaoAtual)) return true;
+  return versaoNova >= versaoAtual;
 }
 
 /**
@@ -104,7 +122,7 @@ export const PONTOS_DE_ESCRITA: ReadonlyArray<{
   { arquivo: "src/firebaseIntelligenceSync.ts", simbolo: "deletePopiIntelligenceFromFirestore", campos: ["intelligence_versao"] },
   { arquivo: "src/firebaseIntelligenceSync.ts", simbolo: "deleteDiagnosticsFromFirestore", campos: ["intelligence_versao"] },
   { arquivo: "src/firebaseSync.ts", simbolo: "saveSecretariaToFirestore", campos: ["secretarias_versao"] },
-  { arquivo: "src/firebaseSync.ts", simbolo: "savePOPIToFirestore", campos: ["popis_versao"] },
+  { arquivo: "src/firebaseSync.ts", simbolo: "savePOPIToFirestore", campos: ["popis_versao", "intelligence_versao"] },
   { arquivo: "src/firebaseSync.ts", simbolo: "movePopiToOrganizacao", campos: ["popis_versao", "intelligence_versao"] },
   { arquivo: "src/firebaseSync.ts", simbolo: "deletePOPIFromFirestore", campos: ["popis_versao", "intelligence_versao"] },
 ];
