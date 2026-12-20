@@ -27,11 +27,13 @@ import {
 } from "three";
 import {
   RELATION_TYPE_META,
+  type CriterioMaisConectados,
   type GraphEdge,
   type GraphNode,
   type ProjectedSubgraph,
 } from "../../types/intelligence";
 import {
+  CRITERIO_MAIS_CONECTADOS_PADRAO,
   LIMITE_NOS_ROTULO_3D,
   conjuntoArestasAtivas,
   conjuntoNosAtivos,
@@ -42,14 +44,17 @@ import {
   getNodeVal3D,
   grauVisivelDoNo,
   grausNoRecorteVisivel,
-  idsDosHubsDoRecorte,
+  idsDosHubsAlinhadosAoCriterio,
   larguraDaConexao3D,
+  metricasDoRecorteVisivel,
   noOuVizinhoEstaSelecionado,
   rotuloCurto,
   rotuloDeHub,
   temContextoDeFoco,
-  type LadoRotulo,
+  textoDoItemMaisConectado,
   tipoEntidadeLabel,
+  valorDoSeloDeHub,
+  type LadoRotulo,
 } from "../../utils/knowledgeGraphVisual";
 
 interface CanvasNode extends GraphNode {
@@ -79,6 +84,8 @@ interface KnowledgeGraphCanvas3DProps {
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
   highlightActive?: boolean;
+  criterioMaisConectados?: CriterioMaisConectados;
+  incluirProcedimentosNoRanking?: boolean;
   width: number;
   height: number;
   onSelectNode: (nodeId: string | null) => void;
@@ -241,6 +248,8 @@ const KnowledgeGraphCanvas3D = forwardRef<
     selectedNodeId,
     selectedEdgeId,
     highlightActive = false,
+    criterioMaisConectados = CRITERIO_MAIS_CONECTADOS_PADRAO,
+    incluirProcedimentosNoRanking = false,
     width,
     height,
     onSelectNode,
@@ -270,13 +279,26 @@ const KnowledgeGraphCanvas3D = forwardRef<
     () => grausNoRecorteVisivel(subgraph.nodes, subgraph.edges),
     [subgraph.nodes, subgraph.edges]
   );
-  const idsDosHubs = useMemo(() => idsDosHubsDoRecorte(grausVisiveis), [grausVisiveis]);
+  const metricasDoRecorte = useMemo(
+    () => metricasDoRecorteVisivel(subgraph.nodes, subgraph.edges),
+    [subgraph.nodes, subgraph.edges]
+  );
+  const idsDosHubs = useMemo(
+    () =>
+      idsDosHubsAlinhadosAoCriterio(subgraph.nodes, subgraph.edges, {
+        criterio: criterioMaisConectados,
+        incluirProcedimentos: incluirProcedimentosNoRanking,
+      }),
+    [subgraph.nodes, subgraph.edges, criterioMaisConectados, incluirProcedimentosNoRanking]
+  );
   const ordemDosHubs = useMemo(
     () =>
-      [...idsDosHubs].sort(
-        (a, b) => (grausVisiveis.get(b) || 0) - (grausVisiveis.get(a) || 0) || a.localeCompare(b)
-      ),
-    [idsDosHubs, grausVisiveis]
+      [...idsDosHubs].sort((a, b) => {
+        const seloA = valorDoSeloDeHub(metricasDoRecorte.get(a), criterioMaisConectados);
+        const seloB = valorDoSeloDeHub(metricasDoRecorte.get(b), criterioMaisConectados);
+        return seloB - seloA || a.localeCompare(b);
+      }),
+    [idsDosHubs, metricasDoRecorte, criterioMaisConectados]
   );
 
   const graphData = useMemo(() => {
@@ -553,12 +575,23 @@ const KnowledgeGraphCanvas3D = forwardRef<
 
   const nodeLabel = useCallback((node: NodeObject<CanvasNode>) => {
     const tipo = tipoEntidadeLabel(node.entity_type);
-    const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
+    const metricas = metricasDoRecorte.get(node.id);
+    const texto = textoDoItemMaisConectado(
+      {
+        name: node.name,
+        entity_type: node.entity_type,
+        grau: metricas?.grau ?? grauVisivelDoNo(node, grausVisiveis),
+        popis: metricas?.popis ?? 0,
+        entidadesCompartilhadas: metricas?.entidadesCompartilhadas ?? 0,
+      },
+      criterioMaisConectados
+    );
+    const hub = idsDosHubs.has(node.id) ? " · hub" : "";
     return `<div style="padding:4px 6px;font:600 12px Inter,ui-sans-serif,system-ui,sans-serif;color:#0f172a">
-      <div>${escapeHtml(node.name)}</div>
-      <div style="font-weight:500;color:#475569;margin-top:2px">${escapeHtml(tipo)} · ${grau} ligações</div>
+      <div>${escapeHtml(texto)}${hub}</div>
+      <div style="font-weight:500;color:#475569;margin-top:2px">${escapeHtml(tipo)}</div>
     </div>`;
-  }, [grausVisiveis]);
+  }, [grausVisiveis, metricasDoRecorte, criterioMaisConectados, idsDosHubs]);
 
   const linkLabel = useCallback((link: LinkObject<CanvasNode, CanvasLink>) => {
     const rel = RELATION_TYPE_META[link.relation_type]?.label || link.relation_type;
@@ -617,8 +650,9 @@ const KnowledgeGraphCanvas3D = forwardRef<
         anel.scale.set(anelTamanho, anelTamanho, 1);
         group.add(anel);
 
-        if (grau > 0) {
-          const badge = criarSpriteBadge(grau);
+        const seloHub = valorDoSeloDeHub(metricasDoRecorte.get(node.id), criterioMaisConectados);
+        if (seloHub > 0) {
+          const badge = criarSpriteBadge(seloHub);
           badge.position.set(radius * 1.7, radius * 1.45, 0);
           group.add(badge);
         }
@@ -669,6 +703,8 @@ const KnowledgeGraphCanvas3D = forwardRef<
       grausVisiveis,
       idsDosHubs,
       ordemDosHubs,
+      metricasDoRecorte,
+      criterioMaisConectados,
       zoomAproximado,
     ]
   );

@@ -19,13 +19,18 @@ import {
   type GraphEdge,
   type GraphFilterState,
   type GraphNode,
+  type CriterioMaisConectados,
   type KnowledgeEntityType,
   type KnowledgeRelationType,
 } from "../../types/intelligence";
 import { normalizePlainText } from "../../utils/entityNormalization";
 import { formatEntityTypeTooltip } from "../../constants/entityTypeDefinitions";
 import { definirRegraDeLigacoes, passaRegrasNaVistaDoGrafo, regrasDeLigacoesLigadas, removerRegraDeLigacoes } from "../../utils/minimoLigacoes";
-import { rankingMaisConectados } from "../../utils/knowledgeGraphVisual";
+import {
+  rankingMaisConectados,
+  rotuloPopisDoItem,
+  textoDoItemMaisConectado,
+} from "../../utils/knowledgeGraphVisual";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
@@ -118,9 +123,16 @@ function IntelligenceFilterPanel({
     return Array.from(depts).map((d) => ({ value: d, label: d }));
   }, [graph.nodes, filters.secretariaId]);
 
+  const criterioMaisConectados = filters.criterioMaisConectados ?? "popis";
+  const incluirProcedimentosNoRanking = filters.incluirProcedimentosNoRanking ?? false;
+
   const maisConectados = useMemo(
-    () => rankingMaisConectados(nosDoRecorte, arestasDoRecorte),
-    [nosDoRecorte, arestasDoRecorte]
+    () =>
+      rankingMaisConectados(nosDoRecorte, arestasDoRecorte, {
+        criterio: criterioMaisConectados,
+        incluirProcedimentos: incluirProcedimentosNoRanking,
+      }),
+    [nosDoRecorte, arestasDoRecorte, criterioMaisConectados, incluirProcedimentosNoRanking]
   );
 
   const quickSearchMatches = useMemo<GraphNode[]>(() => {
@@ -303,53 +315,122 @@ function IntelligenceFilterPanel({
           )}
         </div>
 
-        {maisConectados.length > 0 && (
+        {nosDoRecorte.length > 0 && (
           <div className="space-y-2" data-testid="grafo-mais-conectados">
             <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
               Mais conectados
             </label>
-            <div className="border border-slate-200 rounded-xl bg-slate-50/70 divide-y divide-slate-100 overflow-hidden">
-              {maisConectados.map((item, index) => {
-                const meta = ENTITY_TYPE_META[item.entity_type];
+            <div
+              className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl"
+              data-testid="grafo-criterio-mais-conectados"
+            >
+              {(
+                [
+                  { val: "popis", label: "Por POPIs" },
+                  { val: "ligacoes", label: "Por ligações" },
+                ] as const
+              ).map((opt) => {
+                const active = criterioMaisConectados === opt.val;
                 return (
-                  <div
-                    key={item.id}
-                    className="w-full px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2"
+                  <button
+                    key={opt.val}
+                    type="button"
+                    data-testid={`btn-criterio-${opt.val}`}
+                    onClick={() =>
+                      setFilters((prev) => ({
+                        ...prev,
+                        criterioMaisConectados: opt.val as CriterioMaisConectados,
+                      }))
+                    }
+                    className={`py-1.5 text-[11px] font-bold rounded-lg transition cursor-pointer ${
+                      active
+                        ? "bg-white text-blue-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onFocusNode(item.id)}
-                      data-testid={`grafo-mais-conectado-${item.id}`}
-                      title={`${item.name} · ${item.grau} ligações neste recorte`}
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <span className="text-[10px] font-black text-slate-400 tabular-nums w-4 shrink-0">
-                        {index + 1}
-                      </span>
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                      <span className="text-xs font-semibold text-slate-700 truncate" title={item.name}>
-                        {item.name}
-                      </span>
-                    </button>
-                    <span className="text-[10px] text-slate-500 font-bold tabular-nums shrink-0">
-                      {item.grau}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid={`btn-ocultar-ranking-${item.id}`}
-                      title="Ocultar do grafo"
-                      onClick={() => onHideNode(item.id)}
-                      className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition cursor-pointer shrink-0"
-                    >
-                      <EyeOff className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                    {opt.label}
+                  </button>
                 );
               })}
             </div>
+            <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={incluirProcedimentosNoRanking}
+                onChange={(e) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    incluirProcedimentosNoRanking: e.target.checked,
+                  }))
+                }
+                data-testid="chk-incluir-procedimentos-ranking"
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Incluir procedimentos</span>
+            </label>
+            {maisConectados.length > 0 ? (
+              <div className="border border-slate-200 rounded-xl bg-slate-50/70 divide-y divide-slate-100 overflow-hidden">
+                {maisConectados.map((item, index) => {
+                  const meta = ENTITY_TYPE_META[item.entity_type];
+                  const destaque =
+                    criterioMaisConectados === "popis"
+                      ? rotuloPopisDoItem(item.popis)
+                      : String(item.grau);
+                  return (
+                    <div
+                      key={item.id}
+                      className="w-full px-3 py-2 hover:bg-blue-50/70 transition flex items-center justify-between gap-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onFocusNode(item.id)}
+                        data-testid={`grafo-mais-conectado-${item.id}`}
+                        title={textoDoItemMaisConectado(item, criterioMaisConectados)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="text-[10px] font-black text-slate-400 tabular-nums w-4 shrink-0">
+                          {index + 1}
+                        </span>
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <span className="text-xs font-semibold text-slate-700 truncate" title={item.name}>
+                          {item.name}
+                        </span>
+                      </button>
+                      <span
+                        className="text-[10px] text-slate-700 font-bold tabular-nums shrink-0"
+                        data-testid={`grafo-mais-conectado-valor-${item.id}`}
+                      >
+                        {destaque}
+                      </span>
+                      {criterioMaisConectados === "popis" && (
+                        <span
+                          className="text-[10px] text-slate-400 font-medium tabular-nums shrink-0"
+                          title={`${item.grau} ligações neste recorte`}
+                        >
+                          {item.grau}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`btn-ocultar-ranking-${item.id}`}
+                        title="Ocultar do grafo"
+                        onClick={() => onHideNode(item.id)}
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition cursor-pointer shrink-0"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                Nenhuma entidade entra neste critério no recorte visível.
+              </p>
+            )}
           </div>
         )}
 

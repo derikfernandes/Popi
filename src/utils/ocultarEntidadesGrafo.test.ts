@@ -6,7 +6,12 @@ import {
   projectFilteredGraph,
   restaurarEntidadeDoGrafo,
 } from "./knowledgeGraph.ts";
-import { grausNoRecorteVisivel, idsDosHubsDoRecorte, rankingMaisConectados } from "./knowledgeGraphVisual.ts";
+import {
+  grausNoRecorteVisivel,
+  idsDosHubsAlinhadosAoCriterio,
+  idsDosHubsDoRecorte,
+  rankingMaisConectados,
+} from "./knowledgeGraphVisual.ts";
 
 const agora = "2026-03-01T10:00:00.000Z";
 const semSelecao = { nodeId: null, edgeId: null };
@@ -86,6 +91,8 @@ const grafo = montar(
 
 check("o filtro padrão começa sem entidades ocultas", () => {
   assert.equal(createDefaultGraphFilterState().hiddenNodeIds.size, 0);
+  assert.equal(createDefaultGraphFilterState().criterioMaisConectados, "popis");
+  assert.equal(createDefaultGraphFilterState().incluirProcedimentosNoRanking, false);
 });
 
 check("ocultar e restaurar copiam o conjunto sem mutar o anterior", () => {
@@ -129,10 +136,19 @@ check("o grau visível, os hubs e o ranking recalculam depois de ocultar", () =>
   assert.equal(graus.get("folha"), 0);
   assert.equal(graus.has("cgm"), false);
   assert.equal(idsDosHubsDoRecorte(graus).has("cgm"), false);
-  const ranking = rankingMaisConectados(recorte.nodes, recorte.edges);
+  const ranking = rankingMaisConectados(recorte.nodes, recorte.edges, {
+    criterio: "ligacoes",
+    incluirProcedimentos: true,
+  });
   assert.equal(ranking[0]?.id === "cgm", false);
   assert.ok(ranking.every((item) => item.id !== "cgm"));
   assert.ok(ranking.some((item) => item.id === "sei" && item.grau === 1));
+  const rankingPadrao = rankingMaisConectados(recorte.nodes, recorte.edges);
+  assert.ok(rankingPadrao.every((item) => item.entity_type !== "procedimento"));
+  assert.equal(
+    idsDosHubsAlinhadosAoCriterio(recorte.nodes, recorte.edges).has("pop"),
+    false
+  );
 });
 
 check("mostrar todas devolve o recorte completo", () => {

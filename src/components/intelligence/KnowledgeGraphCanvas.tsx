@@ -32,24 +32,30 @@ import {
 import {
   ENTITY_TYPE_META,
   RELATION_TYPE_META,
+  type CriterioMaisConectados,
   type GraphEdge,
   type GraphNode,
   type IntelligenceMetrics,
   type ProjectedSubgraph,
 } from "../../types/intelligence";
 import {
+  CRITERIO_MAIS_CONECTADOS_PADRAO,
   FATOR_ZOOM_ROTULO_COMUM_2D,
   deveMostrarRotuloGrafo,
   getNodeRadius,
   grauVisivelDoNo,
   grausNoRecorteVisivel,
   hexWithAlpha,
-  idsDosHubsDoRecorte,
+  idsDosHubsAlinhadosAoCriterio,
+  metricasDoRecorteVisivel,
   navegadorTemWebGL,
   noOuVizinhoEstaSelecionado,
   posicionarRotulosSemSobrepor,
   rotuloCurto,
   rotuloDeHub,
+  textoDoItemMaisConectado,
+  tipoEntidadeLabel,
+  valorDoSeloDeHub,
   type PedidoRotulo,
   type RotuloPosicionado,
 } from "../../utils/knowledgeGraphVisual";
@@ -80,6 +86,8 @@ interface KnowledgeGraphCanvasProps {
   leftCollapsed: boolean;
   headerCollapsed?: boolean;
   hiddenCount?: number;
+  criterioMaisConectados?: CriterioMaisConectados;
+  incluirProcedimentosNoRanking?: boolean;
   isFullscreen: boolean;
   isAnalyzing: boolean;
   onExpandLeftPanel: () => void;
@@ -181,6 +189,8 @@ function KnowledgeGraphCanvas({
   leftCollapsed,
   headerCollapsed = false,
   hiddenCount = 0,
+  criterioMaisConectados = CRITERIO_MAIS_CONECTADOS_PADRAO,
+  incluirProcedimentosNoRanking = false,
   isFullscreen,
   isAnalyzing,
   onExpandLeftPanel,
@@ -273,7 +283,40 @@ function KnowledgeGraphCanvas({
     () => grausNoRecorteVisivel(subgraph.nodes, subgraph.edges),
     [subgraph.nodes, subgraph.edges]
   );
-  const idsDosHubs = useMemo(() => idsDosHubsDoRecorte(grausVisiveis), [grausVisiveis]);
+  const metricasDoRecorte = useMemo(
+    () => metricasDoRecorteVisivel(subgraph.nodes, subgraph.edges),
+    [subgraph.nodes, subgraph.edges]
+  );
+  const idsDosHubs = useMemo(
+    () =>
+      idsDosHubsAlinhadosAoCriterio(subgraph.nodes, subgraph.edges, {
+        criterio: criterioMaisConectados,
+        incluirProcedimentos: incluirProcedimentosNoRanking,
+      }),
+    [subgraph.nodes, subgraph.edges, criterioMaisConectados, incluirProcedimentosNoRanking]
+  );
+
+  const rotuloDoNo = useCallback(
+    (node: NodeObject<CanvasNode>) => {
+      const metricas = metricasDoRecorte.get(node.id);
+      const texto = textoDoItemMaisConectado(
+        {
+          name: node.name,
+          entity_type: node.entity_type,
+          grau: metricas?.grau ?? grauVisivelDoNo(node, grausVisiveis),
+          popis: metricas?.popis ?? 0,
+          entidadesCompartilhadas: metricas?.entidadesCompartilhadas ?? 0,
+        },
+        criterioMaisConectados
+      );
+      const hub = idsDosHubs.has(node.id) ? " · hub" : "";
+      return `<div style="padding:4px 6px;font:600 12px Inter,ui-sans-serif,system-ui,sans-serif;color:#0f172a">
+        <div>${texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}${hub}</div>
+        <div style="font-weight:500;color:#475569;margin-top:2px">${tipoEntidadeLabel(node.entity_type)}</div>
+      </div>`;
+    },
+    [metricasDoRecorte, grausVisiveis, criterioMaisConectados, idsDosHubs]
+  );
 
   // Configura forças estilo Obsidian quando o grafo monta ou muda densidade
   useEffect(() => {
@@ -617,8 +660,9 @@ function KnowledgeGraphCanvas({
         ctx.stroke();
       }
 
-      if (ehHub && grau > 0) {
-        const texto = String(grau);
+      const seloHub = valorDoSeloDeHub(metricasDoRecorte.get(node.id), criterioMaisConectados);
+      if (ehHub && seloHub > 0) {
+        const texto = String(seloHub);
         const badgeR = Math.max(5.4, 6.2 / Math.max(0.75, Math.sqrt(globalScale)));
         const bx = x + r * 0.72;
         const by = y - r * 0.72;
@@ -703,6 +747,8 @@ function KnowledgeGraphCanvas({
       subgraph.edges,
       grausVisiveis,
       idsDosHubs,
+      metricasDoRecorte,
+      criterioMaisConectados,
       zoomAproximado2D,
     ]
   );
@@ -998,6 +1044,8 @@ function KnowledgeGraphCanvas({
                 onSelectNode={onSelectNode}
                 onSelectEdge={onSelectEdge}
                 onClearSelection={onClearSelection}
+                criterioMaisConectados={criterioMaisConectados}
+                incluirProcedimentosNoRanking={incluirProcedimentosNoRanking}
                 focusRequestNodeId={focusRequestNodeId}
                 onFocusHandled={onFocusHandled}
               />
@@ -1020,6 +1068,7 @@ function KnowledgeGraphCanvas({
           onEngineTick={handleEngineTick}
           onRenderFramePre={drawBackgroundGrid}
           nodeCanvasObject={paintNode}
+          nodeLabel={rotuloDoNo}
           nodePointerAreaPaint={paintNodePointerArea}
           linkColor={getLinkColor}
           linkWidth={getLinkWidth}

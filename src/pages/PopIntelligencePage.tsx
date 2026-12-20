@@ -340,6 +340,8 @@ function PopIntelligenceWorkspace() {
             leftCollapsed={leftCollapsed}
             headerCollapsed={headerCollapsed}
             hiddenCount={filters.hiddenNodeIds?.size || 0}
+            criterioMaisConectados={filters.criterioMaisConectados}
+            incluirProcedimentosNoRanking={filters.incluirProcedimentosNoRanking}
             isFullscreen={isFullscreen}
             isAnalyzing={progress.running}
             onExpandLeftPanel={() => setLeftCollapsed(false)}
