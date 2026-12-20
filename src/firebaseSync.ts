@@ -22,7 +22,11 @@ import {
   anexarBumpNoBatch,
   bumpVersoesOrganizacao,
   executarEscritaComBump,
+  invalidarVersoesMemoria,
+  lerVersoesOrganizacao,
 } from './firebaseMeta';
+import { gravarPromptsVersaoLocal } from './utils/promptsCache';
+import { versaoNaoConfiavel } from './utils/versoesCacheEstado';
 import { limparVersoesNaoConfiaveis } from './utils/versoesCacheEstado';
 
 const PROMPT_METADATA_KEYS = new Set(['updated_at', 'updated_by']);
@@ -635,17 +639,54 @@ export async function setUserGlobalRole(
 // --- GLOBAL PROMPTS (admin define; todos os usuários consomem) ---
 export async function saveGlobalPromptsToFirestore(
   prompts: Record<string, string>,
-  updatedBy?: string
+  updatedBy?: string,
+  organizacaoId?: string | null
 ): Promise<void> {
   const path = 'settings/prompts';
+  const payload = {
+    ...prompts,
+    updated_at: new Date().toISOString(),
+    ...(updatedBy ? { updated_by: updatedBy } : {}),
+  };
   try {
-    await setDoc(doc(db, 'settings', 'prompts'), {
-      ...prompts,
-      updated_at: new Date().toISOString(),
-      ...(updatedBy ? { updated_by: updatedBy } : {}),
+    const gravar = async (comBump: boolean) => {
+      if (!comBump || !organizacaoId) {
+        await setDoc(doc(db, 'settings', 'prompts'), payload);
+        return;
+      }
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'settings', 'prompts'), payload);
+      anexarBumpNoBatch(lote, organizacaoId, ['prompts_versao']);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: organizacaoId,
+      campos: ['prompts_versao'],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
     });
-    // Prompts são globais: a versão fica no próprio documento (`updated_at`).
-    // O cache local compara esse carimbo; não há `_meta` por organização aqui.
+    // Prompts são globais. As outras organizações também precisam ver a versão nova.
+    if (organizacaoId) {
+      try {
+        const orgs = await loadAllOrganizacoesFromFirestore();
+        for (const org of orgs) {
+          if (org.id !== organizacaoId) {
+            await bumpVersoesOrganizacao(org.id, ['prompts_versao']);
+          }
+        }
+      } catch (err) {
+        console.warn('Prompts: não foi possível subir prompts_versao nas outras organizações.', err);
+      }
+      if (!versaoNaoConfiavel(organizacaoId, 'prompts_versao')) {
+        invalidarVersoesMemoria(organizacaoId);
+        const leitura = await lerVersoesOrganizacao(organizacaoId);
+        if (leitura.status === 'ok') {
+          gravarPromptsVersaoLocal(organizacaoId, leitura.versoes.prompts_versao);
+        }
+      } else {
+        gravarPromptsVersaoLocal(organizacaoId, null);
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

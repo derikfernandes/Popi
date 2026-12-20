@@ -23,7 +23,10 @@ import type { LeituraVersoes, VersoesOrganizacao } from "./orgMetaVersoes.ts";
 import { versoesZeradas } from "./orgMetaVersoes.ts";
 import type { RegistroCache } from "./idbCache.ts";
 import type { UserProfile } from "../types.ts";
-import { promptsCacheConfere } from "./promptsCache.ts";
+import {
+  podeUsarCacheLocalDePrompts,
+  resolverPromptsComCache,
+} from "./promptsCache.ts";
 import {
   limparEstadoVersoesParaTeste,
   marcarVersoesNaoConfiaveis,
@@ -312,9 +315,79 @@ async function main() {
   assert.equal(leituras, 1);
   limparEstadoVersoesParaTeste();
 
-  assert.equal(promptsCacheConfere("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"), true);
-  assert.equal(promptsCacheConfere("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"), false);
-  assert.equal(promptsCacheConfere(null, "2026-01-01T00:00:00.000Z"), false);
+  const versoesPrompts = (promptsVersao: number): LeituraVersoes => ({
+    status: "ok",
+    versoes: { ...versoesZeradas(), prompts_versao: promptsVersao },
+  });
+  assert.equal(
+    podeUsarCacheLocalDePrompts({
+      temCacheLocal: true,
+      versaoLocal: 2,
+      leitura: versoesPrompts(2),
+      versaoSuja: false,
+    }),
+    true
+  );
+  assert.equal(
+    podeUsarCacheLocalDePrompts({
+      temCacheLocal: true,
+      versaoLocal: 2,
+      leitura: versoesPrompts(3),
+      versaoSuja: false,
+    }),
+    false
+  );
+
+  let leuPrompts = 0;
+  const hitPrompts = await resolverPromptsComCache({
+    orgId: "org-prefeitura-sjc",
+    cacheLocal: { geracao: "local" },
+    versaoLocal: 2,
+    versaoSuja: false,
+    lerVersoes: async () => versoesPrompts(2),
+    lerPrompts: async () => {
+      leuPrompts += 1;
+      return { geracao: "nuvem" };
+    },
+  });
+  assert.equal(hitPrompts.origem, "cache");
+  assert.equal(hitPrompts.leuDocumentoPrompts, false);
+  assert.equal(leuPrompts, 0);
+  assert.deepEqual(hitPrompts.prompts, { geracao: "local" });
+
+  leuPrompts = 0;
+  const missPrompts = await resolverPromptsComCache({
+    orgId: "org-prefeitura-sjc",
+    cacheLocal: { geracao: "local" },
+    versaoLocal: 2,
+    versaoSuja: false,
+    lerVersoes: async () => versoesPrompts(3),
+    lerPrompts: async () => {
+      leuPrompts += 1;
+      return { geracao: "nuvem" };
+    },
+  });
+  assert.equal(missPrompts.leuDocumentoPrompts, true);
+  assert.equal(leuPrompts, 1);
+  assert.deepEqual(missPrompts.prompts, { geracao: "nuvem" });
+
+  for (const status of ["ausente", "negado"] as const) {
+    leuPrompts = 0;
+    const fallback = await resolverPromptsComCache({
+      orgId: "org-prefeitura-sjc",
+      cacheLocal: { geracao: "local" },
+      versaoLocal: 2,
+      versaoSuja: false,
+      lerVersoes: async () => ({ status }),
+      lerPrompts: async () => {
+        leuPrompts += 1;
+        return { geracao: "nuvem" };
+      },
+    });
+    assert.equal(fallback.origem, "firestore-sem-versao");
+    assert.equal(fallback.leuDocumentoPrompts, true);
+    assert.equal(leuPrompts, 1);
+  }
 
   const catalogoFonte = readFileSync(resolve(process.cwd(), "src/contexts/CatalogoContext.tsx"), "utf8");
   assert.equal(catalogoFonte.includes("if (!solicitado || !organizacaoId) return;"), true);
@@ -324,7 +397,15 @@ async function main() {
   assert.equal(intelFonte.includes("if (!ativo) return;\n    solicitarCatalogo();"), true);
   const promptsFonte = readFileSync(resolve(process.cwd(), "src/contexts/PopiDataContext.tsx"), "utf8");
   assert.equal(promptsFonte.includes("PROMPTS_TTL_MS"), false);
-  assert.equal(promptsFonte.includes("promptsCacheConfere"), true);
+  assert.equal(promptsFonte.includes("resolverPromptsComCache"), true);
+  assert.equal(promptsFonte.includes("loadGlobalPromptsDocFromFirestore"), true);
+  const hydrateIdx = promptsFonte.indexOf("const hydratePromptsFromCloud");
+  const hydrateTrecho = promptsFonte.slice(hydrateIdx, hydrateIdx + 2500);
+  assert.equal(hydrateTrecho.indexOf("resolverPromptsComCache") < hydrateTrecho.indexOf("loadGlobalPromptsDocFromFirestore"), true);
+  const syncPrompts = readFileSync(resolve(process.cwd(), "src/firebaseSync.ts"), "utf8");
+  const saveIdx = syncPrompts.indexOf("export async function saveGlobalPromptsToFirestore");
+  const saveTrecho = syncPrompts.slice(saveIdx, saveIdx + 1800);
+  assert.equal(saveTrecho.includes("prompts_versao"), true);
 
   // Não há exclusão de secretaria no app; criar e editar passam por saveSecretariaToFirestore.
   const syncFonte = readFileSync(resolve(process.cwd(), "src/firebaseSync.ts"), "utf8");
