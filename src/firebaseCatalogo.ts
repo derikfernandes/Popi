@@ -4,7 +4,6 @@ import {
   getDocs,
   query,
   runTransaction,
-  updateDoc,
   where,
   writeBatch,
 } from "firebase/firestore";
@@ -12,7 +11,6 @@ import { db } from "./firebase";
 import { KNOWLEDGE_ENTITY_TYPES, type PopiIntelligenceDoc } from "./types/intelligence";
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo, ValidacaoEntidade } from "./types/catalogo";
 import type { MembroOrganizacao, UserProfile } from "./types";
-import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 import { normalizeEntityStem } from "./utils/entityNormalization";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
 import { sincronizarRelacoesDoPopi, type ResultadoGravacaoRelacoes } from "./firebaseRelacoes";
@@ -52,6 +50,14 @@ import {
   type ContextoCatalogoIA,
   type FluxoCatalogo,
 } from "./utils/catalogoContexto";
+import {
+  anexarBumpNaTransacao,
+  anexarBumpNoBatch,
+  bumpVersoesOrganizacao,
+  executarEscritaComBump,
+} from "./firebaseMeta";
+import { lerColecaoComCache } from "./utils/leituraCacheada";
+import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 
 const SECRETARIAS_POR_CONSULTA = 10;
 const GRAVACOES_EM_PARALELO = 4;
@@ -130,17 +136,34 @@ export async function atualizarValidacaoDeEntidades(
 ): Promise<{ validacao: ValidacaoEntidade; atualizado_em: string }> {
   const agoraIso = new Date().toISOString();
   const validacao = montarValidacao(acao, quem, agoraIso, observacao);
+  const fatias: AlvoCatalogo[][] = [];
   for (let i = 0; i < alvos.length; i += DOCUMENTOS_POR_LOTE) {
+    fatias.push(alvos.slice(i, i + DOCUMENTOS_POR_LOTE));
+  }
+  const gravarFatia = async (fatia: AlvoCatalogo[], comBump: boolean) => {
     const lote = writeBatch(db);
-    for (const alvo of alvos.slice(i, i + DOCUMENTOS_POR_LOTE)) {
+    for (const alvo of fatia) {
       lote.update(doc(db, caminhoCatalogo(organizacaoId, alvo.tipo), alvo.id), {
         validacao,
         atualizado_em: agoraIso,
         atualizado_por: quem.uid,
       });
     }
+    if (comBump) anexarBumpNoBatch(lote, organizacaoId, ["catalogo_versao"]);
     await lote.commit();
+  };
+  if (fatias.length === 1) {
+    await executarEscritaComBump({
+      orgId: organizacaoId,
+      campos: ["catalogo_versao"],
+      comBump: () => gravarFatia(fatias[0], true),
+      semBump: () => gravarFatia(fatias[0], false),
+    });
+  } else {
+    for (const fatia of fatias) await gravarFatia(fatia, false);
+    if (fatias.length > 0) await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
   }
+  invalidarCacheCatalogo();
   return { validacao, atualizado_em: agoraIso };
 }
 
@@ -153,9 +176,19 @@ export async function salvarDefinicaoDaEntidade(
 ): Promise<Record<string, unknown>> {
   const campos = planejarEdicaoDefinicao(entidade, novaDefinicao, validarJunto, quem, new Date().toISOString());
   const ref = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
-  const lote = writeBatch(db);
-  lote.update(ref, stripUndefinedDeep(campos));
-  await lote.commit();
+  const gravar = async (comBump: boolean) => {
+    const lote = writeBatch(db);
+    lote.update(ref, stripUndefinedDeep(campos));
+    if (comBump) anexarBumpNoBatch(lote, organizacaoId, ["catalogo_versao"]);
+    await lote.commit();
+  };
+  await executarEscritaComBump({
+    orgId: organizacaoId,
+    campos: ["catalogo_versao"],
+    comBump: () => gravar(true),
+    semBump: () => gravar(false),
+  });
+  invalidarCacheCatalogo();
   return campos;
 }
 
@@ -170,17 +203,26 @@ export async function reclassificarEntidade(
   if (plano.ok === false) throw new Error(plano.motivo);
   const refAntiga = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
   const refNova = doc(db, caminhoCatalogo(organizacaoId, plano.novoTipo), plano.nova.id);
-  await runTransaction(db, async (tx) => {
-    const [snapAntiga, snapNova] = await Promise.all([tx.get(refAntiga), tx.get(refNova)]);
-    if (!snapAntiga.exists() || (snapAntiga.data() as EntidadeCatalogo).status_registro !== "ativo") {
-      throw new Error("Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo.");
-    }
-    if (snapNova.exists()) {
-      throw new Error("Já existe uma entidade com este nome no tipo escolhido. Valide ou mescle por lá.");
-    }
-    tx.set(refNova, stripUndefinedDeep(plano.nova));
-    tx.update(refAntiga, stripUndefinedDeep(plano.camposDaAntiga));
+  const gravar = (comBump: boolean) =>
+    runTransaction(db, async (tx) => {
+      const [snapAntiga, snapNova] = await Promise.all([tx.get(refAntiga), tx.get(refNova)]);
+      if (!snapAntiga.exists() || (snapAntiga.data() as EntidadeCatalogo).status_registro !== "ativo") {
+        throw new Error("Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo.");
+      }
+      if (snapNova.exists()) {
+        throw new Error("Já existe uma entidade com este nome no tipo escolhido. Valide ou mescle por lá.");
+      }
+      tx.set(refNova, stripUndefinedDeep(plano.nova));
+      tx.update(refAntiga, stripUndefinedDeep(plano.camposDaAntiga));
+      if (comBump) anexarBumpNaTransacao(tx, organizacaoId, ["catalogo_versao"]);
+    });
+  await executarEscritaComBump({
+    orgId: organizacaoId,
+    campos: ["catalogo_versao"],
+    comBump: () => gravar(true),
+    semBump: () => gravar(false),
   });
+  invalidarCacheCatalogo();
 }
 
 export type ResultadoRenomear =
@@ -238,24 +280,32 @@ export async function renomearEntidade(
   const ref = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
   const idNovo = idEntidadeCatalogo(entidade.tipo, nome, entidade.secretaria_ids[0] || "");
   const refDoEndereco = idNovo !== entidade.id ? doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), idNovo) : null;
-  return runTransaction(db, async (tx): Promise<ResultadoRenomear> => {
-    const [snap, snapEndereco] = await Promise.all([tx.get(ref), refDoEndereco ? tx.get(refDoEndereco) : Promise.resolve(null)]);
-    if (!snap.exists()) return { ok: false, motivo: "Esta entidade não existe mais. Atualize a lista." };
-    const atual = snap.data() as EntidadeCatalogo;
-    if (atual.status_registro !== "ativo" || atual.nome !== entidade.nome) {
-      return { ok: false, motivo: "Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo." };
-    }
-    if (snapEndereco?.exists()) {
-      return { ok: false, motivo: `Já existe um registro de "${(snapEndereco.data() as EntidadeCatalogo).nome}" com esse nome. Se for a mesma coisa, funda as duas.` };
-    }
-    const plano = planejarRenomeacao(atual, nome, quem, agoraIso);
-    if (plano.ok === false) return plano;
-    tx.update(ref, stripUndefinedDeep(plano.campos));
-    return { ok: true, campos: plano.campos, voltaAValidar: plano.voltaAValidar };
-  }).then((resultado) => {
-    if (resultado.ok) invalidarCacheCatalogo();
-    return resultado;
+  const gravar = (comBump: boolean) =>
+    runTransaction(db, async (tx): Promise<ResultadoRenomear> => {
+      const [snap, snapEndereco] = await Promise.all([tx.get(ref), refDoEndereco ? tx.get(refDoEndereco) : Promise.resolve(null)]);
+      if (!snap.exists()) return { ok: false, motivo: "Esta entidade não existe mais. Atualize a lista." };
+      const atual = snap.data() as EntidadeCatalogo;
+      if (atual.status_registro !== "ativo" || atual.nome !== entidade.nome) {
+        return { ok: false, motivo: "Esta entidade mudou enquanto você olhava. Atualize a lista e tente de novo." };
+      }
+      if (snapEndereco?.exists()) {
+        return { ok: false, motivo: `Já existe um registro de "${(snapEndereco.data() as EntidadeCatalogo).nome}" com esse nome. Se for a mesma coisa, funda as duas.` };
+      }
+      const plano = planejarRenomeacao(atual, nome, quem, agoraIso);
+      if (plano.ok === false) return plano;
+      tx.update(ref, stripUndefinedDeep(plano.campos));
+      if (comBump) anexarBumpNaTransacao(tx, organizacaoId, ["catalogo_versao"]);
+      return { ok: true, campos: plano.campos, voltaAValidar: plano.voltaAValidar };
+    });
+  const resultado = await executarEscritaComBump({
+    orgId: organizacaoId,
+    campos: ["catalogo_versao"],
+    comBump: () => gravar(true),
+    semBump: () => gravar(false),
+    gravou: (r) => r.ok,
   });
+  if (resultado.ok) invalidarCacheCatalogo();
+  return resultado;
 }
 
 /** Só admin: volta ao nome de antes, tira o sinônimo que a renomeação acrescentou e (quando possível) devolve a validação. */
@@ -278,17 +328,25 @@ export async function desfazerRenomeacaoDaEntidade(
   }
 
   const ref = doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id);
-  return runTransaction(db, async (tx): Promise<ResultadoDesfazerRenomeacao> => {
-    const snap = await tx.get(ref);
-    if (!snap.exists()) return { ok: false, motivo: "Esta entidade não existe mais. Atualize a lista." };
-    const plano = planejarDesfazerRenomeacao(snap.data() as EntidadeCatalogo, quem, agoraIso);
-    if (plano.ok === false) return plano;
-    tx.update(ref, stripUndefinedDeep(plano.campos));
-    return { ok: true, campos: plano.campos, nomeRestaurado: plano.nomeRestaurado, validacao: plano.validacao, quemValidou: plano.quemValidou };
-  }).then((resultado) => {
-    if (resultado.ok) invalidarCacheCatalogo();
-    return resultado;
+  const gravar = (comBump: boolean) =>
+    runTransaction(db, async (tx): Promise<ResultadoDesfazerRenomeacao> => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return { ok: false, motivo: "Esta entidade não existe mais. Atualize a lista." };
+      const plano = planejarDesfazerRenomeacao(snap.data() as EntidadeCatalogo, quem, agoraIso);
+      if (plano.ok === false) return plano;
+      tx.update(ref, stripUndefinedDeep(plano.campos));
+      if (comBump) anexarBumpNaTransacao(tx, organizacaoId, ["catalogo_versao"]);
+      return { ok: true, campos: plano.campos, nomeRestaurado: plano.nomeRestaurado, validacao: plano.validacao, quemValidou: plano.quemValidou };
+    });
+  const resultado = await executarEscritaComBump({
+    orgId: organizacaoId,
+    campos: ["catalogo_versao"],
+    comBump: () => gravar(true),
+    semBump: () => gravar(false),
+    gravou: (r) => r.ok,
   });
+  if (resultado.ok) invalidarCacheCatalogo();
+  return resultado;
 }
 
 /**
@@ -483,6 +541,10 @@ async function sincronizarAgora(
 
   await Promise.all(Array.from({ length: Math.min(GRAVACOES_EM_PARALELO, entradas.length) }, trabalhador));
   resultado.relacoes = await sincronizarRelacoesDoPopi(intel, organizacaoId, uid);
+  if (resultado.criadas + resultado.atualizadas > 0) {
+    invalidarCacheCatalogo();
+    await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+  }
   return resultado;
 }
 
@@ -496,7 +558,7 @@ export interface ResultadoCarregamentoCatalogo {
  * Lê o catálogo visível para a pessoa. Risco, controle e dado são lidos por secretaria
  * (as regras só liberam a consulta com o filtro); os demais tipos vêm inteiros.
  */
-export async function carregarCatalogoDaOrganizacao(
+async function carregarCatalogoDireto(
   organizacaoId: string,
   perfil: UserProfile | null,
   membro: MembroOrganizacao | null
@@ -534,6 +596,32 @@ export async function carregarCatalogoDaOrganizacao(
   return { catalogo: agruparCatalogoPorTipo([...unicas.values()]), tiposComFalha };
 }
 
+/**
+ * Lê o catálogo visível para a pessoa. Risco, controle e dado são lidos por secretaria
+ * (as regras só liberam a consulta com o filtro); os demais tipos vêm inteiros.
+ * Reusa IndexedDB quando `_meta/versoes` bate; snapshot gzip só para admin.
+ */
+export async function carregarCatalogoDaOrganizacao(
+  organizacaoId: string,
+  perfil: UserProfile | null,
+  membro: MembroOrganizacao | null
+): Promise<ResultadoCarregamentoCatalogo> {
+  const uid = perfil?.uid || "";
+  if (!uid) return carregarCatalogoDireto(organizacaoId, perfil, membro);
+
+  const resultado = await lerColecaoComCache<ResultadoCarregamentoCatalogo>({
+    orgId: organizacaoId,
+    acesso: { uid, perfil, membro },
+    tipo: "catalogo",
+    campoVersao: "catalogo_versao",
+    snapshot: "snapshot_catalogo",
+    snapshotSomenteAdmin: true,
+    carregarFirestore: () => carregarCatalogoDireto(organizacaoId, perfil, membro),
+    cacheavel: (dados) => dados.tiposComFalha.length === 0,
+  });
+  return resultado.dados;
+}
+
 /** "São diferentes": a pessoa conferiu e as duas entidades não são a mesma coisa; o aviso some. */
 export async function descartarPossivelDuplicata(
   organizacaoId: string,
@@ -541,6 +629,18 @@ export async function descartarPossivelDuplicata(
   uid: string
 ): Promise<{ possivel_duplicata_de: null; atualizado_em: string }> {
   const campos = { possivel_duplicata_de: null, atualizado_em: new Date().toISOString(), atualizado_por: uid };
-  await updateDoc(doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id), campos);
+  const gravar = async (comBump: boolean) => {
+    const lote = writeBatch(db);
+    lote.update(doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id), campos);
+    if (comBump) anexarBumpNoBatch(lote, organizacaoId, ["catalogo_versao"]);
+    await lote.commit();
+  };
+  await executarEscritaComBump({
+    orgId: organizacaoId,
+    campos: ["catalogo_versao"],
+    comBump: () => gravar(true),
+    semBump: () => gravar(false),
+  });
+  invalidarCacheCatalogo();
   return { possivel_duplicata_de: null, atualizado_em: campos.atualizado_em };
 }

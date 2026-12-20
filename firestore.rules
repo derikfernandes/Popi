@@ -526,6 +526,89 @@ service cloud.firestore {
       return isGlobalAdmin() || (isMember(orgId) && member(orgId).role == 'admin');
     }
 
+    function docMetaSnapshot(docId) {
+      return docId == 'snapshot_catalogo'
+        || docId == 'snapshot_relacoes'
+        || docId.matches('^snapshot_catalogo_[0-9]+$')
+        || docId.matches('^snapshot_relacoes_[0-9]+$');
+    }
+
+    function versaoCampo(data, campo) {
+      return data.keys().hasAny([campo]) && data[campo] is int ? data[campo] : 0;
+    }
+
+    function versoesSoCamposPermitidos(data) {
+      return data.keys().hasOnly([
+        'catalogo_versao', 'relacoes_versao', 'intelligence_versao',
+        'secretarias_versao', 'popis_versao', 'prompts_versao', 'atualizado_em'
+      ]);
+    }
+
+    function versoesIniciaisValidas(data) {
+      return versoesSoCamposPermitidos(data)
+        && versaoCampo(data, 'catalogo_versao') <= 1
+        && versaoCampo(data, 'relacoes_versao') <= 1
+        && versaoCampo(data, 'intelligence_versao') <= 1
+        && versaoCampo(data, 'secretarias_versao') <= 1
+        && versaoCampo(data, 'popis_versao') <= 1
+        && versaoCampo(data, 'prompts_versao') <= 1
+        && (
+          versaoCampo(data, 'catalogo_versao')
+          + versaoCampo(data, 'relacoes_versao')
+          + versaoCampo(data, 'intelligence_versao')
+          + versaoCampo(data, 'secretarias_versao')
+          + versaoCampo(data, 'popis_versao')
+          + versaoCampo(data, 'prompts_versao')
+        ) >= 1;
+    }
+
+    function campoSobeNoMaximoUm(antes, depois, campo) {
+      let a = versaoCampo(antes, campo);
+      let d = versaoCampo(depois, campo);
+      return d == a || d == a + 1;
+    }
+
+    function versoesSobemUm(antes, depois) {
+      return versoesSoCamposPermitidos(depois)
+        && campoSobeNoMaximoUm(antes, depois, 'catalogo_versao')
+        && campoSobeNoMaximoUm(antes, depois, 'relacoes_versao')
+        && campoSobeNoMaximoUm(antes, depois, 'intelligence_versao')
+        && campoSobeNoMaximoUm(antes, depois, 'secretarias_versao')
+        && campoSobeNoMaximoUm(antes, depois, 'popis_versao')
+        && campoSobeNoMaximoUm(antes, depois, 'prompts_versao')
+        && (
+          versaoCampo(depois, 'catalogo_versao')
+          + versaoCampo(depois, 'relacoes_versao')
+          + versaoCampo(depois, 'intelligence_versao')
+          + versaoCampo(depois, 'secretarias_versao')
+          + versaoCampo(depois, 'popis_versao')
+          + versaoCampo(depois, 'prompts_versao')
+        ) > (
+          versaoCampo(antes, 'catalogo_versao')
+          + versaoCampo(antes, 'relacoes_versao')
+          + versaoCampo(antes, 'intelligence_versao')
+          + versaoCampo(antes, 'secretarias_versao')
+          + versaoCampo(antes, 'popis_versao')
+          + versaoCampo(antes, 'prompts_versao')
+        );
+    }
+
+    function snapshotBemFormado(data, orgId) {
+      return data.organizacao_id == orgId
+        && data.versao is int
+        && data.versao >= 0
+        && data.chunks is int
+        && data.chunks >= 1
+        && data.chunks <= 40
+        && data.encoding in ['gzip-bytes', 'gzip-base64']
+        && data.atualizado_em is string
+        && (
+          !data.keys().hasAny(['payload'])
+          || (data.payload is bytes && data.payload.size() <= 900000)
+          || (data.payload is string && data.payload.size() <= 950000)
+        );
+    }
+
     function canAccessSecretariaIn(orgId, secId) {
       return isOrgAdmin(orgId)
         || (isMember(orgId) && secId in member(orgId).secretaria_ids);
@@ -747,6 +830,33 @@ service cloud.firestore {
         allow delete: if isOrgAdmin(orgId);
       }
 
+      // Cache de leitura: versões e snapshots gzip. Isolado pelo caminho da organização.
+      match /_meta/{docId} {
+        allow get: if isValidId(docId)
+          && hasOrgAccess(orgId)
+          && (
+            docId == 'versoes'
+            || (isOrgAdmin(orgId) && docMetaSnapshot(docId))
+          );
+        allow list: if false;
+
+        allow create: if isValidId(docId)
+          && hasOrgAccess(orgId)
+          && (
+            (docId == 'versoes' && versoesIniciaisValidas(request.resource.data))
+            || (isOrgAdmin(orgId) && docMetaSnapshot(docId) && snapshotBemFormado(request.resource.data, orgId))
+          );
+
+        allow update: if isValidId(docId)
+          && hasOrgAccess(orgId)
+          && (
+            (docId == 'versoes' && versoesSobemUm(resource.data, request.resource.data))
+            || (isOrgAdmin(orgId) && docMetaSnapshot(docId) && snapshotBemFormado(request.resource.data, orgId))
+          );
+
+        allow delete: if isOrgAdmin(orgId) && docMetaSnapshot(docId);
+      }
+
       // Relações entre entidades do catálogo (uma coleção por organização).
       match /relacao/{relId} {
         allow get: if isValidId(relId)
@@ -776,15 +886,15 @@ service cloud.firestore {
       // Catálogo de entidades: uma coleção por tipo (procedimento, sistema, setor...).
       match /{tipo}/{entId} {
         // Documento ainda inexistente: membro pode consultar (a análise precisa saber se já existe).
-        allow get: if tipoCatalogoValido(tipo)
+        allow get: if tipo != '_meta' && tipoCatalogoValido(tipo)
           && isValidId(entId)
           && (resource == null
               ? hasOrgAccess(orgId)
               : podeLerEntidade(orgId, tipo, resource.data));
-        allow list: if tipoCatalogoValido(tipo)
+        allow list: if tipo != '_meta' && tipoCatalogoValido(tipo)
           && podeListarEntidade(orgId, tipo, resource.data);
 
-        allow create: if tipoCatalogoValido(tipo)
+        allow create: if tipo != '_meta' && tipoCatalogoValido(tipo)
           && isValidId(entId)
           && hasOrgAccess(orgId)
           && isValidEntidadeCatalogo(request.resource.data, orgId, tipo, entId)
@@ -794,14 +904,14 @@ service cloud.firestore {
           && (tipo == 'procedimento' || request.resource.data.validacao.status == 'pendente')
           && canAccessAllSecretariasIn(orgId, request.resource.data.secretaria_ids);
 
-        allow update: if tipoCatalogoValido(tipo)
+        allow update: if tipo != '_meta' && tipoCatalogoValido(tipo)
           && isValidId(entId)
           && isValidEntidadeCatalogo(request.resource.data, orgId, tipo, entId)
           && (request.resource.data.validacao == resource.data.validacao
               || validacaoEntidadeBemFormada(request.resource.data.validacao))
           && podeAtualizarEntidade(orgId, tipo, entId);
 
-        allow delete: if tipoCatalogoValido(tipo) && isOrgAdmin(orgId);
+        allow delete: if tipo != '_meta' && tipoCatalogoValido(tipo) && isOrgAdmin(orgId);
       }
     }
 

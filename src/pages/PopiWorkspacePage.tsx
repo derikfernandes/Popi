@@ -4,7 +4,6 @@ import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
 import { canApprovePopi } from "../permissions";
 import PopiWorkspace from "../components/PopiWorkspace";
-import { CatalogoProvider } from "../contexts/CatalogoContext";
 import PageLoading from "../components/PageLoading";
 import type { POPIInput } from "../types";
 
@@ -95,7 +94,6 @@ export default function PopiWorkspacePage() {
 
   return (
     <div className="max-w-7xl mx-auto">
-      <CatalogoProvider>
         <PopiWorkspace
           popi={popi}
           inputs={inputs[popiId] ?? EMPTY_INPUT}
@@ -112,7 +110,6 @@ export default function PopiWorkspacePage() {
           onSuggestClassification={handleSuggestClassification}
           onSaveClassification={handleSaveClassification}
         />
-      </CatalogoProvider>
     </div>
   );
 }

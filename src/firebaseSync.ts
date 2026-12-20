@@ -18,6 +18,16 @@ import {
 import { handleFirestoreError, OperationType } from './firebaseErrors';
 import { DEFAULT_PROMPTS } from './constants/defaultPrompts';
 import { listPopisForOrg, listSecretariasForOrg, type OrgQueryOptions } from './orgQueries';
+import {
+  anexarBumpNoBatch,
+  bumpVersoesOrganizacao,
+  executarEscritaComBump,
+  invalidarVersoesMemoria,
+  lerVersoesOrganizacao,
+} from './firebaseMeta';
+import { gravarPromptsVersaoLocal } from './utils/promptsCache';
+import { versaoNaoConfiavel } from './utils/versoesCacheEstado';
+import { limparVersoesNaoConfiaveis } from './utils/versoesCacheEstado';
 
 const PROMPT_METADATA_KEYS = new Set(['updated_at', 'updated_by']);
 
@@ -165,7 +175,18 @@ export async function updateUltimaOrganizacaoId(
 export async function saveSecretariaToFirestore(sec: Secretaria): Promise<void> {
   const path = `secretarias/${sec.id}`;
   try {
-    await setDoc(doc(db, 'secretarias', sec.id), sec);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'secretarias', sec.id), sec);
+      if (comBump) anexarBumpNoBatch(lote, sec.organizacao_id, ['secretarias_versao']);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: sec.organizacao_id,
+      campos: ['secretarias_versao'],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -193,7 +214,18 @@ export async function loadSecretariasFromFirestore(
 export async function savePOPIToFirestore(popi: POPI): Promise<void> {
   const path = `popis/${popi.id}`;
   try {
-    await setDoc(doc(db, 'popis', popi.id), popi);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'popis', popi.id), popi);
+      if (comBump) anexarBumpNoBatch(lote, popi.organizacao_id, ['popis_versao', 'intelligence_versao']);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: popi.organizacao_id,
+      campos: ['popis_versao', 'intelligence_versao'],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -267,7 +299,31 @@ export async function movePopiToOrganizacao(params: {
   };
 
   try {
-    await setDoc(doc(db, 'popis', popiId), updated);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'popis', popiId), updated);
+      if (comBump) {
+        anexarBumpNoBatch(lote, existing.organizacao_id, ['popis_versao', 'intelligence_versao']);
+        if (targetOrganizacaoId !== existing.organizacao_id) {
+          anexarBumpNoBatch(lote, targetOrganizacaoId, ['popis_versao', 'intelligence_versao']);
+        }
+      }
+      await lote.commit();
+    };
+    // Duas organizações no mesmo batch: se o bump de uma falhar, o fallback grava só o POPI.
+    try {
+      await gravar(true);
+      limparVersoesNaoConfiaveis(existing.organizacao_id, ['popis_versao', 'intelligence_versao']);
+      limparVersoesNaoConfiaveis(targetOrganizacaoId, ['popis_versao', 'intelligence_versao']);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code !== 'permission-denied') throw err;
+      await gravar(false);
+      await bumpVersoesOrganizacao(existing.organizacao_id, ['popis_versao', 'intelligence_versao']);
+      if (targetOrganizacaoId !== existing.organizacao_id) {
+        await bumpVersoesOrganizacao(targetOrganizacaoId, ['popis_versao', 'intelligence_versao']);
+      }
+    }
 
     const intelRef = doc(db, 'popi_intelligence', popiId);
     const intelSnap = await getDoc(intelRef);
@@ -288,16 +344,37 @@ export async function movePopiToOrganizacao(params: {
 export async function deletePOPIFromFirestore(popiId: string): Promise<void> {
   const path = `popis/${popiId}`;
   try {
+    const master = await getDoc(doc(db, 'popis', popiId));
+    const orgId = master.exists()
+      ? ((master.data() as POPI).organizacao_id || null)
+      : null;
     // Remove nested data first — otherwise o console ainda mostra o ID (documento órfão).
     for (const sub of POPI_SUBCOLLECTIONS) {
       await deleteSubcollection(popiId, sub);
     }
-    await deleteDoc(doc(db, 'popis', popiId));
-    // Limpa eventual extração do POP Intelligence associada a este POPI (best-effort)
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.delete(doc(db, 'popis', popiId));
+      lote.delete(doc(db, 'popi_intelligence', popiId));
+      if (comBump) anexarBumpNoBatch(lote, orgId, ['popis_versao', 'intelligence_versao']);
+      await lote.commit();
+    };
     try {
-      await deleteDoc(doc(db, 'popi_intelligence', popiId));
+      await executarEscritaComBump({
+        orgId,
+        campos: ['popis_versao', 'intelligence_versao'],
+        comBump: () => gravar(true),
+        semBump: () => gravar(false),
+      });
     } catch {
-      // Ignora caso a coleção ainda não exista ou não haja extração
+      // A extração pode não existir ou a coleção ainda não estar liberada: apaga o POPI e sobe a versão depois.
+      await deleteDoc(doc(db, 'popis', popiId));
+      try {
+        await deleteDoc(doc(db, 'popi_intelligence', popiId));
+      } catch {
+        // Ignora caso a coleção ainda não exista ou não haja extração
+      }
+      await bumpVersoesOrganizacao(orgId, ['popis_versao', 'intelligence_versao']);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -562,39 +639,84 @@ export async function setUserGlobalRole(
 // --- GLOBAL PROMPTS (admin define; todos os usuários consomem) ---
 export async function saveGlobalPromptsToFirestore(
   prompts: Record<string, string>,
-  updatedBy?: string
+  updatedBy?: string,
+  organizacaoId?: string | null
 ): Promise<void> {
   const path = 'settings/prompts';
+  const payload = {
+    ...prompts,
+    updated_at: new Date().toISOString(),
+    ...(updatedBy ? { updated_by: updatedBy } : {}),
+  };
   try {
-    await setDoc(doc(db, 'settings', 'prompts'), {
-      ...prompts,
-      updated_at: new Date().toISOString(),
-      ...(updatedBy ? { updated_by: updatedBy } : {}),
+    const gravar = async (comBump: boolean) => {
+      if (!comBump || !organizacaoId) {
+        await setDoc(doc(db, 'settings', 'prompts'), payload);
+        return;
+      }
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'settings', 'prompts'), payload);
+      anexarBumpNoBatch(lote, organizacaoId, ['prompts_versao']);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: organizacaoId,
+      campos: ['prompts_versao'],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
     });
+    // Só a organização ativa sobe prompts_versao. As outras não são lidas nem gravadas:
+    // na próxima carga elas leem settings/prompts, porque a versão delas não mudou.
+    if (organizacaoId) {
+      if (!versaoNaoConfiavel(organizacaoId, 'prompts_versao')) {
+        invalidarVersoesMemoria(organizacaoId);
+        const leitura = await lerVersoesOrganizacao(organizacaoId);
+        if (leitura.status === 'ok') {
+          gravarPromptsVersaoLocal(organizacaoId, leitura.versoes.prompts_versao);
+        }
+      } else {
+        gravarPromptsVersaoLocal(organizacaoId, null);
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function loadGlobalPromptsFromFirestore(): Promise<Record<string, string> | null> {
+export interface PromptsGlobaisDoc {
+  prompts: Record<string, string>;
+  updated_at: string | null;
+}
+
+export async function loadGlobalPromptsDocFromFirestore(): Promise<PromptsGlobaisDoc | null> {
   const path = 'settings/prompts';
   try {
     const docSnap = await getDoc(doc(db, 'settings', 'prompts'));
     if (!docSnap.exists()) return null;
 
+    const data = docSnap.data();
     const prompts: Record<string, string> = {};
-    for (const [key, value] of Object.entries(docSnap.data())) {
+    for (const [key, value] of Object.entries(data)) {
       if (!PROMPT_METADATA_KEYS.has(key) && typeof value === 'string') {
         prompts[key] = value;
       }
     }
-    return Object.keys(prompts).length > 0 ? prompts : null;
+    if (Object.keys(prompts).length === 0) return null;
+    return {
+      prompts,
+      updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     // Propaga para o caller não confundir falha de rede com "documento vazio"
     // (senão admin pode re-semear defaults e apagar prompts válidos).
     throw error;
   }
+}
+
+export async function loadGlobalPromptsFromFirestore(): Promise<Record<string, string> | null> {
+  const docPrompts = await loadGlobalPromptsDocFromFirestore();
+  return docPrompts?.prompts ?? null;
 }
 
 /** Legado: prompts por usuário (migração única para settings/prompts). */

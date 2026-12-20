@@ -1,6 +1,8 @@
 import React from "react";
 import { Routes, Route, Navigate } from "./router";
 import { PopiDataProvider } from "./contexts/PopiDataContext";
+import { CatalogoProvider } from "./contexts/CatalogoContext";
+import { PopIntelligenceProvider } from "./contexts/PopIntelligenceContext";
 import AuthGate from "./components/auth/AuthGate";
 import AdminRoute from "./components/auth/AdminRoute";
 import AppLayout from "./layouts/AppLayout";
@@ -29,6 +31,8 @@ function LazyPage({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <PopiDataProvider>
+      <CatalogoProvider>
+      <PopIntelligenceProvider>
       <AuthGate>
         <Routes>
           <Route element={<AppLayout />}>
@@ -143,6 +147,8 @@ export default function App() {
           </Route>
         </Routes>
       </AuthGate>
+      </PopIntelligenceProvider>
+      </CatalogoProvider>
     </PopiDataProvider>
   );
 }

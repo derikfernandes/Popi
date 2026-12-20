@@ -40,7 +40,7 @@ import {
   savePOPIVersionToFirestore,
   loadPOPIVersionsFromFirestore,
   saveGlobalPromptsToFirestore,
-  loadGlobalPromptsFromFirestore,
+  loadGlobalPromptsDocFromFirestore,
   loadLegacyUserPromptsFromFirestore,
   buildDefaultPromptsMap,
   ensureUserProfile,
@@ -70,6 +70,13 @@ import {
   type QaPopiResponse,
 } from "../services/popiApi";
 import { cacheGet, cacheSet, cacheInvalidate, dedupeAsync } from "../utils/cache";
+import { lerColecaoComCache } from "../utils/leituraCacheada";
+import {
+  gravarPromptsUpdatedAtLocal,
+  resolverPromptsComCache,
+} from "../utils/promptsCache";
+import { idbLimparTudo } from "../utils/idbCache";
+import { invalidarVersoesMemoria } from "../firebaseMeta";
 import {
   orgScopedKey,
   secretariasMemoryCacheKey,
@@ -86,8 +93,10 @@ import {
 const SECRETARIAS_CACHE_KEY = secretariasMemoryCacheKey();
 const PROMPTS_CACHE_KEY = "global-prompts";
 const SECRETARIAS_TTL_MS = 5 * 60 * 1000;
-const PROMPTS_TTL_MS = 10 * 60 * 1000;
-const ORPHAN_PURGE_SESSION_KEY = "popi_orphan_purged";
+/** Prompts não expiram por tempo: o `updated_at` do documento decide se o cache local vale. */
+const PROMPTS_MEMORIA_MS = 24 * 60 * 60 * 1000;
+const ORPHAN_PURGE_KEY = "popi_orphan_purged_at";
+const ORPHAN_PURGE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const EMPTY_POPI_INPUT: POPIInput = {
   role_or_position: "",
@@ -210,8 +219,8 @@ interface PopiDataContextValue {
   /** Carrega prompts globais sob demanda (form/workspace/admin). */
   ensurePromptsLoaded: () => Promise<void>;
   promptsReady: boolean;
-  /** Limpeza de órfãos (admin), no máximo uma vez por sessão. */
-  runOrphanPurgeOnce: () => Promise<void>;
+  /** Limpeza de órfãos (admin), no máximo uma vez por semana, ou sob demanda. */
+  runOrphanPurgeOnce: (opts?: { force?: boolean }) => Promise<void>;
 }
 
 const PopiDataContext = createContext<PopiDataContextValue | null>(null);
@@ -266,6 +275,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
   const loadedDetailsRef = useRef(new Set<string>());
   const promptsLoadGenRef = useRef(0);
   const promptsReadyRef = useRef(false);
+  const promptsOrgRef = useRef<string | null>(null);
   const promptsHydrateInflightRef = useRef<Promise<void> | null>(null);
   const orgLoadGenRef = useRef(0);
   const currentUserRef = useRef(currentUser);
@@ -282,13 +292,14 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
   const isAdmin =
     isGlobalAdmin(userProfile) || isOrgAdmin(membroAtivo);
 
-  const persistPromptsLocally = useCallback((prompts: Record<string, string>) => {
-    cacheSet(PROMPTS_CACHE_KEY, prompts, PROMPTS_TTL_MS);
+  const persistPromptsLocally = useCallback((prompts: Record<string, string>, updatedAt?: string | null) => {
+    cacheSet(PROMPTS_CACHE_KEY, prompts, PROMPTS_MEMORIA_MS);
     try {
       localStorage.setItem("popi_custom_prompts", JSON.stringify(prompts));
     } catch {
       // quota / private mode
     }
+    if (updatedAt !== undefined) gravarPromptsUpdatedAtLocal(updatedAt);
   }, []);
 
   const readLocalPromptsFallback = useCallback((): Record<string, string> => {
@@ -307,38 +318,58 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
 
   /** Fonte da verdade = Firestore. Nunca bloqueia a UI em writes. */
   const hydratePromptsFromCloud = useCallback(
-    async (user: User, profile: UserProfile, loadGen: number) => {
+    async (user: User, profile: UserProfile, loadGen: number, orgIdPedido?: string | null) => {
+      const orgId =
+        orgIdPedido ||
+        organizacaoAtivaRef.current?.id ||
+        profile.ultima_organizacao_id ||
+        null;
       if (
         promptsHydrateInflightRef.current &&
         loadGen === promptsLoadGenRef.current
       ) {
         await promptsHydrateInflightRef.current;
-        return;
+        if (promptsOrgRef.current === orgId && promptsReadyRef.current) return;
       }
 
       const run = (async () => {
         try {
-          const cloudPrompts = await Promise.race([
-            loadGlobalPromptsFromFirestore(),
-            new Promise<null>((_, reject) =>
-              setTimeout(
-                () => reject(new Error("Timeout ao carregar prompts")),
-                15000
-              )
-            ),
-          ]);
+          const resolvido = await resolverPromptsComCache({
+            lerPrompts: () =>
+              Promise.race([
+                loadGlobalPromptsDocFromFirestore(),
+                new Promise<null>((_, reject) =>
+                  setTimeout(
+                    () => reject(new Error("Timeout ao carregar prompts")),
+                    15000
+                  )
+                ),
+              ]),
+          });
           if (loadGen !== promptsLoadGenRef.current) return;
 
-          if (cloudPrompts) {
-            const merged = mergeDefaultPrompts(cloudPrompts);
+          if (resolvido.origem === "cache" && resolvido.prompts) {
+            const merged = mergeDefaultPrompts(resolvido.prompts.prompts);
             setCustomPrompts(merged);
             customPromptsRef.current = merged;
             persistPromptsLocally(merged);
+            promptsOrgRef.current = orgId;
+            return;
+          }
+
+          const cloudDoc = resolvido.prompts;
+          if (cloudDoc) {
+            const cloudPrompts = cloudDoc.prompts;
+            const merged = mergeDefaultPrompts(cloudPrompts);
+            setCustomPrompts(merged);
+            customPromptsRef.current = merged;
+            persistPromptsLocally(merged, cloudDoc.updated_at);
+            promptsOrgRef.current = orgId;
             if (
               profile.role === "admin" &&
               Object.keys(merged).length !== Object.keys(cloudPrompts).length
             ) {
-              void saveGlobalPromptsToFirestore(merged, user.uid).catch((err) =>
+              void saveGlobalPromptsToFirestore(merged, user.uid, orgId).catch((err) =>
                 console.error(err)
               );
             }
@@ -359,7 +390,8 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
             setCustomPrompts(toSeed);
             customPromptsRef.current = toSeed;
             persistPromptsLocally(toSeed);
-            void saveGlobalPromptsToFirestore(toSeed, user.uid).catch((err) =>
+            promptsOrgRef.current = orgId;
+            void saveGlobalPromptsToFirestore(toSeed, user.uid, orgId).catch((err) =>
               console.error(err)
             );
           } else {
@@ -367,6 +399,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
             setCustomPrompts(defaults);
             customPromptsRef.current = defaults;
             persistPromptsLocally(defaults);
+            promptsOrgRef.current = orgId;
           }
         } catch (err) {
           if (loadGen !== promptsLoadGenRef.current) return;
@@ -424,10 +457,20 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       }
 
       const includeLegacy = shouldIncludeLegacyDocs(profile, org.id);
-      const cloudSecs = await dedupeAsync(
-        `load-secretarias:${org.id}:${includeLegacy ? "legacy" : "org"}`,
-        () => loadSecretariasFromFirestore(org.id, { includeLegacy })
-      );
+      const acesso = { uid: profile.uid, perfil: profile, membro };
+      const cloudSecs = (
+        await lerColecaoComCache<Secretaria[]>({
+          orgId: org.id,
+          acesso,
+          tipo: "secretarias",
+          campoVersao: "secretarias_versao",
+          carregarFirestore: () =>
+            dedupeAsync(
+              `load-secretarias:${org.id}:${includeLegacy ? "legacy" : "org"}`,
+              () => loadSecretariasFromFirestore(org.id, { includeLegacy })
+            ),
+        })
+      ).dados;
       if (loadGen !== orgLoadGenRef.current) return;
       if (cloudSecs.length > 0) {
         setSecretarias(
@@ -443,10 +486,19 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const popiScope = asOrgAdmin
         ? ("all" as const)
         : membro?.secretaria_ids || [];
-      const cloudPopis = await dedupeAsync(
-        `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}:${includeLegacy ? "legacy" : "org"}`,
-        () => loadPOPIsFromFirestore(popiScope, org.id, { includeLegacy })
-      );
+      const cloudPopis = (
+        await lerColecaoComCache<POPI[]>({
+          orgId: org.id,
+          acesso,
+          tipo: "popis",
+          campoVersao: "popis_versao",
+          carregarFirestore: () =>
+            dedupeAsync(
+              `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}:${includeLegacy ? "legacy" : "org"}`,
+              () => loadPOPIsFromFirestore(popiScope, org.id, { includeLegacy })
+            ),
+        })
+      ).dados;
       if (loadGen !== orgLoadGenRef.current) return;
       if (cloudPopis.length > 0) {
         setPopis(
@@ -533,6 +585,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const loadGen = orgLoadGenRef.current;
       setSyncingCloud(true);
       clearWorkspaceState();
+      invalidarVersoesMemoria();
 
       try {
         // Só troca para uma organização que o usuário pode ver (vínculo ou admin global).
@@ -547,6 +600,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        await hydratePromptsFromCloudRef.current(user, profile, promptsLoadGenRef.current, orgId);
         const membro =
           memberships.find((m) => m.organizacao_id === orgId) || null;
         setOrganizacaoAtiva(org);
@@ -618,7 +672,12 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           if (cancelled || loadGen !== promptsLoadGenRef.current) return;
           setUserProfile(profile);
 
-          void hydratePromptsFromCloudRef.current(user, profile, loadGen);
+          void hydratePromptsFromCloudRef.current(
+            user,
+            profile,
+            loadGen,
+            profile.ultima_organizacao_id || null
+          );
 
           if (!profile.active) {
             setCloudSynced(false);
@@ -639,6 +698,12 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
             return;
           }
 
+          await hydratePromptsFromCloudRef.current(
+            user,
+            profile,
+            loadGen,
+            resolved.org.id
+          );
           await loadOrgScopedData(
             profile,
             resolved.org,
@@ -692,6 +757,8 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         cacheInvalidate(PROMPTS_CACHE_KEY);
         clearOrgScopedLocalStorage(undefined);
         clearWorkspaceState();
+        invalidarVersoesMemoria();
+        void idbLimparTudo();
       }
     });
 
@@ -1488,13 +1555,16 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
     await hydratePromptsFromCloud(user, profile, promptsLoadGenRef.current);
   }, [hydratePromptsFromCloud]);
 
-  const runOrphanPurgeOnce = useCallback(async () => {
+  const runOrphanPurgeOnce = useCallback(async (opts?: { force?: boolean }) => {
     if (!isGlobalAdmin(userProfile)) return;
-    if (sessionStorage.getItem(ORPHAN_PURGE_SESSION_KEY) === "1") return;
+    if (!opts?.force) {
+      const last = Number(localStorage.getItem(ORPHAN_PURGE_KEY) || 0);
+      if (last && Date.now() - last < ORPHAN_PURGE_INTERVAL_MS) return;
+    }
 
     await dedupeAsync("purge-orphan-popis", async () => {
       await purgeOrphanPopiTreesFromFirestore();
-      sessionStorage.setItem(ORPHAN_PURGE_SESSION_KEY, "1");
+      localStorage.setItem(ORPHAN_PURGE_KEY, String(Date.now()));
     });
   }, [userProfile]);
 
@@ -1547,9 +1617,11 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const user = currentUserRef.current;
       const profile = userProfileRef.current;
       if (user && isGlobalAdmin(profile)) {
-        void saveGlobalPromptsToFirestore(next, user.uid).catch((err) =>
-          console.error(err)
-        );
+        void saveGlobalPromptsToFirestore(
+          next,
+          user.uid,
+          organizacaoAtivaRef.current?.id || null
+        ).catch((err) => console.error(err));
       }
     },
     [persistPromptsLocally]

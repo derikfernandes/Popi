@@ -9,7 +9,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { usePopiData } from "./PopiDataContext";
-import { useCatalogo } from "./CatalogoContext";
+import { useCatalogoEstado } from "./CatalogoContext";
 import {
   loadPOPIDocumentFromFirestore,
   loadPOPIInputFromFirestore,
@@ -153,6 +153,8 @@ interface PopIntelligenceContextValue {
   recarregarRelacoes: () => Promise<void>;
   /** Relações do catálogo que a pessoa pode ver (as mesmas do grafo). */
   relacoes: RelacaoCatalogo[];
+  /** Liga a carga da base de inteligência (a página chama na primeira visita). */
+  ativar: () => void;
 }
 
 const PopIntelligenceContext = createContext<PopIntelligenceContextValue | null>(null);
@@ -174,14 +176,27 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
   const uid = userProfile?.uid || currentUser?.uid;
   const orgId = organizacaoAtiva?.id || null;
+  const [ativo, setAtivo] = useState(false);
+  const ativar = useCallback(() => setAtivo(true), []);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [extractions, setExtractions] = useState<Record<string, PopiIntelligenceDoc>>(
     () => readLocalIntelligenceCache(uid, orgId).extractions
   );
   const [relacoes, setRelacoes] = useState<RelacaoCatalogo[]>([]);
-  const { catalogo, recarregar: recarregarCatalogo, carregando: carregandoCatalogo, tiposComFalha: tiposCatalogoComFalha, ehAdmin: ehAdminCatalogo } =
-    useCatalogo();
+  const {
+    catalogo,
+    recarregar: recarregarCatalogo,
+    carregando: carregandoCatalogo,
+    tiposComFalha: tiposCatalogoComFalha,
+    ehAdmin: ehAdminCatalogo,
+    solicitarCatalogo,
+  } = useCatalogoEstado();
+
+  useEffect(() => {
+    if (!ativo) return;
+    solicitarCatalogo();
+  }, [ativo, solicitarCatalogo]);
   const sincronizacoesPendentesRef = useRef<Promise<unknown>[]>([]);
   const [crossRelations, setCrossRelations] = useState<KgCrossRelationDoc[]>(
     () => readLocalIntelligenceCache(uid, orgId).crossRelations
@@ -279,6 +294,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   // Hidrata base de conhecimento da organização ativa
   useEffect(() => {
     let cancelled = false;
+    if (!ativo) {
+      setLoading(false);
+      return;
+    }
     void ensurePromptsLoaded();
 
     if (!userProfile || !orgId) {
@@ -314,7 +333,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userProfile, visiblePopiIdsKey, ensurePromptsLoaded, orgId, membroAtivo]);
+  }, [ativo, userProfile, visiblePopiIdsKey, ensurePromptsLoaded, orgId, membroAtivo]);
 
   const recarregarRelacoes = useCallback(async () => {
     if (!userProfile || !orgId) return;
@@ -327,8 +346,9 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   }, [userProfile, orgId, membroAtivo]);
 
   useEffect(() => {
+    if (!ativo) return;
     void recarregarRelacoes();
-  }, [recarregarRelacoes]);
+  }, [ativo, recarregarRelacoes]);
 
   // Mantém cache local sincronizado por UID + organização
   useEffect(() => {
@@ -1055,7 +1075,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
           diagnostics: fresh,
           organizacaoId: orgId,
         });
-        await deleteDiagnosticsFromFirestore(staleIds);
+        await deleteDiagnosticsFromFirestore(staleIds, orgId);
 
         const droppedTotal = Object.values(result.dropped || {}).reduce((a, b) => a + b, 0);
         const notes: string[] = [];
@@ -1240,7 +1260,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         delete next[targetId];
         return next;
       });
-      await deleteValidationFromFirestore(targetId);
+      await deleteValidationFromFirestore(targetId, orgId);
     },
     [graph, orgId, userProfile, catalogo]
   );
@@ -1284,6 +1304,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       clearValidation,
       recarregarRelacoes,
       relacoes,
+      ativar,
     }),
     [
       loading,
@@ -1322,6 +1343,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       clearValidation,
       recarregarRelacoes,
       relacoes,
+      ativar,
     ]
   );
 

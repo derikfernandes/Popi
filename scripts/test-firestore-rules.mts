@@ -20,6 +20,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   query,
   runTransaction,
   setDoc,
@@ -2270,6 +2271,85 @@ async function main() {
     const desfazer = planejarDesfazerRenomeacao((await lerEnt("setor", "ren6")) as never, quem("cat-u1"), now);
     if (desfazer.ok === false) throw new Error(desfazer.motivo);
     await assertFails(updateDoc(doc(catDb("cat-u1"), caminho("org-cat", "setor", "ren6")), desfazer.campos as never));
+  });
+
+  console.log("\n== _meta — versões e snapshots ==");
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "organizacoes/org-prefeitura-sjc"), org("org-prefeitura-sjc", "admin-global"));
+    await setDoc(doc(db, "organizacoes/org-emplog-mxjng87z"), org("org-emplog-mxjng87z", "admin-global"));
+    await setDoc(
+      doc(db, "organizacoes/org-prefeitura-sjc/membros/user-a"),
+      membro("user-a", "org-prefeitura-sjc", "usuario", ["sec-a"])
+    );
+    await setDoc(
+      doc(db, "organizacoes/org-emplog-mxjng87z/membros/user-b"),
+      membro("user-b", "org-emplog-mxjng87z", "usuario", ["sec-b"])
+    );
+    await setDoc(
+      doc(db, "organizacoes/org-prefeitura-sjc/membros/admin-org-a"),
+      membro("admin-org-a", "org-prefeitura-sjc", "admin")
+    );
+  });
+
+  await check("META1 membro lê versoes da própria org e não da outra", async () => {
+    const dbA = env.authenticatedContext("user-a").firestore();
+    await assertSucceeds(
+      setDoc(doc(dbA, "organizacoes/org-prefeitura-sjc/_meta/versoes"), {
+        catalogo_versao: increment(1),
+        atualizado_em: now,
+      }, { merge: true })
+    );
+    await assertSucceeds(getDoc(doc(dbA, "organizacoes/org-prefeitura-sjc/_meta/versoes")));
+    await assertFails(getDoc(doc(dbA, "organizacoes/org-emplog-mxjng87z/_meta/versoes")));
+  });
+
+  await check("META2 membro da empresa não lê nem grava versoes da Prefeitura", async () => {
+    const dbB = env.authenticatedContext("user-b").firestore();
+    await assertFails(getDoc(doc(dbB, "organizacoes/org-prefeitura-sjc/_meta/versoes")));
+    await assertFails(
+      setDoc(doc(dbB, "organizacoes/org-prefeitura-sjc/_meta/versoes"), {
+        catalogo_versao: increment(1),
+        atualizado_em: now,
+      }, { merge: true })
+    );
+  });
+
+  await check("META3 membro comum não lê snapshot completo; admin da org lê e grava", async () => {
+    const userDb = env.authenticatedContext("user-a").firestore();
+    const adminDb = env.authenticatedContext("admin-org-a").firestore();
+    const snap = {
+      organizacao_id: "org-prefeitura-sjc",
+      tipo: "snapshot_catalogo",
+      versao: 1,
+      chunks: 1,
+      encoding: "gzip-base64",
+      atualizado_em: now,
+      payload: "H4sIAAAAAAAAAPvPBgBH3Y/5AgAAAA==",
+    };
+    await assertFails(setDoc(doc(userDb, "organizacoes/org-prefeitura-sjc/_meta/snapshot_catalogo"), snap));
+    await assertSucceeds(setDoc(doc(adminDb, "organizacoes/org-prefeitura-sjc/_meta/snapshot_catalogo"), snap));
+    await assertSucceeds(getDoc(doc(adminDb, "organizacoes/org-prefeitura-sjc/_meta/snapshot_catalogo")));
+    await assertFails(getDoc(doc(userDb, "organizacoes/org-prefeitura-sjc/_meta/snapshot_catalogo")));
+    const dbB = env.authenticatedContext("user-b").firestore();
+    await assertFails(getDoc(doc(dbB, "organizacoes/org-prefeitura-sjc/_meta/snapshot_catalogo")));
+  });
+
+  await check("META4 versão só sobe de um em um; salto arbitrário é recusado", async () => {
+    const dbA = env.authenticatedContext("user-a").firestore();
+    await assertFails(
+      setDoc(doc(dbA, "organizacoes/org-prefeitura-sjc/_meta/versoes"), {
+        catalogo_versao: 99,
+        atualizado_em: now,
+      }, { merge: true })
+    );
+    await assertSucceeds(
+      setDoc(doc(dbA, "organizacoes/org-prefeitura-sjc/_meta/versoes"), {
+        relacoes_versao: increment(1),
+        atualizado_em: now,
+      }, { merge: true })
+    );
   });
 
   await env.cleanup();

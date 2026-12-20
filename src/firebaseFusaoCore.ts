@@ -4,10 +4,16 @@ import {
   getDoc,
   getDocs,
   query,
+  increment,
   runTransaction,
   where,
   type Firestore,
+  type Transaction,
 } from "firebase/firestore";
+import {
+  limparVersoesNaoConfiaveis,
+  marcarVersoesNaoConfiaveis,
+} from "./utils/versoesCacheEstado";
 import type { EntidadeCatalogo } from "./types/catalogo";
 import type { RelacaoCatalogo } from "./types/relacao";
 import type { MembroOrganizacao, UserProfile } from "./types";
@@ -106,6 +112,41 @@ function colecaoDeRelacoes(bd: Firestore, organizacaoId: string) {
 
 function ehAdmin(acesso: AcessoDaFusao): boolean {
   return isGlobalAdmin(acesso.perfil) || isOrgAdmin(acesso.membro);
+}
+
+const CAMPOS_BUMP_FUSAO = ["catalogo_versao", "relacoes_versao"] as const;
+
+function ehPermissaoFusao(err: unknown): boolean {
+  const code = err && typeof err === "object" ? (err as { code?: string }).code : undefined;
+  return code === "permission-denied";
+}
+
+function anexarBumpFusao(tx: Transaction, bd: Firestore, orgId: string): void {
+  tx.set(
+    doc(bd, "organizacoes", orgId, "_meta", "versoes"),
+    {
+      catalogo_versao: increment(1),
+      relacoes_versao: increment(1),
+      atualizado_em: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+}
+
+async function comBumpOuSem<T extends { ok: boolean }>(
+  orgId: string,
+  executar: (comBump: boolean) => Promise<T>
+): Promise<T> {
+  try {
+    const resultado = await executar(true);
+    if (resultado.ok) limparVersoesNaoConfiaveis(orgId, [...CAMPOS_BUMP_FUSAO]);
+    return resultado;
+  } catch (err) {
+    if (err instanceof ErroDeFusao || !ehPermissaoFusao(err)) throw err;
+    const resultado = await executar(false);
+    if (resultado.ok) marcarVersoesNaoConfiaveis(orgId, [...CAMPOS_BUMP_FUSAO]);
+    return resultado;
+  }
 }
 
 function traduzirErro(err: unknown): string {
@@ -240,39 +281,42 @@ export async function fundirEntidadesNoBanco(bd: Firestore, pedido: PedidoDeFusa
     const idsDasRelacoes = [...new Set([...leitura.relacoesDoDuplicado, ...leitura.candidatas].map((r) => r.id))];
     const colecaoRel = colecaoDeRelacoes(bd, pedido.organizacaoId);
 
-    return await runTransaction(bd, async (tx): Promise<ResultadoFusao> => {
-      const [snapFica, snapDuplicado] = await Promise.all([tx.get(refFica), tx.get(refDuplicado)]);
-      const snapsRel = await Promise.all(idsDasRelacoes.map((id) => tx.get(doc(colecaoRel, id))));
-      if (!snapFica.exists() || !snapDuplicado.exists()) throw new ErroDeFusao(MENSAGEM_CONFLITO);
-      const fica = snapFica.data() as EntidadeCatalogo;
-      const duplicado = snapDuplicado.data() as EntidadeCatalogo;
-      const permissao = podeFundirEntidades(pedido.perfil, pedido.membro, fica, duplicado);
-      if (permissao.ok === false) throw new ErroDeFusao(permissao.motivo);
+    return await comBumpOuSem(pedido.organizacaoId, (comBump) =>
+      runTransaction(bd, async (tx): Promise<ResultadoFusao> => {
+        const [snapFica, snapDuplicado] = await Promise.all([tx.get(refFica), tx.get(refDuplicado)]);
+        const snapsRel = await Promise.all(idsDasRelacoes.map((id) => tx.get(doc(colecaoRel, id))));
+        if (!snapFica.exists() || !snapDuplicado.exists()) throw new ErroDeFusao(MENSAGEM_CONFLITO);
+        const fica = snapFica.data() as EntidadeCatalogo;
+        const duplicado = snapDuplicado.data() as EntidadeCatalogo;
+        const permissao = podeFundirEntidades(pedido.perfil, pedido.membro, fica, duplicado);
+        if (permissao.ok === false) throw new ErroDeFusao(permissao.motivo);
 
-      const frescas = snapsRel.filter((s) => s.exists()).map((s) => s.data() as RelacaoCatalogo);
-      const plano = planejarFusao({
-        fica,
-        duplicado,
-        relacoesDoDuplicado: frescas.filter((r) => relacaoCitaEntidade(r, duplicado)),
-        existentes: frescas,
-        quem: pedido.quem,
-        agoraIso: new Date().toISOString(),
-        definicao: pedido.definicao,
-      });
-      if (plano.ok === false) throw new ErroDeFusao(plano.motivo);
+        const frescas = snapsRel.filter((s) => s.exists()).map((s) => s.data() as RelacaoCatalogo);
+        const plano = planejarFusao({
+          fica,
+          duplicado,
+          relacoesDoDuplicado: frescas.filter((r) => relacaoCitaEntidade(r, duplicado)),
+          existentes: frescas,
+          quem: pedido.quem,
+          agoraIso: new Date().toISOString(),
+          definicao: pedido.definicao,
+        });
+        if (plano.ok === false) throw new ErroDeFusao(plano.motivo);
 
-      tx.update(refFica, limpar(plano.camposDoQueFica));
-      tx.update(refDuplicado, limpar(plano.camposDoDuplicado));
-      for (const escrita of plano.relacoes) tx.update(doc(colecaoRel, escrita.id), limpar(escrita.campos));
+        tx.update(refFica, limpar(plano.camposDoQueFica));
+        tx.update(refDuplicado, limpar(plano.camposDoDuplicado));
+        for (const escrita of plano.relacoes) tx.update(doc(colecaoRel, escrita.id), limpar(escrita.campos));
+        if (comBump) anexarBumpFusao(tx, bd, pedido.organizacaoId);
 
-      return {
-        ok: true,
-        fica: { ...fica, ...plano.camposDoQueFica } as EntidadeCatalogo,
-        duplicado: { ...duplicado, ...plano.camposDoDuplicado } as EntidadeCatalogo,
-        previa: montarPrevia(fica, duplicado, plano, pedido.definicao),
-        relacoesAlteradas: plano.relacoes.length,
-      };
-    });
+        return {
+          ok: true,
+          fica: { ...fica, ...plano.camposDoQueFica } as EntidadeCatalogo,
+          duplicado: { ...duplicado, ...plano.camposDoDuplicado } as EntidadeCatalogo,
+          previa: montarPrevia(fica, duplicado, plano, pedido.definicao),
+          relacoesAlteradas: plano.relacoes.length,
+        };
+      })
+    );
   } catch (err) {
     return { ok: false, motivo: traduzirErro(err) };
   }
@@ -294,39 +338,42 @@ export async function desfazerFusaoNoBanco(bd: Firestore, pedido: PedidoDeDesfaz
       ...new Set(previo.fusao.relacoes.flatMap((p) => (p.acao === "absorvida" ? [p.id, p.mantida] : [p.id]))),
     ];
 
-    return await runTransaction(bd, async (tx): Promise<ResultadoDesfazer> => {
-      const [snapDuplicado, snapFica] = await Promise.all([tx.get(refDuplicado), tx.get(refFica)]);
-      const snapsRel = await Promise.all(idsDasRelacoes.map((id) => tx.get(doc(colecaoRel, id))));
-      if (!snapDuplicado.exists()) throw new ErroDeFusao(MENSAGEM_CONFLITO);
-      const registro = snapDuplicado.data() as EntidadeCatalogo;
-      const fica = snapFica.exists() ? (snapFica.data() as EntidadeCatalogo) : null;
-      const permissao = podeDesfazerFusao(pedido.perfil, pedido.membro, registro, fica);
-      if (permissao.ok === false || !fica || !registro.fusao) {
-        throw new ErroDeFusao(permissao.ok === false ? permissao.motivo : MENSAGEM_CONFLITO);
-      }
+    return await comBumpOuSem(pedido.organizacaoId, (comBump) =>
+      runTransaction(bd, async (tx): Promise<ResultadoDesfazer> => {
+        const [snapDuplicado, snapFica] = await Promise.all([tx.get(refDuplicado), tx.get(refFica)]);
+        const snapsRel = await Promise.all(idsDasRelacoes.map((id) => tx.get(doc(colecaoRel, id))));
+        if (!snapDuplicado.exists()) throw new ErroDeFusao(MENSAGEM_CONFLITO);
+        const registro = snapDuplicado.data() as EntidadeCatalogo;
+        const fica = snapFica.exists() ? (snapFica.data() as EntidadeCatalogo) : null;
+        const permissao = podeDesfazerFusao(pedido.perfil, pedido.membro, registro, fica);
+        if (permissao.ok === false || !fica || !registro.fusao) {
+          throw new ErroDeFusao(permissao.ok === false ? permissao.motivo : MENSAGEM_CONFLITO);
+        }
 
-      const agoraIso = new Date().toISOString();
-      const entidades = planejarDesfazerEntidades(fica, registro, pedido.quem, agoraIso, {
-        admin,
-        secretariaDoPopi: pedido.secretariaDoPopi,
-      });
-      if (entidades.ok === false) throw new ErroDeFusao(entidades.motivo);
-      const atuais = new Map(snapsRel.filter((s) => s.exists()).map((s) => [s.id, s.data() as RelacaoCatalogo]));
-      const relacoes = planejarDesfazerRelacoes(registro.fusao.relacoes, atuais, pedido.quem, agoraIso, { admin });
+        const agoraIso = new Date().toISOString();
+        const entidades = planejarDesfazerEntidades(fica, registro, pedido.quem, agoraIso, {
+          admin,
+          secretariaDoPopi: pedido.secretariaDoPopi,
+        });
+        if (entidades.ok === false) throw new ErroDeFusao(entidades.motivo);
+        const atuais = new Map(snapsRel.filter((s) => s.exists()).map((s) => [s.id, s.data() as RelacaoCatalogo]));
+        const relacoes = planejarDesfazerRelacoes(registro.fusao.relacoes, atuais, pedido.quem, agoraIso, { admin });
 
-      tx.update(refFica, limpar(entidades.camposDoQueFica));
-      tx.update(refDuplicado, limpar(entidades.camposDoRegistro));
-      for (const escrita of relacoes.escritas) tx.update(doc(colecaoRel, escrita.id), limpar(escrita.campos));
+        tx.update(refFica, limpar(entidades.camposDoQueFica));
+        tx.update(refDuplicado, limpar(entidades.camposDoRegistro));
+        for (const escrita of relacoes.escritas) tx.update(doc(colecaoRel, escrita.id), limpar(escrita.campos));
+        if (comBump) anexarBumpFusao(tx, bd, pedido.organizacaoId);
 
-      return {
-        ok: true,
-        fica: { ...fica, ...entidades.camposDoQueFica } as EntidadeCatalogo,
-        restaurado: { ...registro, ...entidades.camposDoRegistro } as EntidadeCatalogo,
-        relacoesAlteradas: relacoes.escritas.length,
-        relacoesIgnoradas: relacoes.ignorados,
-        definicao: entidades.definicao,
-      };
-    });
+        return {
+          ok: true,
+          fica: { ...fica, ...entidades.camposDoQueFica } as EntidadeCatalogo,
+          restaurado: { ...registro, ...entidades.camposDoRegistro } as EntidadeCatalogo,
+          relacoesAlteradas: relacoes.escritas.length,
+          relacoesIgnoradas: relacoes.ignorados,
+          definicao: entidades.definicao,
+        };
+      })
+    );
   } catch (err) {
     return { ok: false, motivo: traduzirErro(err) };
   }

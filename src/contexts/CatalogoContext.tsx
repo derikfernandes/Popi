@@ -36,6 +36,8 @@ interface CatalogoContextValue {
   ocupado: boolean;
   erro: string | null;
   limparErro: () => void;
+  /** Pede a carga do catálogo. Telas que não usam o catálogo não chamam. */
+  solicitarCatalogo: () => void;
   recarregar: (opcoes?: { silencioso?: boolean }) => Promise<void>;
   podeValidar: (entidade: EntidadeCatalogo) => boolean;
   validar: (entidades: EntidadeCatalogo[], acao: AcaoValidacao, observacao?: string) => Promise<boolean>;
@@ -76,11 +78,17 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   const organizacaoId = organizacaoAtiva?.id || null;
 
   const [catalogo, setCatalogo] = useState<CatalogoPorTipo>(emptyCatalogoPorTipo);
-  const [carregando, setCarregando] = useState(true);
+  const [carregando, setCarregando] = useState(false);
   const [tiposComFalha, setTiposComFalha] = useState<string[]>([]);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [solicitado, setSolicitado] = useState(false);
+  const [jaCarregou, setJaCarregou] = useState(false);
   const organizacaoDaUltimaLeitura = useRef<string | null>(null);
+
+  const solicitarCatalogo = useCallback(() => {
+    setSolicitado(true);
+  }, []);
 
   const recarregar = useCallback(
     async (opcoes?: { silencioso?: boolean }) => {
@@ -91,6 +99,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
         if (organizacaoDaUltimaLeitura.current !== null && organizacaoDaUltimaLeitura.current !== organizacaoId) return;
         setCatalogo(resultado.catalogo);
         setTiposComFalha(resultado.tiposComFalha);
+        setJaCarregou(true);
       } finally {
         setCarregando(false);
       }
@@ -101,16 +110,19 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     organizacaoDaUltimaLeitura.current = organizacaoId;
     setCatalogo(emptyCatalogoPorTipo());
+    setJaCarregou(false);
+    setTiposComFalha([]);
   }, [organizacaoId]);
 
   useEffect(() => {
+    if (!solicitado || !organizacaoId) return;
     void recarregar();
-  }, [recarregar]);
+  }, [solicitado, organizacaoId, recarregar]);
 
   useEffect(() => {
-    if (!organizacaoId || carregando || tiposComFalha.length === KNOWLEDGE_ENTITY_TYPES.length) return;
+    if (!jaCarregou || !organizacaoId || carregando || tiposComFalha.length === KNOWLEDGE_ENTITY_TYPES.length) return;
     guardarCatalogoEmCache(organizacaoId, userProfile, catalogo);
-  }, [organizacaoId, userProfile, catalogo, carregando, tiposComFalha]);
+  }, [jaCarregou, organizacaoId, userProfile, catalogo, carregando, tiposComFalha]);
 
   const ehAdmin = podeAdministrarCatalogo(userProfile, membroAtivo);
   const quem = useMemo(
@@ -329,6 +341,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       ocupado,
       erro,
       limparErro: () => setErro(null),
+      solicitarCatalogo,
       recarregar,
       podeValidar,
       validar,
@@ -351,6 +364,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       ehAdmin,
       ocupado,
       erro,
+      solicitarCatalogo,
       recarregar,
       podeValidar,
       validar,
@@ -370,8 +384,18 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   return <CatalogoContext.Provider value={valor}>{children}</CatalogoContext.Provider>;
 }
 
-export function useCatalogo(): CatalogoContextValue {
+/** Lê o contexto sem pedir a carga. O provider de Intelligence usa isto até a tela abrir. */
+export function useCatalogoEstado(): CatalogoContextValue {
   const ctx = useContext(CatalogoContext);
   if (!ctx) throw new Error("useCatalogo deve ser usado dentro de <CatalogoProvider>.");
+  return ctx;
+}
+
+export function useCatalogo(): CatalogoContextValue {
+  const ctx = useCatalogoEstado();
+  const solicitarCatalogo = ctx.solicitarCatalogo;
+  useEffect(() => {
+    solicitarCatalogo();
+  }, [solicitarCatalogo]);
   return ctx;
 }

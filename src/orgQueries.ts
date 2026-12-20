@@ -70,9 +70,16 @@ export async function listOrgDocs<T extends { organizacao_id?: string | null }>(
     return snap.docs.map((d) => d.data() as T);
   };
 
-  const rows = options.includeLegacy
-    ? await firstSuccessful([scanAll, filtered], warnFallback(`${collectionName}:scan`))
-    : await filtered();
+  // Com organizacao_id na organização ativa, a consulta já filtra no servidor
+  // e não lê documentos de outras organizações.
+  if (!options.includeLegacy) {
+    const rows = await filtered();
+    return rows.filter((row) => belongsToOrganizacao(row.organizacao_id, orgId));
+  }
+
+  // Organização inicial: ainda pode haver legado SEM organizacao_id. A varredura
+  // é o único jeito de achá-los; o cliente descarta qualquer outra organização.
+  const rows = await firstSuccessful([scanAll, filtered], warnFallback(`${collectionName}:scan`));
   return rows.filter((row) => belongsToOrganizacao(row.organizacao_id, orgId));
 }
 
