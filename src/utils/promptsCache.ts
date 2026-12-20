@@ -1,7 +1,9 @@
 /**
- * Cache local de settings/prompts validado por `prompts_versao` em `_meta/versoes`.
- * Se a versão local bate, a leitura do documento de prompts é dispensada.
- * Sem `_meta/versoes`, ou com permission-denied, o fluxo segue lendo o documento.
+ * Cache local de settings/prompts.
+ * `prompts_versao` só sobe na organização ativa no momento do save. Outra organização
+ * não pode acertar o cache por uma versão que não foi atualizada: ela lê `settings/prompts`.
+ * A organização ativa também lê o documento, porque o cliente não sabe se a versão
+ * dela acompanhou o último save. `_meta/versoes` ausente ou permission-denied segue o mesmo fluxo.
  */
 import type { LeituraVersoes } from "./orgMetaVersoes";
 import { versaoBate } from "./orgMetaVersoes";
@@ -93,7 +95,10 @@ export interface ResultadoPromptsCache<T> {
 }
 
 /**
- * Decide se o cache local basta. `lerPrompts` só roda quando a versão não autoriza o hit.
+ * Prompts são globais e o save só invalida a organização que estava ativa.
+ * Por isso nenhuma organização acerta o cache só porque `prompts_versao` local bate:
+ * essa versão pode não ter sido atualizada. A carga lê `settings/prompts` (1 documento).
+ * `lerVersoes`, quando existe org ativa, lê só o `_meta/versoes` dessa organização.
  */
 export async function resolverPromptsComCache<T>(opts: {
   orgId: string | null;
@@ -104,24 +109,7 @@ export async function resolverPromptsComCache<T>(opts: {
   lerPrompts: () => Promise<T | null>;
 }): Promise<ResultadoPromptsCache<T>> {
   let leitura: LeituraVersoes | null = null;
-  if (opts.orgId) {
-    leitura = await opts.lerVersoes(opts.orgId);
-    if (
-      podeUsarCacheLocalDePrompts({
-        temCacheLocal: opts.cacheLocal != null,
-        versaoLocal: opts.versaoLocal,
-        leitura,
-        versaoSuja: opts.versaoSuja,
-      })
-    ) {
-      return {
-        prompts: opts.cacheLocal,
-        origem: "cache",
-        leuDocumentoPrompts: false,
-        versao: opts.versaoLocal,
-      };
-    }
-  }
+  if (opts.orgId) leitura = await opts.lerVersoes(opts.orgId);
 
   const prompts = await opts.lerPrompts();
   const versaoOk = leitura?.status === "ok" ? leitura.versoes.prompts_versao : null;

@@ -665,18 +665,9 @@ export async function saveGlobalPromptsToFirestore(
       comBump: () => gravar(true),
       semBump: () => gravar(false),
     });
-    // Prompts são globais. As outras organizações também precisam ver a versão nova.
+    // Só a organização ativa sobe prompts_versao. As outras não são lidas nem gravadas:
+    // na próxima carga elas leem settings/prompts, porque a versão delas não mudou.
     if (organizacaoId) {
-      try {
-        const orgs = await loadAllOrganizacoesFromFirestore();
-        for (const org of orgs) {
-          if (org.id !== organizacaoId) {
-            await bumpVersoesOrganizacao(org.id, ['prompts_versao']);
-          }
-        }
-      } catch (err) {
-        console.warn('Prompts: não foi possível subir prompts_versao nas outras organizações.', err);
-      }
       if (!versaoNaoConfiavel(organizacaoId, 'prompts_versao')) {
         invalidarVersoesMemoria(organizacaoId);
         const leitura = await lerVersoesOrganizacao(organizacaoId);

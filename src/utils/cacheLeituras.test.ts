@@ -339,21 +339,26 @@ async function main() {
   );
 
   let leuPrompts = 0;
-  const hitPrompts = await resolverPromptsComCache({
-    orgId: "org-prefeitura-sjc",
+  const orgsLidas: string[] = [];
+  // A org que não estava ativa no save não pode servir prompt velho só porque a versão local bate.
+  const outraOrg = await resolverPromptsComCache({
+    orgId: "org-emplog-mxjng87z",
     cacheLocal: { geracao: "local" },
     versaoLocal: 2,
     versaoSuja: false,
-    lerVersoes: async () => versoesPrompts(2),
+    lerVersoes: async (orgId) => {
+      orgsLidas.push(orgId);
+      return versoesPrompts(2);
+    },
     lerPrompts: async () => {
       leuPrompts += 1;
       return { geracao: "nuvem" };
     },
   });
-  assert.equal(hitPrompts.origem, "cache");
-  assert.equal(hitPrompts.leuDocumentoPrompts, false);
-  assert.equal(leuPrompts, 0);
-  assert.deepEqual(hitPrompts.prompts, { geracao: "local" });
+  assert.deepEqual(orgsLidas, ["org-emplog-mxjng87z"]);
+  assert.equal(outraOrg.leuDocumentoPrompts, true);
+  assert.equal(leuPrompts, 1);
+  assert.deepEqual(outraOrg.prompts, { geracao: "nuvem" });
 
   leuPrompts = 0;
   const missPrompts = await resolverPromptsComCache({
@@ -406,6 +411,9 @@ async function main() {
   const saveIdx = syncPrompts.indexOf("export async function saveGlobalPromptsToFirestore");
   const saveTrecho = syncPrompts.slice(saveIdx, saveIdx + 1800);
   assert.equal(saveTrecho.includes("prompts_versao"), true);
+  assert.equal(saveTrecho.includes("loadAllOrganizacoesFromFirestore"), false);
+  assert.equal(saveTrecho.includes("org-emplog-mxjng87z"), false);
+  assert.equal(saveTrecho.includes("bumpVersoesOrganizacao"), false);
 
   // Não há exclusão de secretaria no app; criar e editar passam por saveSecretariaToFirestore.
   const syncFonte = readFileSync(resolve(process.cwd(), "src/firebaseSync.ts"), "utf8");
