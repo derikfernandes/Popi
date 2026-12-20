@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import {
   TOP_MAIS_CONECTADOS,
-  FATOR_ZOOM_ROTULO_COMUM_2D,
+  FATOR_ZOOM_ROTULO_MEDIO_2D,
+  FATOR_ZOOM_ROTULO_PROXIMO_2D,
+  FATOR_ZOOM_ROTULO_MEDIO_2D_CELULAR,
+  FATOR_ZOOM_ROTULO_PROXIMO_2D_CELULAR,
+  camadaDeRotulo2D,
   conjuntoArestasAtivas,
   conjuntoNosAtivos,
   conexoesEntreProcedimentosNoRecorte,
   corDaConexao,
   corDoNo3D,
   deveMostrarRotuloGrafo,
+  deveMostrarRotuloGrafo2D,
+  entidadeRelevanteParaRotuloMedio2D,
   getNodeRadius,
   getNodeVal3D,
   grausNoRecorteVisivel,
@@ -16,6 +22,7 @@ import {
   larguraDaConexao3D,
   noOuVizinhoEstaSelecionado,
   posicionarRotulosSemSobrepor,
+  prioridadeDoRotulo2D,
   rankingMaisConectados,
   temContextoDeFoco,
   textoDoItemMaisConectado,
@@ -345,7 +352,68 @@ check("rótulo de nó comum some com zoom afastado e volta no hover ou seleção
     }),
     true
   );
-  assert.ok(FATOR_ZOOM_ROTULO_COMUM_2D > 1);
+});
+
+check("camadas de zoom 2D são relativas ao enquadramento e atrasam no celular", () => {
+  const enquadrado = 0.8;
+  assert.equal(camadaDeRotulo2D(enquadrado, enquadrado), "longe");
+  assert.equal(camadaDeRotulo2D(enquadrado * (FATOR_ZOOM_ROTULO_MEDIO_2D - 0.01), enquadrado), "longe");
+  assert.equal(camadaDeRotulo2D(enquadrado * FATOR_ZOOM_ROTULO_MEDIO_2D, enquadrado), "medio");
+  assert.equal(
+    camadaDeRotulo2D(enquadrado * (FATOR_ZOOM_ROTULO_PROXIMO_2D - 0.01), enquadrado),
+    "medio"
+  );
+  assert.equal(camadaDeRotulo2D(enquadrado * FATOR_ZOOM_ROTULO_PROXIMO_2D, enquadrado), "proximo");
+
+  assert.equal(
+    camadaDeRotulo2D(enquadrado * FATOR_ZOOM_ROTULO_MEDIO_2D, enquadrado, { celular: true }),
+    "longe"
+  );
+  assert.equal(
+    camadaDeRotulo2D(enquadrado * FATOR_ZOOM_ROTULO_MEDIO_2D_CELULAR, enquadrado, { celular: true }),
+    "medio"
+  );
+  assert.equal(
+    camadaDeRotulo2D(enquadrado * FATOR_ZOOM_ROTULO_PROXIMO_2D_CELULAR, enquadrado, {
+      celular: true,
+    }),
+    "proximo"
+  );
+
+  const base = {
+    ehHub: false,
+    isSelected: false,
+    isHovered: false,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: false,
+  };
+  assert.equal(
+    deveMostrarRotuloGrafo2D({ ...base, camada: "longe", relevante: true }),
+    false
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo2D({ ...base, ehHub: true, camada: "longe", relevante: false }),
+    true
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo2D({ ...base, isSelected: true, camada: "longe", relevante: false }),
+    true
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo2D({ ...base, camada: "medio", relevante: true }),
+    true
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo2D({ ...base, camada: "medio", relevante: false }),
+    false
+  );
+  assert.equal(
+    deveMostrarRotuloGrafo2D({ ...base, camada: "proximo", relevante: false }),
+    true
+  );
+  assert.equal(entidadeRelevanteParaRotuloMedio2D({ popis: 2, grau: 1 }), true);
+  assert.equal(entidadeRelevanteParaRotuloMedio2D({ popis: 1, grau: 3 }), true);
+  assert.equal(entidadeRelevanteParaRotuloMedio2D({ popis: 1, grau: 2 }), false);
 });
 
 check("rótulos próximos mudam de lado em vez de ficar um sobre o outro", () => {
@@ -367,6 +435,126 @@ check("rótulos próximos mudam de lado em vez de ficar um sobre o outro", () =>
     hub.caixa.y + hub.caixa.h + 1 <= vizinho.caixa.y ||
     vizinho.caixa.y + vizinho.caixa.h + 1 <= hub.caixa.y;
   assert.equal(separados, true);
+});
+
+check("rótulo que colide nos 4 lados é omitido em vez de empilhar", () => {
+  const bloqueio = { x: -80, y: -80, w: 160, h: 160 };
+  const postos = posicionarRotulosSemSobrepor(
+    [{ id: "comum", x: 0, y: 0, raio: 8, largura: 40, altura: 12, prioridade: 10 }],
+    4,
+    [bloqueio]
+  );
+  assert.equal(postos.has("comum"), false);
+});
+
+check("seleção e hover sempre mostram o rótulo mesmo com colisão", () => {
+  const bloqueio = { x: -80, y: -80, w: 160, h: 160 };
+  const postos = posicionarRotulosSemSobrepor(
+    [
+      {
+        id: "sel",
+        x: 0,
+        y: 0,
+        raio: 8,
+        largura: 40,
+        altura: 12,
+        prioridade: 100,
+        obrigatorio: true,
+      },
+    ],
+    4,
+    [bloqueio]
+  );
+  assert.equal(postos.get("sel")?.lado, "abaixo");
+});
+
+check("prioridade de rótulo: selecionado, hover, busca, vizinho, hub e relevância", () => {
+  const selecionado = prioridadeDoRotulo2D({
+    isSelected: true,
+    isHovered: false,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: false,
+    ehHub: false,
+    popis: 1,
+    grau: 1,
+  });
+  const hover = prioridadeDoRotulo2D({
+    isSelected: false,
+    isHovered: true,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: false,
+    ehHub: false,
+    popis: 9,
+    grau: 40,
+  });
+  const busca = prioridadeDoRotulo2D({
+    isSelected: false,
+    isHovered: false,
+    isSearchMatch: true,
+    noOuVizinhoSelecionado: false,
+    ehHub: false,
+    popis: 9,
+    grau: 40,
+  });
+  const vizinho = prioridadeDoRotulo2D({
+    isSelected: false,
+    isHovered: false,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: true,
+    ehHub: false,
+    popis: 9,
+    grau: 40,
+  });
+  const hub = prioridadeDoRotulo2D({
+    isSelected: false,
+    isHovered: false,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: false,
+    ehHub: true,
+    popis: 1,
+    grau: 4,
+  });
+  const relevante = prioridadeDoRotulo2D({
+    isSelected: false,
+    isHovered: false,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: false,
+    ehHub: false,
+    popis: 4,
+    grau: 8,
+  });
+  const comum = prioridadeDoRotulo2D({
+    isSelected: false,
+    isHovered: false,
+    isSearchMatch: false,
+    noOuVizinhoSelecionado: false,
+    ehHub: false,
+    popis: 1,
+    grau: 1,
+  });
+  assert.ok(selecionado > hover);
+  assert.ok(hover > busca);
+  assert.ok(busca > vizinho);
+  assert.ok(vizinho > hub);
+  assert.ok(hub > relevante);
+  assert.ok(relevante > comum);
+
+  const postos = posicionarRotulosSemSobrepor(
+    [
+      { id: "comum", x: 0, y: 0, raio: 8, largura: 70, altura: 14, prioridade: comum },
+      { id: "relevante", x: 0, y: 0, raio: 8, largura: 70, altura: 14, prioridade: relevante },
+      { id: "hub", x: 0, y: 0, raio: 8, largura: 70, altura: 14, prioridade: hub },
+      { id: "vizinho", x: 0, y: 0, raio: 8, largura: 70, altura: 14, prioridade: vizinho },
+      { id: "busca", x: 0, y: 0, raio: 8, largura: 70, altura: 14, prioridade: busca },
+    ],
+    4
+  );
+  assert.equal(postos.size, 4);
+  assert.equal(postos.has("busca"), true);
+  assert.equal(postos.has("vizinho"), true);
+  assert.equal(postos.has("hub"), true);
+  assert.equal(postos.has("relevante"), true);
+  assert.equal(postos.has("comum"), false);
 });
 
 check("seleção de nó ou conexão mostra o rótulo do vizinho", () => {

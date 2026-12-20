@@ -40,22 +40,29 @@ import {
 } from "../../types/intelligence";
 import {
   CRITERIO_MAIS_CONECTADOS_PADRAO,
-  FATOR_ZOOM_ROTULO_COMUM_2D,
-  deveMostrarRotuloGrafo,
+  camadaDeRotulo2D,
+  deveMostrarRotuloGrafo2D,
+  ehViewportCelularGrafo2D,
+  entidadeRelevanteParaRotuloMedio2D,
   getNodeRadius,
   grauVisivelDoNo,
   grausNoRecorteVisivel,
   hexWithAlpha,
   idsDosHubsAlinhadosAoCriterio,
+  margemViewportRotulo2D,
   metricasDoRecorteVisivel,
   navegadorTemWebGL,
+  noEstaNoViewport2D,
   noOuVizinhoEstaSelecionado,
   posicionarRotulosSemSobrepor,
+  prioridadeDoRotulo2D,
   rotuloCurto,
   rotuloDeHub,
   textoDoItemMaisConectado,
   tipoEntidadeLabel,
   valorDoSeloDeHub,
+  viewportDeCantos2D,
+  type CamadaRotulo2D,
   type PedidoRotulo,
   type RotuloPosicionado,
 } from "../../utils/knowledgeGraphVisual";
@@ -213,6 +220,7 @@ function KnowledgeGraphCanvas({
   const zoomEnquadradoRef = useRef<number | null>(null);
   const enquadramento2DProntoRef = useRef(false);
   const rotulos2DRef = useRef<Map<string, RotuloPosicionado>>(new Map());
+  const camadaRotulo2DRef = useRef<CamadaRotulo2D>("longe");
   const medidaRotuloRef = useRef<CanvasRenderingContext2D | null>(null);
 
   const [size, setSize] = useState<{ width: number; height: number }>({
@@ -223,17 +231,7 @@ function KnowledgeGraphCanvas({
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<GraphViewMode>("2d");
   const [webglDisponivel, setWebglDisponivel] = useState(true);
-  const [zoomAproximado2D, setZoomAproximado2D] = useState(false);
   const em3D = viewMode === "3d";
-
-  const registrarZoom2D = (zoom: number) => {
-    if (!enquadramento2DProntoRef.current) return;
-    if (!Number.isFinite(zoom) || zoom <= 0 || zoomEnquadradoRef.current == null) return;
-    const aproximado = zoom >= zoomEnquadradoRef.current * FATOR_ZOOM_ROTULO_COMUM_2D;
-    window.requestAnimationFrame(() => {
-      setZoomAproximado2D((prev) => (prev === aproximado ? prev : aproximado));
-    });
-  };
 
   const marcarEnquadramento2D = () => {
     window.setTimeout(() => {
@@ -241,7 +239,7 @@ function KnowledgeGraphCanvas({
       if (typeof zoom === "number" && zoom > 0) {
         zoomEnquadradoRef.current = zoom;
         enquadramento2DProntoRef.current = true;
-        setZoomAproximado2D(false);
+        camadaRotulo2DRef.current = "longe";
       }
     }, 520);
   };
@@ -398,6 +396,7 @@ function KnowledgeGraphCanvas({
       fit2DAplicadoRef.current = false;
       enquadramento2DProntoRef.current = false;
       zoomEnquadradoRef.current = null;
+      camadaRotulo2DRef.current = "longe";
     }
   }, [graphData.nodes.length, em3D, enquadrar2DInicial]);
 
@@ -496,15 +495,43 @@ function KnowledgeGraphCanvas({
   const atualizarRotulos2D = useCallback(
     (globalScale: number) => {
       const pedidos: PedidoRotulo[] = [];
-      const obstaculos = graphData.nodes.flatMap((node) => {
-        if (typeof node.x !== "number" || typeof node.y !== "number") return [];
-        const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
-        const raio = getNodeRadius(grau);
-        return [{ x: node.x - raio, y: node.y - raio, w: raio * 2, h: raio * 2 }];
-      });
+      const celular = ehViewportCelularGrafo2D(size.width);
+      const zoomAtual = fgRef.current?.zoom();
+      const zoomEnquadrado = zoomEnquadradoRef.current;
+      const camada =
+        enquadramento2DProntoRef.current &&
+        typeof zoomAtual === "number" &&
+        zoomEnquadrado != null
+          ? camadaDeRotulo2D(zoomAtual, zoomEnquadrado, {
+              celular,
+              camadaAnterior: camadaRotulo2DRef.current,
+            })
+          : "longe";
+      camadaRotulo2DRef.current = camada;
+
+      const margemPx = margemViewportRotulo2D(celular);
+      const cantoA = fgRef.current?.screen2GraphCoords(-margemPx, -margemPx);
+      const cantoB = fgRef.current?.screen2GraphCoords(
+        size.width + margemPx,
+        size.height + margemPx
+      );
+      const viewport =
+        cantoA && cantoB ? viewportDeCantos2D(cantoA, cantoB) : null;
+
+      const obstaculos: Array<{ x: number; y: number; w: number; h: number }> = [];
       for (const node of graphData.nodes) {
         if (typeof node.x !== "number" || typeof node.y !== "number") continue;
         const grau = node.grauVisivel ?? grauVisivelDoNo(node, grausVisiveis);
+        const raio = getNodeRadius(grau);
+        const noViewport =
+          !viewport || noEstaNoViewport2D(node.x, node.y, raio, viewport);
+        const interacao = node.id === selectedNodeId || node.id === hoveredNodeId;
+        if (!noViewport && !interacao) continue;
+        obstaculos.push({ x: node.x - raio, y: node.y - raio, w: raio * 2, h: raio * 2 });
+
+        const metricas = metricasDoRecorte.get(node.id);
+        const popis = metricas?.popis ?? 0;
+        const grauRotulo = metricas?.grau ?? grau;
         const ehHub = idsDosHubs.has(node.id);
         const isSelected = node.id === selectedNodeId;
         const isHovered = node.id === hoveredNodeId;
@@ -514,13 +541,14 @@ function KnowledgeGraphCanvas({
           selectedEdgeId,
           edges: subgraph.edges,
         });
-        const showLabel = deveMostrarRotuloGrafo({
+        const showLabel = deveMostrarRotuloGrafo2D({
           ehHub,
           isSelected,
           isHovered,
           isSearchMatch,
           noOuVizinhoSelecionado: vizinhoSelecionado,
-          zoomAproximado: zoomAproximado2D,
+          camada,
+          relevante: entidadeRelevanteParaRotuloMedio2D({ popis, grau: grauRotulo }),
         });
         if (!showLabel) continue;
         const maxChars = isSelected || isHovered ? 44 : ehHub ? 32 : 28;
@@ -535,10 +563,19 @@ function KnowledgeGraphCanvas({
           id: node.id,
           x: node.x,
           y: node.y,
-          raio: getNodeRadius(grau),
+          raio,
           largura,
           altura: fontSize + 5 / globalScale,
-          prioridade: (isSelected ? 1000 : 0) + (isHovered ? 800 : 0) + (ehHub ? 200 : 0) + grau,
+          prioridade: prioridadeDoRotulo2D({
+            isSelected,
+            isHovered,
+            isSearchMatch,
+            noOuVizinhoSelecionado: vizinhoSelecionado,
+            ehHub,
+            popis,
+            grau: grauRotulo,
+          }),
+          obrigatorio: isSelected || isHovered,
         });
       }
       rotulos2DRef.current = posicionarRotulosSemSobrepor(
@@ -551,12 +588,14 @@ function KnowledgeGraphCanvas({
       graphData.nodes,
       grausVisiveis,
       idsDosHubs,
+      metricasDoRecorte,
       selectedNodeId,
       selectedEdgeId,
       hoveredNodeId,
       subgraph.searchMatchedNodeIds,
       subgraph.edges,
-      zoomAproximado2D,
+      size.width,
+      size.height,
     ]
   );
 
@@ -680,21 +719,8 @@ function KnowledgeGraphCanvas({
         ctx.fillText(texto, bx, by + 0.3);
       }
 
-      const vizinhoSelecionado = noOuVizinhoEstaSelecionado(node.id, {
-        selectedNodeId,
-        selectedEdgeId,
-        edges: subgraph.edges,
-      });
-      const showLabel = deveMostrarRotuloGrafo({
-        ehHub,
-        isSelected,
-        isHovered,
-        isSearchMatch,
-        noOuVizinhoSelecionado: vizinhoSelecionado,
-        zoomAproximado: zoomAproximado2D,
-      });
-
-      if (showLabel) {
+      const colocado = rotulos2DRef.current.get(node.id);
+      if (colocado || isSelected || isHovered) {
         const maxChars = isSelected || isHovered ? 44 : ehHub ? 32 : 28;
         const label = ehHub ? rotuloDeHub(node.name, maxChars) : rotuloCurto(node.name, maxChars);
         const fontSize = Math.max(
@@ -705,7 +731,6 @@ function KnowledgeGraphCanvas({
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
-        const colocado = rotulos2DRef.current.get(node.id);
         const labelX = colocado ? colocado.caixa.x + colocado.caixa.w / 2 : x;
         const labelY = colocado ? colocado.caixa.y : y + r + 3.5 / Math.max(0.7, globalScale);
         const comFundo = ehHub || isSelected || isHovered || isSearchMatch;
@@ -729,6 +754,11 @@ function KnowledgeGraphCanvas({
           );
           ctx.fill();
           ctx.stroke();
+        } else {
+          ctx.lineJoin = "round";
+          ctx.lineWidth = Math.max(2.4 / globalScale, 3.1 / Math.max(0.7, globalScale));
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+          ctx.strokeText(label, labelX, labelY);
         }
 
         ctx.fillStyle = isSelected ? "#0f172a" : "#1e293b";
@@ -749,7 +779,6 @@ function KnowledgeGraphCanvas({
       idsDosHubs,
       metricasDoRecorte,
       criterioMaisConectados,
-      zoomAproximado2D,
     ]
   );
 
@@ -1091,7 +1120,6 @@ function KnowledgeGraphCanvas({
           onNodeHover={(node) => setHoveredNodeId(node ? String(node.id) : null)}
           onLinkHover={(link) => setHoveredEdgeId(link ? String(link.id) : null)}
           onBackgroundClick={() => onClearSelection()}
-          onZoom={({ k }) => registrarZoom2D(k)}
           onEngineStop={() => enquadrar2DInicial()}
         />
       )}
