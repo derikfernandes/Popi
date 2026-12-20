@@ -23,7 +23,11 @@ import type {
 } from "./types/intelligence";
 import { buildAllowedScopeKeys } from "./utils/entityNormalization";
 import { intelligenceLocalCacheKey } from "./utils/orgStorage";
-import { bumpVersoesOrganizacao } from "./firebaseMeta";
+import {
+  anexarBumpNoBatch,
+  bumpVersoesOrganizacao,
+  executarEscritaComBump,
+} from "./firebaseMeta";
 import { lerColecaoComCache } from "./utils/leituraCacheada";
 import {
   belongsToOrganizacao,
@@ -449,8 +453,18 @@ export async function savePopiIntelligenceToFirestore(
 
   if (!topLevelCollectionsBlocked) {
     try {
-      await setDoc(doc(db, "popi_intelligence", clean.popi_id), clean);
-      await bumpVersoesOrganizacao(clean.organizacao_id, ["intelligence_versao"]);
+      const gravar = async (comBump: boolean) => {
+        const lote = writeBatch(db);
+        lote.set(doc(db, "popi_intelligence", clean.popi_id), clean);
+        if (comBump) anexarBumpNoBatch(lote, clean.organizacao_id, ["intelligence_versao"]);
+        await lote.commit();
+      };
+      await executarEscritaComBump({
+        orgId: clean.organizacao_id,
+        campos: ["intelligence_versao"],
+        comBump: () => gravar(true),
+        semBump: () => gravar(false),
+      });
       return;
     } catch (err) {
       if (isPermissionDeniedError(err)) {
@@ -463,11 +477,21 @@ export async function savePopiIntelligenceToFirestore(
 
   try {
     const { embedding: _emb, ...compact } = clean;
-    await setDoc(
-      doc(db, "popis", clean.popi_id, "classifications", FALLBACK_CLASSIFICATION_DOC_ID),
-      compact
-    );
-    await bumpVersoesOrganizacao(clean.organizacao_id, ["intelligence_versao"]);
+    const gravarFallback = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.set(
+        doc(db, "popis", clean.popi_id, "classifications", FALLBACK_CLASSIFICATION_DOC_ID),
+        compact
+      );
+      if (comBump) anexarBumpNoBatch(lote, clean.organizacao_id, ["intelligence_versao"]);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: clean.organizacao_id,
+      campos: ["intelligence_versao"],
+      comBump: () => gravarFallback(true),
+      semBump: () => gravarFallback(false),
+    });
   } catch (err) {
     console.warn("Aviso ao salvar fallback kg_extraction no Firestore:", err);
   }
@@ -540,8 +564,18 @@ export async function saveValidationToFirestore(
 ): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
-    await setDoc(doc(db, "kg_validations", validation.id), stripUndefinedDeep(validation));
-    await bumpVersoesOrganizacao(validation.organizacao_id, ["intelligence_versao"]);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.set(doc(db, "kg_validations", validation.id), stripUndefinedDeep(validation));
+      if (comBump) anexarBumpNoBatch(lote, validation.organizacao_id, ["intelligence_versao"]);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: validation.organizacao_id,
+      campos: ["intelligence_versao"],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
+    });
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       topLevelCollectionsBlocked = true;
@@ -557,8 +591,18 @@ export async function deleteValidationFromFirestore(
 ): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
-    await deleteDoc(doc(db, "kg_validations", validationId));
-    await bumpVersoesOrganizacao(organizacaoId, ["intelligence_versao"]);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.delete(doc(db, "kg_validations", validationId));
+      if (comBump) anexarBumpNoBatch(lote, organizacaoId, ["intelligence_versao"]);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: organizacaoId,
+      campos: ["intelligence_versao"],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
+    });
   } catch (err) {
     if (!isPermissionDeniedError(err)) {
       console.warn("Aviso ao remover validação do Firestore:", err);
@@ -569,8 +613,18 @@ export async function deleteValidationFromFirestore(
 export async function saveKgRunToFirestore(run: KgRunDoc): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
-    await setDoc(doc(db, "kg_runs", run.id), stripUndefinedDeep(run));
-    await bumpVersoesOrganizacao(run.organizacao_id, ["intelligence_versao"]);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.set(doc(db, "kg_runs", run.id), stripUndefinedDeep(run));
+      if (comBump) anexarBumpNoBatch(lote, run.organizacao_id, ["intelligence_versao"]);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: run.organizacao_id,
+      campos: ["intelligence_versao"],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
+    });
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       topLevelCollectionsBlocked = true;
@@ -584,8 +638,18 @@ export async function deletePopiIntelligenceFromFirestore(
 ): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
-    await deleteDoc(doc(db, "popi_intelligence", popiId));
-    await bumpVersoesOrganizacao(organizacaoId, ["intelligence_versao"]);
+    const gravar = async (comBump: boolean) => {
+      const lote = writeBatch(db);
+      lote.delete(doc(db, "popi_intelligence", popiId));
+      if (comBump) anexarBumpNoBatch(lote, organizacaoId, ["intelligence_versao"]);
+      await lote.commit();
+    };
+    await executarEscritaComBump({
+      orgId: organizacaoId,
+      campos: ["intelligence_versao"],
+      comBump: () => gravar(true),
+      semBump: () => gravar(false),
+    });
   } catch {
     // Best-effort cleanup
   }

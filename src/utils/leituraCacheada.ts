@@ -11,9 +11,10 @@ import {
   lerVersoesOrganizacao,
   type TipoSnapshot,
 } from "../firebaseMeta";
-import { chaveCache, escopoDeCache, versaoBate, type CampoVersao, type VersoesOrganizacao } from "./orgMetaVersoes";
-import { idbGet, idbSet } from "./idbCache";
+import { chaveCache, escopoDeCache, versaoBate, type CampoVersao, type LeituraVersoes, type VersoesOrganizacao } from "./orgMetaVersoes";
+import { idbGet, idbSet, type RegistroCache } from "./idbCache";
 import { dedupeAsync } from "./cache";
+import { versaoNaoConfiavel } from "./versoesCacheEstado";
 
 export interface AcessoCache {
   uid: string;
@@ -37,35 +38,60 @@ interface ResultadoVersao {
   versoes: VersoesOrganizacao | null;
 }
 
-async function versoesParaCache(orgId: string): Promise<ResultadoVersao> {
-  const leitura = await lerVersoesOrganizacao(orgId);
+export interface DependenciasLeituraCache {
+  lerVersoes: (orgId: string) => Promise<LeituraVersoes>;
+  lerIdb: <T>(chave: string) => Promise<RegistroCache<T> | null>;
+  gravarIdb: (registro: RegistroCache) => Promise<void>;
+  lerSnapshot: <T>(orgId: string, tipo: TipoSnapshot, versaoEsperada: number) => Promise<T | null>;
+  versaoNaoConfiavel: (orgId: string, campo: CampoVersao) => boolean;
+}
+
+const dependenciasPadrao: DependenciasLeituraCache = {
+  lerVersoes: lerVersoesOrganizacao,
+  lerIdb: idbGet,
+  gravarIdb: (registro) => idbSet(registro),
+  lerSnapshot: lerSnapshotGzip,
+  versaoNaoConfiavel,
+};
+
+async function versoesParaCache(
+  orgId: string,
+  deps: DependenciasLeituraCache
+): Promise<ResultadoVersao> {
+  const leitura = await deps.lerVersoes(orgId);
   if (leitura.status !== "ok") return { usavel: false, versoes: null };
   return { usavel: true, versoes: leitura.versoes };
 }
 
-async function lerIdbSeVersaoBate<T>(opts: {
-  uid: string;
-  orgId: string;
-  escopo: string;
-  tipo: string;
-  versao: number;
-}): Promise<T | null> {
-  const registro = await idbGet<T>(chaveCache(opts));
+async function lerIdbSeVersaoBate<T>(
+  opts: {
+    uid: string;
+    orgId: string;
+    escopo: string;
+    tipo: string;
+    versao: number;
+  },
+  deps: DependenciasLeituraCache
+): Promise<T | null> {
+  const registro = await deps.lerIdb<T>(chaveCache(opts));
   if (!registro) return null;
   if (registro.uid !== opts.uid || registro.orgId !== opts.orgId || registro.escopo !== opts.escopo) return null;
   if (!versaoBate(registro.versao, opts.versao)) return null;
   return registro.dados;
 }
 
-async function gravarIdb<T>(opts: {
-  uid: string;
-  orgId: string;
-  escopo: string;
-  tipo: string;
-  versao: number;
-  dados: T;
-}): Promise<void> {
-  await idbSet({
+async function gravarIdb<T>(
+  opts: {
+    uid: string;
+    orgId: string;
+    escopo: string;
+    tipo: string;
+    versao: number;
+    dados: T;
+  },
+  deps: DependenciasLeituraCache
+): Promise<void> {
+  await deps.gravarIdb({
     chave: chaveCache(opts),
     uid: opts.uid,
     orgId: opts.orgId,
@@ -114,7 +140,7 @@ export async function lerColecaoComCache<T>(opts: {
   /** Recarrega o conjunto completo (admin) para popular o snapshot. */
   carregarCompletoAdmin?: () => Promise<unknown>;
   cacheavel?: (dados: T) => boolean;
-}): Promise<{ dados: T; origem: "idb" | "snapshot" | "firestore" | "firestore-sem-versao"; leiturasColecao: boolean }> {
+}, deps: DependenciasLeituraCache = dependenciasPadrao): Promise<{ dados: T; origem: "idb" | "snapshot" | "firestore" | "firestore-sem-versao"; leiturasColecao: boolean }> {
   const { orgId, acesso, tipo, campoVersao } = opts;
   if (!orgId || !acesso.uid) {
     const dados = await opts.carregarFirestore();
@@ -122,11 +148,13 @@ export async function lerColecaoComCache<T>(opts: {
   }
 
   return dedupeAsync(`cache:${acesso.uid}:${orgId}:${escopoDoAcesso(acesso)}:${tipo}`, async () => {
-    const { usavel, versoes } = await versoesParaCache(orgId);
+    const incerto = deps.versaoNaoConfiavel(orgId, campoVersao);
+    const { usavel, versoes } = await versoesParaCache(orgId, deps);
+    const cacheConfiavel = usavel && !!versoes && !incerto;
     const escopo = escopoDoAcesso(acesso);
     const admin = acessoEhAdmin(acesso);
 
-    if (usavel && versoes) {
+    if (cacheConfiavel && versoes) {
       const versao = versoes[campoVersao];
       const cached = await lerIdbSeVersaoBate<T>({
         uid: acesso.uid,
@@ -134,7 +162,7 @@ export async function lerColecaoComCache<T>(opts: {
         escopo,
         tipo,
         versao,
-      });
+      }, deps);
       if (cached !== null) {
         return { dados: cached, origem: "idb" as const, leiturasColecao: false };
       }
@@ -144,9 +172,9 @@ export async function lerColecaoComCache<T>(opts: {
         versao > 0 &&
         (!opts.snapshotSomenteAdmin || admin);
       if (podeSnapshot && opts.snapshot) {
-        const snap = await lerSnapshotGzip<T>(orgId, opts.snapshot, versao);
+        const snap = await deps.lerSnapshot<T>(orgId, opts.snapshot, versao);
         if (snap !== null) {
-          await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados: snap });
+          await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados: snap }, deps);
           return { dados: snap, origem: "snapshot" as const, leiturasColecao: false };
         }
       }
@@ -154,10 +182,10 @@ export async function lerColecaoComCache<T>(opts: {
 
     const dados = await opts.carregarFirestore();
     const podeGuardar = opts.cacheavel ? opts.cacheavel(dados) : true;
-    if (usavel && versoes && podeGuardar) {
+    if (cacheConfiavel && versoes && podeGuardar) {
       const versao = versoes[campoVersao] || 0;
       if (versao > 0) {
-        await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados });
+        await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados }, deps);
       }
       if (opts.snapshot && admin && opts.carregarCompletoAdmin) {
         agendarSnapshotAdmin({
@@ -171,7 +199,7 @@ export async function lerColecaoComCache<T>(opts: {
     }
     return {
       dados,
-      origem: usavel ? ("firestore" as const) : ("firestore-sem-versao" as const),
+      origem: cacheConfiavel ? ("firestore" as const) : ("firestore-sem-versao" as const),
       leiturasColecao: true,
     };
   });

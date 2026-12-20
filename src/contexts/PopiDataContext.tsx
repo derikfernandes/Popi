@@ -40,7 +40,7 @@ import {
   savePOPIVersionToFirestore,
   loadPOPIVersionsFromFirestore,
   saveGlobalPromptsToFirestore,
-  loadGlobalPromptsFromFirestore,
+  loadGlobalPromptsDocFromFirestore,
   loadLegacyUserPromptsFromFirestore,
   buildDefaultPromptsMap,
   ensureUserProfile,
@@ -71,6 +71,11 @@ import {
 } from "../services/popiApi";
 import { cacheGet, cacheSet, cacheInvalidate, dedupeAsync } from "../utils/cache";
 import { lerColecaoComCache } from "../utils/leituraCacheada";
+import {
+  gravarPromptsUpdatedAtLocal,
+  lerPromptsUpdatedAtLocal,
+  promptsCacheConfere,
+} from "../utils/promptsCache";
 import { idbLimparTudo } from "../utils/idbCache";
 import { invalidarVersoesMemoria } from "../firebaseMeta";
 import {
@@ -89,7 +94,8 @@ import {
 const SECRETARIAS_CACHE_KEY = secretariasMemoryCacheKey();
 const PROMPTS_CACHE_KEY = "global-prompts";
 const SECRETARIAS_TTL_MS = 5 * 60 * 1000;
-const PROMPTS_TTL_MS = 10 * 60 * 1000;
+/** Prompts não expiram por tempo: o `updated_at` do documento decide se o cache local vale. */
+const PROMPTS_MEMORIA_MS = 24 * 60 * 60 * 1000;
 const ORPHAN_PURGE_KEY = "popi_orphan_purged_at";
 const ORPHAN_PURGE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -286,13 +292,14 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
   const isAdmin =
     isGlobalAdmin(userProfile) || isOrgAdmin(membroAtivo);
 
-  const persistPromptsLocally = useCallback((prompts: Record<string, string>) => {
-    cacheSet(PROMPTS_CACHE_KEY, prompts, PROMPTS_TTL_MS);
+  const persistPromptsLocally = useCallback((prompts: Record<string, string>, updatedAt?: string | null) => {
+    cacheSet(PROMPTS_CACHE_KEY, prompts, PROMPTS_MEMORIA_MS);
     try {
       localStorage.setItem("popi_custom_prompts", JSON.stringify(prompts));
     } catch {
       // quota / private mode
     }
+    if (updatedAt !== undefined) gravarPromptsUpdatedAtLocal(updatedAt);
   }, []);
 
   const readLocalPromptsFallback = useCallback((): Record<string, string> => {
@@ -322,8 +329,8 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
 
       const run = (async () => {
         try {
-          const cloudPrompts = await Promise.race([
-            loadGlobalPromptsFromFirestore(),
+          const cloudDoc = await Promise.race([
+            loadGlobalPromptsDocFromFirestore(),
             new Promise<null>((_, reject) =>
               setTimeout(
                 () => reject(new Error("Timeout ao carregar prompts")),
@@ -333,11 +340,20 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
           ]);
           if (loadGen !== promptsLoadGenRef.current) return;
 
-          if (cloudPrompts) {
-            const merged = mergeDefaultPrompts(cloudPrompts);
+          if (cloudDoc) {
+            const cloudPrompts = cloudDoc.prompts;
+            let merged = mergeDefaultPrompts(cloudPrompts);
+            if (promptsCacheConfere(lerPromptsUpdatedAtLocal(), cloudDoc.updated_at)) {
+              try {
+                const raw = localStorage.getItem("popi_custom_prompts");
+                if (raw) merged = mergeDefaultPrompts(JSON.parse(raw) as Record<string, string>);
+              } catch {
+                merged = mergeDefaultPrompts(cloudPrompts);
+              }
+            }
             setCustomPrompts(merged);
             customPromptsRef.current = merged;
-            persistPromptsLocally(merged);
+            persistPromptsLocally(merged, cloudDoc.updated_at);
             if (
               profile.role === "admin" &&
               Object.keys(merged).length !== Object.keys(cloudPrompts).length

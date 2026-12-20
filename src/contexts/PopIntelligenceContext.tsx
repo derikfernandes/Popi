@@ -9,7 +9,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { usePopiData } from "./PopiDataContext";
-import { useCatalogo } from "./CatalogoContext";
+import { useCatalogoEstado } from "./CatalogoContext";
 import {
   loadPOPIDocumentFromFirestore,
   loadPOPIInputFromFirestore,
@@ -184,8 +184,19 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
     () => readLocalIntelligenceCache(uid, orgId).extractions
   );
   const [relacoes, setRelacoes] = useState<RelacaoCatalogo[]>([]);
-  const { catalogo, recarregar: recarregarCatalogo, carregando: carregandoCatalogo, tiposComFalha: tiposCatalogoComFalha, ehAdmin: ehAdminCatalogo } =
-    useCatalogo();
+  const {
+    catalogo,
+    recarregar: recarregarCatalogo,
+    carregando: carregandoCatalogo,
+    tiposComFalha: tiposCatalogoComFalha,
+    ehAdmin: ehAdminCatalogo,
+    solicitarCatalogo,
+  } = useCatalogoEstado();
+
+  useEffect(() => {
+    if (!ativo) return;
+    solicitarCatalogo();
+  }, [ativo, solicitarCatalogo]);
   const sincronizacoesPendentesRef = useRef<Promise<unknown>[]>([]);
   const [crossRelations, setCrossRelations] = useState<KgCrossRelationDoc[]>(
     () => readLocalIntelligenceCache(uid, orgId).crossRelations

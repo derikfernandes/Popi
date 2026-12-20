@@ -18,6 +18,17 @@ import {
 } from "./snapshotGzip.ts";
 import type { CatalogoPorTipo, EntidadeCatalogo } from "../types/catalogo.ts";
 import { emptyCatalogoPorTipo } from "./catalogoEntidades.ts";
+import { lerColecaoComCache, type DependenciasLeituraCache } from "./leituraCacheada.ts";
+import type { LeituraVersoes, VersoesOrganizacao } from "./orgMetaVersoes.ts";
+import { versoesZeradas } from "./orgMetaVersoes.ts";
+import type { RegistroCache } from "./idbCache.ts";
+import type { UserProfile } from "../types.ts";
+import { promptsCacheConfere } from "./promptsCache.ts";
+import {
+  limparEstadoVersoesParaTeste,
+  marcarVersoesNaoConfiaveis,
+  versaoNaoConfiavel,
+} from "./versoesCacheEstado.ts";
 
 function entidade(parcial: Partial<EntidadeCatalogo> & Pick<EntidadeCatalogo, "id" | "nome" | "status_registro">): EntidadeCatalogo {
   return {
@@ -135,12 +146,17 @@ async function main() {
     const inicio = idxExport >= 0 ? idxExport : idx;
     assert.ok(inicio >= 0, `não achei ${ponto.simbolo} em ${ponto.arquivo}`);
     const trecho = fonte.slice(inicio, inicio + 8000);
-    assert.ok(
-      trecho.includes("bumpVersoesOrganizacao"),
-      `${ponto.simbolo} em ${ponto.arquivo} não chama bumpVersoesOrganizacao`
-    );
+    const sobeVersao =
+      trecho.includes("bumpVersoesOrganizacao") ||
+      trecho.includes("anexarBumpNoBatch") ||
+      trecho.includes("anexarBumpNaTransacao") ||
+      trecho.includes("executarEscritaComBump") ||
+      trecho.includes("anexarBumpFusao") ||
+      trecho.includes("catalogo_versao: increment");
+    assert.ok(sobeVersao, `${ponto.simbolo} em ${ponto.arquivo} não sobe a versão`);
     for (const campo of ponto.campos) {
-      assert.ok(trecho.includes(campo), `${ponto.simbolo} deveria subir ${campo}`);
+      const cobreCampo = trecho.includes(campo) || trecho.includes("anexarBumpFusao");
+      assert.ok(cobreCampo, `${ponto.simbolo} deveria subir ${campo}`);
     }
   }
 
@@ -167,6 +183,154 @@ async function main() {
   });
   assert.equal((await idbGet<{ org: string }>(chaveSjc))?.dados.org, "sjc");
   assert.equal((await idbGet<{ org: string }>(chaveEmp))?.dados.org, "emp");
+
+  // Fluxo de lerColecaoComCache: hit, miss e fallback.
+  const perfilAdmin = { uid: "u-cache", active: true, role: "admin" } as UserProfile;
+  const acesso = { uid: "u-cache", perfil: perfilAdmin, membro: null };
+
+  function versoesOk(catalogo: number): LeituraVersoes {
+    const versoes: VersoesOrganizacao = { ...versoesZeradas(), catalogo_versao: catalogo };
+    return { status: "ok", versoes };
+  }
+
+  function depsDeTeste(opts: {
+    leitura: LeituraVersoes;
+    idb?: Map<string, RegistroCache>;
+    incerto?: boolean;
+  }): DependenciasLeituraCache & { idb: Map<string, RegistroCache> } {
+    const idb = opts.idb ?? new Map<string, RegistroCache>();
+    return {
+      idb,
+      lerVersoes: async () => opts.leitura,
+      lerIdb: async <T,>(chave: string) => (idb.get(chave) as RegistroCache<T> | undefined) ?? null,
+      gravarIdb: async (registro) => {
+        idb.set(registro.chave, registro);
+      },
+      lerSnapshot: async () => null,
+      versaoNaoConfiavel: () => !!opts.incerto,
+    };
+  }
+
+  let leituras = 0;
+  const carregar = async () => {
+    leituras += 1;
+    return { itens: ["fresco"] };
+  };
+
+  const hitDeps = depsDeTeste({ leitura: versoesOk(3) });
+  const chaveHit = "u-cache|org-prefeitura-sjc|admin|catalogo-hit";
+  hitDeps.idb.set(chaveHit, {
+    chave: chaveHit,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-hit",
+    versao: 3,
+    dados: { itens: ["cache"] },
+    salvoEm: Date.now(),
+  });
+  leituras = 0;
+  const hitFluxo = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-hit",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    hitDeps
+  );
+  assert.equal(hitFluxo.origem, "idb");
+  assert.equal(hitFluxo.leiturasColecao, false);
+  assert.deepEqual(hitFluxo.dados, { itens: ["cache"] });
+  assert.equal(leituras, 0);
+
+  const missDeps = depsDeTeste({ leitura: versoesOk(4), idb: hitDeps.idb });
+  leituras = 0;
+  const missFluxo = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-hit",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    missDeps
+  );
+  assert.equal(missFluxo.origem, "firestore");
+  assert.equal(missFluxo.leiturasColecao, true);
+  assert.deepEqual(missFluxo.dados, { itens: ["fresco"] });
+  assert.equal(leituras, 1);
+
+  leituras = 0;
+  const fallbackAusente = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-ausente",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    depsDeTeste({ leitura: { status: "ausente" } })
+  );
+  assert.equal(fallbackAusente.origem, "firestore-sem-versao");
+  assert.equal(fallbackAusente.leiturasColecao, true);
+  assert.equal(leituras, 1);
+
+  leituras = 0;
+  const negado = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-negado",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    depsDeTeste({ leitura: { status: "negado" } })
+  );
+  assert.equal(negado.origem, "firestore-sem-versao");
+  assert.equal(negado.leiturasColecao, true);
+  assert.equal(leituras, 1);
+
+  // Versão antiga depois de bump falho não vale como hit.
+  limparEstadoVersoesParaTeste();
+  marcarVersoesNaoConfiaveis("org-prefeitura-sjc", ["catalogo_versao"]);
+  assert.equal(versaoNaoConfiavel("org-prefeitura-sjc", "catalogo_versao"), true);
+  const sujoDeps = depsDeTeste({ leitura: versoesOk(3), idb: hitDeps.idb, incerto: true });
+  leituras = 0;
+  const sujo = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-hit",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+    },
+    sujoDeps
+  );
+  assert.equal(sujo.leiturasColecao, true);
+  assert.equal(leituras, 1);
+  limparEstadoVersoesParaTeste();
+
+  assert.equal(promptsCacheConfere("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"), true);
+  assert.equal(promptsCacheConfere("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"), false);
+  assert.equal(promptsCacheConfere(null, "2026-01-01T00:00:00.000Z"), false);
+
+  const catalogoFonte = readFileSync(resolve(process.cwd(), "src/contexts/CatalogoContext.tsx"), "utf8");
+  assert.equal(catalogoFonte.includes("if (!solicitado || !organizacaoId) return;"), true);
+  assert.equal(/useEffect\(\(\) => \{\s*void recarregar\(\);/.test(catalogoFonte), false);
+  const intelFonte = readFileSync(resolve(process.cwd(), "src/contexts/PopIntelligenceContext.tsx"), "utf8");
+  assert.equal(intelFonte.includes("useCatalogoEstado"), true);
+  assert.equal(intelFonte.includes("if (!ativo) return;\n    solicitarCatalogo();"), true);
+  const promptsFonte = readFileSync(resolve(process.cwd(), "src/contexts/PopiDataContext.tsx"), "utf8");
+  assert.equal(promptsFonte.includes("PROMPTS_TTL_MS"), false);
+  assert.equal(promptsFonte.includes("promptsCacheConfere"), true);
+
+  // Não há exclusão de secretaria no app; criar e editar passam por saveSecretariaToFirestore.
+  const syncFonte = readFileSync(resolve(process.cwd(), "src/firebaseSync.ts"), "utf8");
+  assert.equal(syncFonte.includes("deleteSecretaria"), false);
+  const secretariasAdmin = readFileSync(resolve(process.cwd(), "src/components/SecretariaAdmin.tsx"), "utf8");
+  assert.equal(/excluir|deleteSecretaria|apagar secretaria/i.test(secretariasAdmin), false);
 
   console.log("cacheLeituras: ok");
 }

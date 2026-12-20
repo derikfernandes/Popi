@@ -8,6 +8,9 @@ import {
   getDoc,
   increment,
   setDoc,
+  type Firestore,
+  type Transaction,
+  type WriteBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import {
@@ -17,6 +20,10 @@ import {
   type LeituraVersoes,
   type VersoesOrganizacao,
 } from "./utils/orgMetaVersoes";
+import {
+  limparVersoesNaoConfiaveis,
+  marcarVersoesNaoConfiaveis,
+} from "./utils/versoesCacheEstado";
 import {
   base64ParaBytes,
   bytesParaBase64,
@@ -43,8 +50,83 @@ function ehPermissao(err: unknown): boolean {
   return code === "permission-denied" || msg.includes("permission") || msg.includes("insufficient");
 }
 
-function caminhoVersoes(orgId: string) {
-  return doc(db, "organizacoes", orgId, "_meta", "versoes");
+function caminhoVersoes(orgId: string, banco: Firestore = db) {
+  return doc(banco, "organizacoes", orgId, "_meta", "versoes");
+}
+
+function camposDeBump(campos: CampoVersao[]): CampoVersao[] {
+  return [...new Set(campos)].filter((c) => (CAMPOS_VERSAO as readonly string[]).includes(c));
+}
+
+/** Payload de incremento (+1) para entrar no mesmo batch ou transação da gravação. */
+export function payloadIncrementoVersoes(campos: CampoVersao[]): Record<string, unknown> | null {
+  const unicos = camposDeBump(campos);
+  if (unicos.length === 0) return null;
+  const payload: Record<string, unknown> = { atualizado_em: new Date().toISOString() };
+  for (const campo of unicos) payload[campo] = increment(1);
+  return payload;
+}
+
+export function anexarBumpNoBatch(
+  batch: WriteBatch,
+  orgId: string | null | undefined,
+  campos: CampoVersao[],
+  banco: Firestore = db
+): void {
+  if (!orgId) return;
+  const payload = payloadIncrementoVersoes(campos);
+  if (!payload) return;
+  batch.set(caminhoVersoes(orgId, banco), payload, { merge: true });
+}
+
+export function anexarBumpNaTransacao(
+  tx: Transaction,
+  orgId: string | null | undefined,
+  campos: CampoVersao[],
+  banco: Firestore = db
+): void {
+  if (!orgId) return;
+  const payload = payloadIncrementoVersoes(campos);
+  if (!payload) return;
+  tx.set(caminhoVersoes(orgId, banco), payload, { merge: true });
+}
+
+export function erroDePermissao(err: unknown): boolean {
+  return ehPermissao(err);
+}
+
+/**
+ * Tenta gravar junto com o bump. Se o commit conjunto falhar por permissão
+ * (rules ainda sem `_meta`), grava só o dado principal e marca a versão como
+ * não confiável, para a próxima leitura não reutilizar o cache antigo.
+ */
+export async function executarEscritaComBump<T>(opts: {
+  orgId: string | null | undefined;
+  campos: CampoVersao[];
+  comBump: () => Promise<T>;
+  semBump: () => Promise<T>;
+  /** Quando a transação devolve falha de negócio sem gravar, não mexe no estado do cache. */
+  gravou?: (resultado: T) => boolean;
+}): Promise<T> {
+  const { orgId, campos } = opts;
+  if (!orgId || camposDeBump(campos).length === 0) return opts.semBump();
+  const gravou = opts.gravou ?? (() => true);
+  try {
+    const resultado = await opts.comBump();
+    if (gravou(resultado)) {
+      limparVersoesNaoConfiaveis(orgId, camposDeBump(campos));
+      invalidarVersoesMemoria(orgId);
+    }
+    return resultado;
+  } catch (err) {
+    if (!ehPermissao(err)) throw err;
+    const resultado = await opts.semBump();
+    if (gravou(resultado)) {
+      marcarVersoesNaoConfiaveis(orgId, camposDeBump(campos));
+      invalidarVersoesMemoria(orgId);
+    }
+    return resultado;
+  }
 }
 
 export function invalidarVersoesMemoria(orgId?: string): void {
@@ -75,23 +157,28 @@ export async function lerVersoesOrganizacao(orgId: string): Promise<LeituraVerso
 }
 
 /**
- * Sobe as versões pedidas em +1. Cria o documento se ainda não existir.
- * Nunca lança: a gravação principal já aconteceu.
+ * Sobe as versões pedidas em +1 depois de uma gravação que não cabe no mesmo commit.
+ * Nunca lança. Se falhar, a versão antiga deixa de valer como cache.
  */
 export async function bumpVersoesOrganizacao(
   orgId: string | null | undefined,
   campos: CampoVersao[]
-): Promise<void> {
-  if (!orgId || campos.length === 0) return;
-  const unicos = [...new Set(campos)].filter((c) => (CAMPOS_VERSAO as readonly string[]).includes(c));
-  if (unicos.length === 0) return;
-  const payload: Record<string, unknown> = { atualizado_em: new Date().toISOString() };
-  for (const campo of unicos) payload[campo] = increment(1);
+): Promise<boolean> {
+  if (!orgId || campos.length === 0) return true;
+  const unicos = camposDeBump(campos);
+  if (unicos.length === 0) return true;
+  const payload = payloadIncrementoVersoes(unicos);
+  if (!payload) return true;
   try {
     await setDoc(caminhoVersoes(orgId), payload, { merge: true });
+    limparVersoesNaoConfiaveis(orgId, unicos);
     invalidarVersoesMemoria(orgId);
+    return true;
   } catch (err) {
+    marcarVersoesNaoConfiaveis(orgId, unicos);
+    invalidarVersoesMemoria(orgId);
     console.warn("Cache: não foi possível atualizar as versões da organização.", err);
+    return false;
   }
 }
 
