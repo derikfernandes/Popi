@@ -12,7 +12,6 @@ import { db } from "./firebase";
 import { KNOWLEDGE_ENTITY_TYPES, type PopiIntelligenceDoc } from "./types/intelligence";
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo, ValidacaoEntidade } from "./types/catalogo";
 import type { MembroOrganizacao, UserProfile } from "./types";
-import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 import { normalizeEntityStem } from "./utils/entityNormalization";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
 import { sincronizarRelacoesDoPopi, type ResultadoGravacaoRelacoes } from "./firebaseRelacoes";
@@ -52,6 +51,9 @@ import {
   type ContextoCatalogoIA,
   type FluxoCatalogo,
 } from "./utils/catalogoContexto";
+import { bumpVersoesOrganizacao } from "./firebaseMeta";
+import { lerColecaoComCache } from "./utils/leituraCacheada";
+import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 
 const SECRETARIAS_POR_CONSULTA = 10;
 const GRAVACOES_EM_PARALELO = 4;
@@ -141,6 +143,8 @@ export async function atualizarValidacaoDeEntidades(
     }
     await lote.commit();
   }
+  await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+  invalidarCacheCatalogo();
   return { validacao, atualizado_em: agoraIso };
 }
 
@@ -156,6 +160,8 @@ export async function salvarDefinicaoDaEntidade(
   const lote = writeBatch(db);
   lote.update(ref, stripUndefinedDeep(campos));
   await lote.commit();
+  await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+  invalidarCacheCatalogo();
   return campos;
 }
 
@@ -181,6 +187,8 @@ export async function reclassificarEntidade(
     tx.set(refNova, stripUndefinedDeep(plano.nova));
     tx.update(refAntiga, stripUndefinedDeep(plano.camposDaAntiga));
   });
+  await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+  invalidarCacheCatalogo();
 }
 
 export type ResultadoRenomear =
@@ -252,8 +260,11 @@ export async function renomearEntidade(
     if (plano.ok === false) return plano;
     tx.update(ref, stripUndefinedDeep(plano.campos));
     return { ok: true, campos: plano.campos, voltaAValidar: plano.voltaAValidar };
-  }).then((resultado) => {
-    if (resultado.ok) invalidarCacheCatalogo();
+  }).then(async (resultado) => {
+    if (resultado.ok) {
+      invalidarCacheCatalogo();
+      await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+    }
     return resultado;
   });
 }
@@ -285,8 +296,11 @@ export async function desfazerRenomeacaoDaEntidade(
     if (plano.ok === false) return plano;
     tx.update(ref, stripUndefinedDeep(plano.campos));
     return { ok: true, campos: plano.campos, nomeRestaurado: plano.nomeRestaurado, validacao: plano.validacao, quemValidou: plano.quemValidou };
-  }).then((resultado) => {
-    if (resultado.ok) invalidarCacheCatalogo();
+  }).then(async (resultado) => {
+    if (resultado.ok) {
+      invalidarCacheCatalogo();
+      await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+    }
     return resultado;
   });
 }
@@ -350,13 +364,19 @@ export function previaFusao(pedido: PedidoDeFusao): Promise<ResultadoPrevia> {
 
 export async function fundirEntidades(pedido: PedidoDeFusao): Promise<ResultadoFusao> {
   const resultado = await fundirEntidadesNoBanco(db, pedido);
-  if (resultado.ok) invalidarCacheCatalogo();
+  if (resultado.ok) {
+    invalidarCacheCatalogo();
+    await bumpVersoesOrganizacao(pedido.organizacaoId, ["catalogo_versao", "relacoes_versao"]);
+  }
   return resultado;
 }
 
 export async function desfazerFusao(pedido: PedidoDeDesfazer): Promise<ResultadoDesfazer> {
   const resultado = await desfazerFusaoNoBanco(db, pedido);
-  if (resultado.ok) invalidarCacheCatalogo();
+  if (resultado.ok) {
+    invalidarCacheCatalogo();
+    await bumpVersoesOrganizacao(pedido.organizacaoId, ["catalogo_versao", "relacoes_versao"]);
+  }
   return resultado;
 }
 
@@ -483,6 +503,10 @@ async function sincronizarAgora(
 
   await Promise.all(Array.from({ length: Math.min(GRAVACOES_EM_PARALELO, entradas.length) }, trabalhador));
   resultado.relacoes = await sincronizarRelacoesDoPopi(intel, organizacaoId, uid);
+  if (resultado.criadas + resultado.atualizadas > 0) {
+    invalidarCacheCatalogo();
+    await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+  }
   return resultado;
 }
 
@@ -496,7 +520,7 @@ export interface ResultadoCarregamentoCatalogo {
  * Lê o catálogo visível para a pessoa. Risco, controle e dado são lidos por secretaria
  * (as regras só liberam a consulta com o filtro); os demais tipos vêm inteiros.
  */
-export async function carregarCatalogoDaOrganizacao(
+async function carregarCatalogoDireto(
   organizacaoId: string,
   perfil: UserProfile | null,
   membro: MembroOrganizacao | null
@@ -534,6 +558,33 @@ export async function carregarCatalogoDaOrganizacao(
   return { catalogo: agruparCatalogoPorTipo([...unicas.values()]), tiposComFalha };
 }
 
+/**
+ * Lê o catálogo visível para a pessoa. Risco, controle e dado são lidos por secretaria
+ * (as regras só liberam a consulta com o filtro); os demais tipos vêm inteiros.
+ * Reusa IndexedDB quando `_meta/versoes` bate; snapshot gzip só para admin.
+ */
+export async function carregarCatalogoDaOrganizacao(
+  organizacaoId: string,
+  perfil: UserProfile | null,
+  membro: MembroOrganizacao | null
+): Promise<ResultadoCarregamentoCatalogo> {
+  const uid = perfil?.uid || "";
+  if (!uid) return carregarCatalogoDireto(organizacaoId, perfil, membro);
+
+  const resultado = await lerColecaoComCache<ResultadoCarregamentoCatalogo>({
+    orgId: organizacaoId,
+    acesso: { uid, perfil, membro },
+    tipo: "catalogo",
+    campoVersao: "catalogo_versao",
+    snapshot: "snapshot_catalogo",
+    snapshotSomenteAdmin: true,
+    carregarFirestore: () => carregarCatalogoDireto(organizacaoId, perfil, membro),
+    carregarCompletoAdmin: () => carregarCatalogoDireto(organizacaoId, perfil, membro),
+    cacheavel: (dados) => dados.tiposComFalha.length === 0,
+  });
+  return resultado.dados;
+}
+
 /** "São diferentes": a pessoa conferiu e as duas entidades não são a mesma coisa; o aviso some. */
 export async function descartarPossivelDuplicata(
   organizacaoId: string,
@@ -542,5 +593,7 @@ export async function descartarPossivelDuplicata(
 ): Promise<{ possivel_duplicata_de: null; atualizado_em: string }> {
   const campos = { possivel_duplicata_de: null, atualizado_em: new Date().toISOString(), atualizado_por: uid };
   await updateDoc(doc(db, caminhoCatalogo(organizacaoId, entidade.tipo), entidade.id), campos);
+  await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+  invalidarCacheCatalogo();
   return { possivel_duplicata_de: null, atualizado_em: campos.atualizado_em };
 }

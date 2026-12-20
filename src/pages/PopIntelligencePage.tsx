@@ -3,10 +3,7 @@ import { linkEhDoCatalogo } from "../utils/linkEntidade";
 import { ocultarEntidadeDoGrafo, restaurarEntidadeDoGrafo } from "../utils/knowledgeGraph";
 import { AlertCircle, ChevronDown, PanelTopClose, X } from "lucide-react";
 import { usePopiData } from "../contexts/PopiDataContext";
-import {
-  PopIntelligenceProvider,
-  usePopIntelligence,
-} from "../contexts/PopIntelligenceContext";
+import { usePopIntelligence } from "../contexts/PopIntelligenceContext";
 import PageLoading from "../components/PageLoading";
 import OrgFilter from "../components/OrgFilter";
 import IntelligenceTopMetrics from "../components/intelligence/IntelligenceTopMetrics";
@@ -18,7 +15,7 @@ import IntelligencePerspectiveBar, {
   type IntelligenceMainView,
 } from "../components/intelligence/IntelligencePerspectiveBar";
 import IntelligenceDiagnosticsPanel from "../components/intelligence/IntelligenceDiagnosticsPanel";
-import { CatalogoProvider, useCatalogo } from "../contexts/CatalogoContext";
+import { useCatalogo } from "../contexts/CatalogoContext";
 import CatalogoEntidadesPanel from "../components/intelligence/CatalogoEntidadesPanel";
 import {
   KNOWLEDGE_ENTITY_TYPES,
@@ -30,6 +27,7 @@ function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
   const { recarregar: recarregarCatalogo, pendentes } = useCatalogo();
   const {
+    ativar,
     loading,
     graph,
     subgraph,
@@ -66,6 +64,11 @@ function PopIntelligenceWorkspace() {
   } = usePopIntelligence();
 
   const estavaAnalisando = useRef(false);
+  const [hidratacaoPedida, setHidratacaoPedida] = useState(false);
+  useEffect(() => {
+    ativar();
+    setHidratacaoPedida(true);
+  }, [ativar]);
   useEffect(() => {
     if (progress.running) {
       estavaAnalisando.current = true;
@@ -201,7 +204,7 @@ function PopIntelligenceWorkspace() {
     }
   }, [filters.hiddenNodeIds, selectedNodeId, selectedEdge, clearSelection]);
 
-  if ((loading || syncingCloud) && graph.nodes.length === 0) {
+  if ((!hidratacaoPedida || loading || syncingCloud) && graph.nodes.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <PageLoading label="Carregando Central POP Intelligence..." />
@@ -388,11 +391,5 @@ function PopIntelligenceWorkspace() {
 }
 
 export default function PopIntelligencePage() {
-  return (
-    <CatalogoProvider>
-      <PopIntelligenceProvider>
-        <PopIntelligenceWorkspace />
-      </PopIntelligenceProvider>
-    </CatalogoProvider>
-  );
+  return <PopIntelligenceWorkspace />;
 }

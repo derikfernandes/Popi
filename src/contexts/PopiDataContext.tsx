@@ -70,6 +70,9 @@ import {
   type QaPopiResponse,
 } from "../services/popiApi";
 import { cacheGet, cacheSet, cacheInvalidate, dedupeAsync } from "../utils/cache";
+import { lerColecaoComCache } from "../utils/leituraCacheada";
+import { idbLimparTudo } from "../utils/idbCache";
+import { invalidarVersoesMemoria } from "../firebaseMeta";
 import {
   orgScopedKey,
   secretariasMemoryCacheKey,
@@ -87,7 +90,8 @@ const SECRETARIAS_CACHE_KEY = secretariasMemoryCacheKey();
 const PROMPTS_CACHE_KEY = "global-prompts";
 const SECRETARIAS_TTL_MS = 5 * 60 * 1000;
 const PROMPTS_TTL_MS = 10 * 60 * 1000;
-const ORPHAN_PURGE_SESSION_KEY = "popi_orphan_purged";
+const ORPHAN_PURGE_KEY = "popi_orphan_purged_at";
+const ORPHAN_PURGE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const EMPTY_POPI_INPUT: POPIInput = {
   role_or_position: "",
@@ -210,8 +214,8 @@ interface PopiDataContextValue {
   /** Carrega prompts globais sob demanda (form/workspace/admin). */
   ensurePromptsLoaded: () => Promise<void>;
   promptsReady: boolean;
-  /** Limpeza de órfãos (admin), no máximo uma vez por sessão. */
-  runOrphanPurgeOnce: () => Promise<void>;
+  /** Limpeza de órfãos (admin), no máximo uma vez por semana, ou sob demanda. */
+  runOrphanPurgeOnce: (opts?: { force?: boolean }) => Promise<void>;
 }
 
 const PopiDataContext = createContext<PopiDataContextValue | null>(null);
@@ -424,10 +428,20 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       }
 
       const includeLegacy = shouldIncludeLegacyDocs(profile, org.id);
-      const cloudSecs = await dedupeAsync(
-        `load-secretarias:${org.id}:${includeLegacy ? "legacy" : "org"}`,
-        () => loadSecretariasFromFirestore(org.id, { includeLegacy })
-      );
+      const acesso = { uid: profile.uid, perfil: profile, membro };
+      const cloudSecs = (
+        await lerColecaoComCache<Secretaria[]>({
+          orgId: org.id,
+          acesso,
+          tipo: "secretarias",
+          campoVersao: "secretarias_versao",
+          carregarFirestore: () =>
+            dedupeAsync(
+              `load-secretarias:${org.id}:${includeLegacy ? "legacy" : "org"}`,
+              () => loadSecretariasFromFirestore(org.id, { includeLegacy })
+            ),
+        })
+      ).dados;
       if (loadGen !== orgLoadGenRef.current) return;
       if (cloudSecs.length > 0) {
         setSecretarias(
@@ -443,10 +457,19 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const popiScope = asOrgAdmin
         ? ("all" as const)
         : membro?.secretaria_ids || [];
-      const cloudPopis = await dedupeAsync(
-        `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}:${includeLegacy ? "legacy" : "org"}`,
-        () => loadPOPIsFromFirestore(popiScope, org.id, { includeLegacy })
-      );
+      const cloudPopis = (
+        await lerColecaoComCache<POPI[]>({
+          orgId: org.id,
+          acesso,
+          tipo: "popis",
+          campoVersao: "popis_versao",
+          carregarFirestore: () =>
+            dedupeAsync(
+              `load-popis:${profile.uid}:${org.id}:${asOrgAdmin ? "admin" : "user"}:${includeLegacy ? "legacy" : "org"}`,
+              () => loadPOPIsFromFirestore(popiScope, org.id, { includeLegacy })
+            ),
+        })
+      ).dados;
       if (loadGen !== orgLoadGenRef.current) return;
       if (cloudPopis.length > 0) {
         setPopis(
@@ -533,6 +556,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const loadGen = orgLoadGenRef.current;
       setSyncingCloud(true);
       clearWorkspaceState();
+      invalidarVersoesMemoria();
 
       try {
         // Só troca para uma organização que o usuário pode ver (vínculo ou admin global).
@@ -692,6 +716,8 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         cacheInvalidate(PROMPTS_CACHE_KEY);
         clearOrgScopedLocalStorage(undefined);
         clearWorkspaceState();
+        invalidarVersoesMemoria();
+        void idbLimparTudo();
       }
     });
 
@@ -1488,13 +1514,16 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
     await hydratePromptsFromCloud(user, profile, promptsLoadGenRef.current);
   }, [hydratePromptsFromCloud]);
 
-  const runOrphanPurgeOnce = useCallback(async () => {
+  const runOrphanPurgeOnce = useCallback(async (opts?: { force?: boolean }) => {
     if (!isGlobalAdmin(userProfile)) return;
-    if (sessionStorage.getItem(ORPHAN_PURGE_SESSION_KEY) === "1") return;
+    if (!opts?.force) {
+      const last = Number(localStorage.getItem(ORPHAN_PURGE_KEY) || 0);
+      if (last && Date.now() - last < ORPHAN_PURGE_INTERVAL_MS) return;
+    }
 
     await dedupeAsync("purge-orphan-popis", async () => {
       await purgeOrphanPopiTreesFromFirestore();
-      sessionStorage.setItem(ORPHAN_PURGE_SESSION_KEY, "1");
+      localStorage.setItem(ORPHAN_PURGE_KEY, String(Date.now()));
     });
   }, [userProfile]);
 

@@ -31,6 +31,8 @@ import {
 } from "./utils/relacoesCatalogo";
 import { MAX_SALTOS_DE_REDIRECIONAMENTO } from "./utils/catalogoEntidades";
 import type { GraphEdge, GraphNode } from "./types/intelligence";
+import { bumpVersoesOrganizacao } from "./firebaseMeta";
+import { lerColecaoComCache } from "./utils/leituraCacheada";
 
 const SECRETARIAS_POR_CONSULTA = 10;
 const GRAVACOES_EM_PARALELO = 4;
@@ -54,7 +56,7 @@ function erroDePermissao(err: unknown): boolean {
  * Lê as relações que a pessoa pode ver. Admin da organização lê a coleção inteira; os demais
  * consultam por secretaria (as regras só liberam a consulta com esse filtro).
  */
-export async function carregarRelacoesDaOrganizacao(
+async function carregarRelacoesDireto(
   organizacaoId: string,
   perfil: UserProfile | null,
   membro: MembroOrganizacao | null
@@ -81,6 +83,31 @@ export async function carregarRelacoesDaOrganizacao(
     console.warn("Relações: não foi possível ler.", err);
     return [];
   }
+}
+
+/**
+ * Lê as relações que a pessoa pode ver. Admin da organização lê a coleção inteira; os demais
+ * consultam por secretaria (as regras só liberam a consulta com esse filtro).
+ * Reusa IndexedDB quando a versão bate; snapshot gzip só para admin.
+ */
+export async function carregarRelacoesDaOrganizacao(
+  organizacaoId: string,
+  perfil: UserProfile | null,
+  membro: MembroOrganizacao | null
+): Promise<RelacaoCatalogo[]> {
+  const uid = perfil?.uid || "";
+  if (!uid || !organizacaoId) return carregarRelacoesDireto(organizacaoId, perfil, membro);
+  const resultado = await lerColecaoComCache<RelacaoCatalogo[]>({
+    orgId: organizacaoId,
+    acesso: { uid, perfil, membro },
+    tipo: "relacoes",
+    campoVersao: "relacoes_versao",
+    snapshot: "snapshot_relacoes",
+    snapshotSomenteAdmin: true,
+    carregarFirestore: () => carregarRelacoesDireto(organizacaoId, perfil, membro),
+    carregarCompletoAdmin: () => carregarRelacoesDireto(organizacaoId, perfil, membro),
+  });
+  return resultado.dados;
 }
 
 /**
@@ -263,6 +290,9 @@ export async function sincronizarRelacoesDoPopi(
     resultado.falhas++;
     console.warn("Relações: falha ao registrar as relações do POPI.", err);
   }
+  if (resultado.criadas + resultado.atualizadas > 0) {
+    await bumpVersoesOrganizacao(organizacaoId, ["relacoes_versao"]);
+  }
   return resultado;
 }
 
@@ -299,7 +329,11 @@ export async function sincronizarRelacoesCruzadas(
     if (rel) relacoes.push(rel);
   }
   const aproveitadas = aproveitarIdsExistentes(relacoes, contexto.relacoesExistentes || []);
-  return gravarVarias(contexto.organizacaoId, aproveitadas, contexto.uid, agoraIso);
+  const gravado = await gravarVarias(contexto.organizacaoId, aproveitadas, contexto.uid, agoraIso);
+  if (gravado.criadas + gravado.atualizadas > 0) {
+    await bumpVersoesOrganizacao(contexto.organizacaoId, ["relacoes_versao"]);
+  }
+  return gravado;
 }
 
 export interface PedidoValidacaoRelacao {
@@ -331,6 +365,7 @@ export async function validarRelacaoDoGrafo(pedido: PedidoValidacaoRelacao): Pro
   if (existente) {
     const ref = doc(db, caminhoRelacoes(pedido.organizacaoId), existente.id);
     await updateDoc(ref, stripUndefinedDeep(campos));
+    await bumpVersoesOrganizacao(pedido.organizacaoId, ["relacoes_versao"]);
     return { ok: true, relacao: { ...existente, ...campos } as RelacaoCatalogo };
   }
 
@@ -364,5 +399,6 @@ export async function validarRelacaoDoGrafo(pedido: PedidoValidacaoRelacao): Pro
     if (snap.exists()) tx.update(ref, stripUndefinedDeep(campos));
     else tx.set(ref, stripUndefinedDeep(relacao));
   });
+  await bumpVersoesOrganizacao(pedido.organizacaoId, ["relacoes_versao"]);
   return { ok: true, relacao };
 }

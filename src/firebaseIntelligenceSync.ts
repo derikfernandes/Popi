@@ -23,6 +23,8 @@ import type {
 } from "./types/intelligence";
 import { buildAllowedScopeKeys } from "./utils/entityNormalization";
 import { intelligenceLocalCacheKey } from "./utils/orgStorage";
+import { bumpVersoesOrganizacao } from "./firebaseMeta";
+import { lerColecaoComCache } from "./utils/leituraCacheada";
 import {
   belongsToOrganizacao,
   effectiveOrganizacaoId,
@@ -219,7 +221,7 @@ async function loadFallbackExtractionsForPopis(
 /**
  * Carrega a base de conhecimento da organização ativa.
  */
-export async function loadIntelligenceStateFromFirestore(
+async function loadIntelligenceStateDireto(
   profile: UserProfile | null,
   visiblePopiIds: string[],
   scope?: IntelligenceLoadScope | null
@@ -404,6 +406,42 @@ export async function loadIntelligenceStateFromFirestore(
   return merged;
 }
 
+/**
+ * Carrega a base de conhecimento da organização ativa.
+ * Com `_meta/versoes` estável, reusa o IndexedDB e não relê as coleções.
+ */
+export async function loadIntelligenceStateFromFirestore(
+  profile: UserProfile | null,
+  visiblePopiIds: string[],
+  scope?: IntelligenceLoadScope | null
+): Promise<LocalIntelligenceSnapshot> {
+  if (!profile || !isActiveUser(profile) || !scope?.organizacaoId) {
+    return emptySnapshot();
+  }
+  const resultado = await lerColecaoComCache<LocalIntelligenceSnapshot>({
+    orgId: scope.organizacaoId,
+    acesso: { uid: profile.uid, perfil: profile, membro: scope.membro || null },
+    tipo: "intelligence",
+    campoVersao: "intelligence_versao",
+    carregarFirestore: () => loadIntelligenceStateDireto(profile, visiblePopiIds, scope),
+  });
+  const visibleSet = new Set(visiblePopiIds);
+  const snap = resultado.dados;
+  const extractions: Record<string, PopiIntelligenceDoc> = {};
+  for (const [id, ext] of Object.entries(snap.extractions || {})) {
+    if (visibleSet.has(id)) extractions[id] = ext;
+  }
+  return {
+    extractions,
+    crossRelations: (snap.crossRelations || []).filter((r) => r.source_popi_ids?.every((id) => visibleSet.has(id))),
+    validations: Object.fromEntries(
+      Object.entries(snap.validations || {}).filter(([, v]) => v.source_popi_ids?.every((id) => visibleSet.has(id)))
+    ),
+    diagnostics: (snap.diagnostics || []).filter((d) => d.source_popi_ids?.every((id) => visibleSet.has(id))),
+    runs: (snap.runs || []).filter((r) => r.popi_ids?.every((id) => visibleSet.has(id))),
+  };
+}
+
 export async function savePopiIntelligenceToFirestore(
   docData: PopiIntelligenceDoc
 ): Promise<void> {
@@ -412,6 +450,7 @@ export async function savePopiIntelligenceToFirestore(
   if (!topLevelCollectionsBlocked) {
     try {
       await setDoc(doc(db, "popi_intelligence", clean.popi_id), clean);
+      await bumpVersoesOrganizacao(clean.organizacao_id, ["intelligence_versao"]);
       return;
     } catch (err) {
       if (isPermissionDeniedError(err)) {
@@ -428,6 +467,7 @@ export async function savePopiIntelligenceToFirestore(
       doc(db, "popis", clean.popi_id, "classifications", FALLBACK_CLASSIFICATION_DOC_ID),
       compact
     );
+    await bumpVersoesOrganizacao(clean.organizacao_id, ["intelligence_versao"]);
   } catch (err) {
     console.warn("Aviso ao salvar fallback kg_extraction no Firestore:", err);
   }
@@ -479,6 +519,13 @@ export async function saveTransversalKnowledgeToFirestore(params: {
     if (ops > 0) {
       await batch.commit();
     }
+    const orgBump =
+      params.organizacaoId ||
+      params.diagnostics.find((d) => d.organizacao_id)?.organizacao_id ||
+      null;
+    if (params.diagnostics.length > 0) {
+      await bumpVersoesOrganizacao(orgBump, ["intelligence_versao"]);
+    }
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       topLevelCollectionsBlocked = true;
@@ -494,6 +541,7 @@ export async function saveValidationToFirestore(
   if (topLevelCollectionsBlocked) return;
   try {
     await setDoc(doc(db, "kg_validations", validation.id), stripUndefinedDeep(validation));
+    await bumpVersoesOrganizacao(validation.organizacao_id, ["intelligence_versao"]);
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       topLevelCollectionsBlocked = true;
@@ -504,11 +552,13 @@ export async function saveValidationToFirestore(
 }
 
 export async function deleteValidationFromFirestore(
-  validationId: string
+  validationId: string,
+  organizacaoId?: string | null
 ): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
     await deleteDoc(doc(db, "kg_validations", validationId));
+    await bumpVersoesOrganizacao(organizacaoId, ["intelligence_versao"]);
   } catch (err) {
     if (!isPermissionDeniedError(err)) {
       console.warn("Aviso ao remover validação do Firestore:", err);
@@ -520,6 +570,7 @@ export async function saveKgRunToFirestore(run: KgRunDoc): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
     await setDoc(doc(db, "kg_runs", run.id), stripUndefinedDeep(run));
+    await bumpVersoesOrganizacao(run.organizacao_id, ["intelligence_versao"]);
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       topLevelCollectionsBlocked = true;
@@ -527,17 +578,24 @@ export async function saveKgRunToFirestore(run: KgRunDoc): Promise<void> {
   }
 }
 
-export async function deletePopiIntelligenceFromFirestore(popiId: string): Promise<void> {
+export async function deletePopiIntelligenceFromFirestore(
+  popiId: string,
+  organizacaoId?: string | null
+): Promise<void> {
   if (topLevelCollectionsBlocked) return;
   try {
     await deleteDoc(doc(db, "popi_intelligence", popiId));
+    await bumpVersoesOrganizacao(organizacaoId, ["intelligence_versao"]);
   } catch {
     // Best-effort cleanup
   }
 }
 
 /** Remove diagnósticos substituídos por uma nova geração (as validações humanas são preservadas). */
-export async function deleteDiagnosticsFromFirestore(diagnosticIds: string[]): Promise<void> {
+export async function deleteDiagnosticsFromFirestore(
+  diagnosticIds: string[],
+  organizacaoId?: string | null
+): Promise<void> {
   if (topLevelCollectionsBlocked || diagnosticIds.length === 0) return;
   try {
     for (let i = 0; i < diagnosticIds.length; i += 400) {
@@ -547,6 +605,7 @@ export async function deleteDiagnosticsFromFirestore(diagnosticIds: string[]): P
       }
       await batch.commit();
     }
+    await bumpVersoesOrganizacao(organizacaoId, ["intelligence_versao"]);
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       topLevelCollectionsBlocked = true;

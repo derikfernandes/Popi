@@ -18,6 +18,7 @@ import {
 import { handleFirestoreError, OperationType } from './firebaseErrors';
 import { DEFAULT_PROMPTS } from './constants/defaultPrompts';
 import { listPopisForOrg, listSecretariasForOrg, type OrgQueryOptions } from './orgQueries';
+import { bumpVersoesOrganizacao } from './firebaseMeta';
 
 const PROMPT_METADATA_KEYS = new Set(['updated_at', 'updated_by']);
 
@@ -166,6 +167,7 @@ export async function saveSecretariaToFirestore(sec: Secretaria): Promise<void> 
   const path = `secretarias/${sec.id}`;
   try {
     await setDoc(doc(db, 'secretarias', sec.id), sec);
+    await bumpVersoesOrganizacao(sec.organizacao_id, ['secretarias_versao']);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -194,6 +196,7 @@ export async function savePOPIToFirestore(popi: POPI): Promise<void> {
   const path = `popis/${popi.id}`;
   try {
     await setDoc(doc(db, 'popis', popi.id), popi);
+    await bumpVersoesOrganizacao(popi.organizacao_id, ['popis_versao']);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -268,6 +271,8 @@ export async function movePopiToOrganizacao(params: {
 
   try {
     await setDoc(doc(db, 'popis', popiId), updated);
+    await bumpVersoesOrganizacao(existing.organizacao_id, ['popis_versao', 'intelligence_versao']);
+    await bumpVersoesOrganizacao(targetOrganizacaoId, ['popis_versao', 'intelligence_versao']);
 
     const intelRef = doc(db, 'popi_intelligence', popiId);
     const intelSnap = await getDoc(intelRef);
@@ -288,6 +293,10 @@ export async function movePopiToOrganizacao(params: {
 export async function deletePOPIFromFirestore(popiId: string): Promise<void> {
   const path = `popis/${popiId}`;
   try {
+    const master = await getDoc(doc(db, 'popis', popiId));
+    const orgId = master.exists()
+      ? ((master.data() as POPI).organizacao_id || null)
+      : null;
     // Remove nested data first — otherwise o console ainda mostra o ID (documento órfão).
     for (const sub of POPI_SUBCOLLECTIONS) {
       await deleteSubcollection(popiId, sub);
@@ -299,6 +308,7 @@ export async function deletePOPIFromFirestore(popiId: string): Promise<void> {
     } catch {
       // Ignora caso a coleção ainda não exista ou não haja extração
     }
+    await bumpVersoesOrganizacao(orgId, ['popis_versao', 'intelligence_versao']);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -571,6 +581,8 @@ export async function saveGlobalPromptsToFirestore(
       updated_at: new Date().toISOString(),
       ...(updatedBy ? { updated_by: updatedBy } : {}),
     });
+    // Prompts são globais: a versão fica no próprio documento (`updated_at`).
+    // O cache local compara esse carimbo; não há `_meta` por organização aqui.
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
