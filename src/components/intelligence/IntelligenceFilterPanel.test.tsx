@@ -95,7 +95,12 @@ assert.match(htmlComPendentes, /data-testid="filter-entity-count-procedimento"[^
 assert.match(htmlComPendentes, /data-testid="filter-entity-pendentes-setor"[^>]*>3 a validar no Catálogo</);
 assert.match(htmlComPendentes, /data-testid="filter-entity-count-setor"[^>]*>0</);
 assert.doesNotMatch(painel({ setor: 0 }), /filter-entity-pendentes-setor/);
-assert.doesNotMatch(html, /grafo-mais-conectados/);
+assert.match(html, /data-testid="grafo-mais-conectados"/);
+assert.match(html, /Por POPIs/);
+assert.match(html, /Por ligações/);
+assert.match(html, /Incluir procedimentos/);
+assert.match(html, /data-testid="chk-incluir-procedimentos-ranking"/);
+assert.doesNotMatch(html, /grafo-mais-conectado-pi/);
 assert.match(html, /data-testid="grafo-entidades-ocultas"/);
 assert.match(html, /Ocultar do grafo/);
 assert.match(html, /data-testid="input-ocultar-entidade"/);

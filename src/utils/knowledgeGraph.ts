@@ -54,6 +54,8 @@ export function createDefaultGraphFilterState(): GraphFilterState {
     showRejected: false,
     regrasLigacoes: [],
     hiddenNodeIds: new Set<string>(),
+    criterioMaisConectados: "popis",
+    incluirProcedimentosNoRanking: false,
   };
 }
 

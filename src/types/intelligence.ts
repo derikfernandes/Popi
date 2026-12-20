@@ -535,6 +535,9 @@ export const TIPO_TODOS = "todos" as const;
 
 export type TipoDaRegraDeLigacoes = KnowledgeEntityType | typeof TIPO_TODOS;
 
+/** Critério do ranking "Mais conectados" e dos hubs destacados no grafo. */
+export type CriterioMaisConectados = "popis" | "ligacoes";
+
 /** "Entidades deste tipo precisam ter pelo menos `minimo` relações ativas." */
 export interface RegraMinimoLigacoes {
   tipo: TipoDaRegraDeLigacoes;
@@ -562,6 +565,16 @@ export interface GraphFilterState {
    * O nó e as ligações dele saem do recorte visível em 2D e 3D.
    */
   hiddenNodeIds: Set<string>;
+  /**
+   * Critério do ranking e dos hubs: em quantos POPIs a entidade aparece, ou o grau de ligações.
+   * Não esconde nós; só muda a ordenação e o destaque.
+   */
+  criterioMaisConectados: CriterioMaisConectados;
+  /**
+   * Quando falso (padrão), procedimentos ficam fora do ranking e dos anéis de hub.
+   * Continuam visíveis no grafo.
+   */
+  incluirProcedimentosNoRanking: boolean;
 }
 
 export interface DiagnosticContextPopi {

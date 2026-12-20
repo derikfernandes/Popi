@@ -4,19 +4,27 @@ import {
   FATOR_ZOOM_ROTULO_COMUM_2D,
   conjuntoArestasAtivas,
   conjuntoNosAtivos,
+  conexoesEntreProcedimentosNoRecorte,
   corDaConexao,
   corDoNo3D,
   deveMostrarRotuloGrafo,
   getNodeRadius,
   getNodeVal3D,
   grausNoRecorteVisivel,
+  idsDosHubsAlinhadosAoCriterio,
   idsDosHubsDoRecorte,
   larguraDaConexao3D,
   noOuVizinhoEstaSelecionado,
   posicionarRotulosSemSobrepor,
   rankingMaisConectados,
   temContextoDeFoco,
+  textoDoItemMaisConectado,
 } from "./knowledgeGraphVisual";
+import {
+  createDefaultGraphFilterState,
+  projectFilteredGraph,
+} from "./knowledgeGraph.ts";
+import type { AssembledKnowledgeGraph, GraphEdge, GraphNode, KnowledgeEntityType, KnowledgeRelationType } from "../types/intelligence";
 
 let ok = 0;
 function check(nome: string, fn: () => void) {
@@ -82,7 +90,7 @@ check("ranking Mais conectados respeita o recorte e o limite", () => {
       { source: "cgm", target: "pop" },
       { source: "cgm", target: "folha" },
     ],
-    3
+    { criterio: "ligacoes", incluirProcedimentos: true, limite: 3 }
   );
   assert.equal(ranking.length, 3);
   assert.equal(ranking[0].id, "cgm");
@@ -90,6 +98,195 @@ check("ranking Mais conectados respeita o recorte e o limite", () => {
   assert.equal(ranking[1].grau, 2);
   assert.ok(ranking.every((item) => item.grau > 0));
   assert.equal(TOP_MAIS_CONECTADOS, 8);
+});
+
+const agora = "2026-03-01T10:00:00.000Z";
+
+function noDoGrafo(
+  id: string,
+  nome: string,
+  tipo: KnowledgeEntityType,
+  popis: string[],
+  extras: Partial<GraphNode> = {}
+): GraphNode {
+  return {
+    id,
+    name: nome,
+    entity_type: tipo,
+    description: "",
+    aliases: [],
+    popi_id: tipo === "procedimento" ? popis[0] || null : null,
+    source_popi_ids: popis,
+    related_popis: popis.map((pid) => ({
+      id: pid,
+      report_number: pid,
+      title: pid,
+      secretaria_id: "sec",
+      secretaria_name: "Sec",
+      department: "Dept",
+      division: "",
+      status: "aprovado",
+    })),
+    secretaria_ids: [],
+    secretaria_names: [],
+    departments: [],
+    evidences: [],
+    confidence: 0.9,
+    confidence_level: "alto",
+    degree: 1,
+    shared_across_popis: popis.length >= 2,
+    catalogo_ref: null,
+    needs_human_review: false,
+    analyzed_at: agora,
+    ...extras,
+  } as GraphNode;
+}
+
+function arestaDoGrafo(id: string, source: string, target: string): GraphEdge {
+  return {
+    id,
+    source,
+    target,
+    relation_type: "UTILIZA" as KnowledgeRelationType,
+    origin_kind: "documented",
+    confidence: 0.9,
+    validation_status: "pending",
+    secretaria_ids: [],
+    source_popi_ids: [],
+  } as unknown as GraphEdge;
+}
+
+const nosRanking = [
+  noDoGrafo("pop-a", "POP A", "procedimento", ["pa"]),
+  noDoGrafo("pop-b", "POP B", "procedimento", ["pb"]),
+  noDoGrafo("pop-c", "POP C", "procedimento", ["pc"]),
+  noDoGrafo("sei", "SEI", "sistema", ["pa", "pb", "pc"]),
+  noDoGrafo("cgm", "Controladoria", "setor", ["pa", "pb"]),
+  noDoGrafo("folha", "Anexo", "documento", ["pa"]),
+  noDoGrafo("risco", "Atraso", "risco", ["pb", "pc"]),
+];
+
+const arestasRanking = [
+  arestaDoGrafo("a-sei", "pop-a", "sei"),
+  arestaDoGrafo("b-sei", "pop-b", "sei"),
+  arestaDoGrafo("c-sei", "pop-c", "sei"),
+  arestaDoGrafo("a-cgm", "pop-a", "cgm"),
+  arestaDoGrafo("b-cgm", "pop-b", "cgm"),
+  arestaDoGrafo("a-folha", "pop-a", "folha"),
+  arestaDoGrafo("b-risco", "pop-b", "risco"),
+  arestaDoGrafo("c-risco", "pop-c", "risco"),
+  arestaDoGrafo("a-b", "pop-a", "pop-b"),
+];
+
+check("Por POPIs ordena pela presença em POPIs distintos e desempata por ligações e nome", () => {
+  const ranking = rankingMaisConectados(nosRanking, arestasRanking, {
+    criterio: "popis",
+    incluirProcedimentos: false,
+  });
+  assert.deepEqual(
+    ranking.map((item) => item.id),
+    ["sei", "risco", "cgm", "folha"]
+  );
+  assert.equal(ranking[0].popis, 3);
+  assert.equal(ranking[1].popis, 2);
+  assert.equal(ranking[2].popis, 2);
+  assert.ok(ranking[1].grau >= ranking[2].grau);
+  assert.ok(ranking.every((item) => item.entity_type !== "procedimento"));
+  assert.match(textoDoItemMaisConectado(ranking[0], "popis"), /3 POPIs/);
+});
+
+check("procedimento fica fora do ranking e dos hubs por padrão", () => {
+  const ranking = rankingMaisConectados(nosRanking, arestasRanking);
+  assert.ok(ranking.every((item) => item.entity_type !== "procedimento"));
+  const hubs = idsDosHubsAlinhadosAoCriterio(nosRanking, arestasRanking);
+  assert.equal(hubs.has("pop-a"), false);
+  assert.equal(hubs.has("pop-b"), false);
+  assert.equal(hubs.has("sei"), true);
+  assert.equal(hubs.has("folha"), false);
+  assert.ok(hubs.size <= 8);
+});
+
+check("Por ligações respeita o toggle de procedimentos", () => {
+  const semPop = rankingMaisConectados(nosRanking, arestasRanking, {
+    criterio: "ligacoes",
+    incluirProcedimentos: false,
+  });
+  assert.ok(semPop.every((item) => item.entity_type !== "procedimento"));
+  assert.equal(semPop[0].id, "sei");
+
+  const comPop = rankingMaisConectados(nosRanking, arestasRanking, {
+    criterio: "ligacoes",
+    incluirProcedimentos: true,
+  });
+  assert.ok(comPop.some((item) => item.id === "pop-a"));
+  const hubs = idsDosHubsAlinhadosAoCriterio(nosRanking, arestasRanking, {
+    criterio: "ligacoes",
+    incluirProcedimentos: false,
+  });
+  assert.equal(hubs.has("pop-a"), false);
+});
+
+check("procedimento incluído no modo Por POPIs conta outros POPIs e entidades compartilhadas", () => {
+  const conexoes = conexoesEntreProcedimentosNoRecorte(nosRanking, arestasRanking);
+  assert.equal(conexoes.get("pop-a")?.outrosPopis, 2);
+  assert.ok((conexoes.get("pop-a")?.entidadesCompartilhadas || 0) >= 2);
+  assert.equal(conexoes.get("pop-c")?.outrosPopis, 2);
+
+  const ranking = rankingMaisConectados(nosRanking, arestasRanking, {
+    criterio: "popis",
+    incluirProcedimentos: true,
+  });
+  const popA = ranking.find((item) => item.id === "pop-a");
+  assert.ok(popA);
+  assert.equal(popA?.popis, 2);
+  assert.match(textoDoItemMaisConectado(popA!, "popis"), /outros POPIs/);
+  assert.match(textoDoItemMaisConectado(popA!, "popis"), /entidades compartilhadas/);
+
+  const hubs = idsDosHubsAlinhadosAoCriterio(nosRanking, arestasRanking, {
+    criterio: "popis",
+    incluirProcedimentos: true,
+  });
+  assert.equal(hubs.has("pop-a"), true);
+});
+
+check("hubs e ranking Por POPIs recalculam no recorte com hiddenNodeIds e filtros", () => {
+  const grafo = {
+    nodes: nosRanking,
+    edges: arestasRanking,
+    nodesById: new Map(nosRanking.map((n) => [n.id, n])),
+    edgesById: new Map(arestasRanking.map((e) => [e.id, e])),
+    edgesByNodeId: new Map(),
+    diagnostics: [],
+    metrics: {},
+  } as unknown as AssembledKnowledgeGraph;
+
+  const recorteOculto = projectFilteredGraph(
+    grafo,
+    { ...createDefaultGraphFilterState(), hiddenNodeIds: new Set(["pop-c", "sei"]) },
+    { nodeId: null, edgeId: null }
+  );
+  const rankingOculto = rankingMaisConectados(recorteOculto.nodes, recorteOculto.edges, {
+    criterio: "popis",
+  });
+  assert.ok(rankingOculto.every((item) => item.id !== "sei" && item.id !== "pop-c"));
+  const risco = rankingOculto.find((item) => item.id === "risco");
+  assert.equal(risco?.popis, 1);
+  const hubsOcultos = idsDosHubsAlinhadosAoCriterio(recorteOculto.nodes, recorteOculto.edges);
+  assert.equal(hubsOcultos.has("sei"), false);
+
+  const semProcedimentos = projectFilteredGraph(
+    grafo,
+    {
+      ...createDefaultGraphFilterState(),
+      entityTypes: new Set(["sistema", "setor", "documento", "risco"]),
+    },
+    { nodeId: null, edgeId: null }
+  );
+  const rankingSemProc = rankingMaisConectados(semProcedimentos.nodes, semProcedimentos.edges, {
+    criterio: "popis",
+  });
+  assert.equal(rankingSemProc[0]?.id, "sei");
+  assert.equal(rankingSemProc[0]?.popis, 3);
 });
 
 check("rótulo de nó comum some com zoom afastado e volta no hover ou seleção", () => {
