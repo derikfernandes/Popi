@@ -28,6 +28,7 @@ import {
   relacaoDeCruzada,
   relacoesDoPopi,
   removerPopiDaRelacao,
+  resolverEntidadeFinal,
   restringirEscopo,
 } from "./utils/relacoesCatalogo";
 import { MAX_SALTOS_DE_REDIRECIONAMENTO } from "./utils/catalogoEntidades";
@@ -39,6 +40,7 @@ import {
   executarEscritaComBump,
 } from "./firebaseMeta";
 import { lerColecaoComCache } from "./utils/leituraCacheada";
+import { maxAtualizadoEm, mesclarPorId, subtrairSkewIso } from "./utils/leituraIncremental";
 
 const SECRETARIAS_POR_CONSULTA = 10;
 const GRAVACOES_EM_PARALELO = 4;
@@ -91,10 +93,28 @@ async function carregarRelacoesDireto(
   }
 }
 
+async function carregarRelacoesIncrementalAdmin(
+  organizacaoId: string,
+  watermark: string,
+  base: RelacaoCatalogo[]
+): Promise<RelacaoCatalogo[]> {
+  const limite = subtrairSkewIso(watermark);
+  const colecao = collection(db, caminhoRelacoes(organizacaoId));
+  const resposta = await getDocs(query(colecao, where("atualizado_em", ">", limite)));
+  const delta = resposta.docs
+    .map((d) => d.data() as RelacaoCatalogo)
+    .filter((r) => r.organizacao_id === organizacaoId);
+  return mesclarPorId(base, delta);
+}
+
 /**
  * Lê as relações que a pessoa pode ver. Admin da organização lê a coleção inteira; os demais
  * consultam por secretaria (as regras só liberam a consulta com esse filtro).
  * Reusa IndexedDB quando a versão bate; snapshot gzip só para admin.
+ * Com versão local atrás e watermark, tenta incremental (admin) antes do reload completo.
+ *
+ * Nota: o app não usa `deleteDoc` em relações — só soft-delete (`status_registro`).
+ * Incremental assume isso; sem watermark cai no fallback completo.
  */
 export async function carregarRelacoesDaOrganizacao(
   organizacaoId: string,
@@ -104,6 +124,7 @@ export async function carregarRelacoesDaOrganizacao(
   const uid = perfil?.uid || "";
   try {
     if (!uid || !organizacaoId) return await carregarRelacoesDireto(organizacaoId, perfil, membro);
+    const verTudo = isGlobalAdmin(perfil) || isOrgAdmin(membro);
     const resultado = await lerColecaoComCache<RelacaoCatalogo[]>({
       orgId: organizacaoId,
       acesso: { uid, perfil, membro },
@@ -112,6 +133,21 @@ export async function carregarRelacoesDaOrganizacao(
       snapshot: "snapshot_relacoes",
       snapshotSomenteAdmin: true,
       carregarFirestore: () => carregarRelacoesDireto(organizacaoId, perfil, membro),
+      watermarkDe: (lista) => maxAtualizadoEm(lista.map((r) => r.atualizado_em)),
+      carregarIncremental: verTudo
+        ? async ({ watermark, dadosLocais }) => {
+            try {
+              const mesclado = await carregarRelacoesIncrementalAdmin(organizacaoId, watermark, dadosLocais);
+              return {
+                ok: true,
+                dados: mesclado,
+                watermark: maxAtualizadoEm(mesclado.map((r) => r.atualizado_em)),
+              };
+            } catch {
+              return { ok: false, motivo: "erro" };
+            }
+          }
+        : async () => ({ ok: false, motivo: "inseguro" }),
     });
     return resultado.dados;
   } catch (err) {
@@ -121,19 +157,28 @@ export async function carregarRelacoesDaOrganizacao(
 }
 
 /**
- * Se uma ponta foi fundida em outra (ou movida de tipo), devolve a ponta que vale hoje.
- * Lê só o documento da ponta; se não der para ler, mantém como está.
+ * Resolve a ponta pelo catálogo em memória. getDoc só como fallback raro
+ * (entidade fora do recorte carregado).
  */
 async function pontaQueValeHoje(
   organizacaoId: string,
   ref: RefEntidade,
-  cache: Map<string, Promise<RefEntidade | null>>
+  cache: Map<string, Promise<RefEntidade | null>>,
+  indiceCatalogo?: ReturnType<typeof indexarCatalogo>
 ): Promise<RefEntidade | null> {
   if (ref.tipo === "procedimento") return null;
   const chave = `${ref.tipo}/${ref.id}`;
   const guardada = cache.get(chave);
   if (guardada) return guardada;
   const tarefa = (async () => {
+    if (indiceCatalogo) {
+      const { entidade, seguiuPonteiro } = resolverEntidadeFinal(indiceCatalogo, ref);
+      if (entidade && seguiuPonteiro) {
+        return { tipo: entidade.tipo, id: entidade.id, nome: entidade.nome } as RefEntidade;
+      }
+      if (entidade) return null;
+      // Fora do catálogo em memória: fallback getDoc.
+    }
     let atual: { tipo: string; id: string } = ref;
     let nome = ref.nome;
     let mudou = false;
@@ -164,18 +209,20 @@ async function redirecionarPontas(
   organizacaoId: string,
   relacoes: RelacaoCatalogo[],
   agoraIso: string,
-  uid: string
+  uid: string,
+  catalogo?: CatalogoPorTipo
 ): Promise<RelacaoCatalogo[]> {
   const cache = new Map<string, Promise<RefEntidade | null>>();
   const resolvidas = new Map<string, RefEntidade | null>();
   const refs = new Map<string, RefEntidade>();
+  const indice = catalogo ? indexarCatalogo(catalogo) : undefined;
   for (const rel of relacoes) {
     refs.set(`${rel.de.tipo}/${rel.de.id}`, rel.de);
     refs.set(`${rel.para.tipo}/${rel.para.id}`, rel.para);
   }
   await Promise.all(
     [...refs.entries()].map(async ([chave, ref]) => {
-      resolvidas.set(chave, await pontaQueValeHoje(organizacaoId, ref, cache));
+      resolvidas.set(chave, await pontaQueValeHoje(organizacaoId, ref, cache, indice));
     })
   );
   if ([...resolvidas.values()].every((v) => v === null)) return relacoes;
@@ -256,51 +303,115 @@ async function gravarVarias(
   return saida;
 }
 
+export interface OpcoesSincronizacaoRelacoes {
+  /** Catálogo em memória do lote — resolve pontas sem getDoc. */
+  catalogo?: CatalogoPorTipo;
+  /** Lista de relações do lote; evita getDocs por POPI. */
+  relacoes?: RelacaoCatalogo[];
+  /** Em lote: o bump fica para o fim. */
+  semBump?: boolean;
+  /** Atualiza a lista em memória após gravações. */
+  aoAtualizarLista?: (lista: RelacaoCatalogo[]) => void;
+}
+
+function aplicarRelacaoNaLista(lista: RelacaoCatalogo[], relacao: RelacaoCatalogo): RelacaoCatalogo[] {
+  const idx = lista.findIndex((r) => r.id === relacao.id);
+  if (idx < 0) return [...lista, relacao];
+  const proxima = [...lista];
+  proxima[idx] = relacao;
+  return proxima;
+}
+
 /**
  * Registra as relações de um POPI recém-analisado. Deve rodar depois de gravar as entidades
  * (as regras conferem se as pontas de risco, controle e dado existem). Nunca interrompe a análise.
  * Relações que o POPI deixou de citar perdem só o POPI e as evidências dele; a validação fica.
+ *
+ * Com `opcoes.relacoes` / `opcoes.catalogo` (lote): reusa memória, sem query por secretaria
+ * nem getDoc nas pontas (fallback raro se a entidade não estiver no catálogo).
  */
 export async function sincronizarRelacoesDoPopi(
   intel: PopiIntelligenceDoc,
   organizacaoId: string,
-  uid: string
+  uid: string,
+  opcoes?: OpcoesSincronizacaoRelacoes
 ): Promise<ResultadoGravacaoRelacoes> {
   const agoraIso = new Date().toISOString();
   const resultado: ResultadoGravacaoRelacoes = { criadas: 0, atualizadas: 0, semMudanca: 0, falhas: 0 };
+  let listaMemoria = opcoes?.relacoes ? [...opcoes.relacoes] : null;
   try {
     const geradas = relacoesDoPopi({ ...intel, organizacao_id: organizacaoId }, { organizacaoId, uid, agoraIso });
-    const redirecionadas = await redirecionarPontas(organizacaoId, geradas, agoraIso, uid);
-    const resposta = await getDocs(
-      query(collection(db, caminhoRelacoes(organizacaoId)), where("secretaria_ids", "array-contains", intel.secretaria_id))
+    const redirecionadas = await redirecionarPontas(
+      organizacaoId,
+      geradas,
+      agoraIso,
+      uid,
+      opcoes?.catalogo
     );
-    const existentes = resposta.docs.map((d) => d.data() as RelacaoCatalogo);
+    let existentes: RelacaoCatalogo[];
+    let docsPorId: Map<string, { ref: ReturnType<typeof doc>; data: RelacaoCatalogo }> | null = null;
+    if (listaMemoria) {
+      existentes = listaMemoria.filter((r) => (r.secretaria_ids || []).includes(intel.secretaria_id));
+    } else {
+      const resposta = await getDocs(
+        query(collection(db, caminhoRelacoes(organizacaoId)), where("secretaria_ids", "array-contains", intel.secretaria_id))
+      );
+      existentes = resposta.docs.map((d) => d.data() as RelacaoCatalogo);
+      docsPorId = new Map(
+        resposta.docs.map((d) => [d.id, { ref: d.ref, data: d.data() as RelacaoCatalogo }])
+      );
+    }
     const novas = aproveitarIdsExistentes(redirecionadas, existentes);
     const gravado = await gravarVarias(organizacaoId, novas, uid, agoraIso);
     resultado.criadas = gravado.criadas;
     resultado.atualizadas = gravado.atualizadas;
     resultado.semMudanca = gravado.semMudanca;
     resultado.falhas = gravado.falhas;
+    if (listaMemoria) {
+      for (const rel of gravado.gravadas) listaMemoria = aplicarRelacaoNaLista(listaMemoria, rel);
+    }
 
     const idsNovos = new Set(novas.map((r) => r.id));
-    for (const d of resposta.docs) {
-      const existente = d.data() as RelacaoCatalogo;
-      if (existente.status_registro !== "ativo" || idsNovos.has(existente.id) || existente.origem?.gerada_por !== "analise_popi") continue;
+    const candidatasRemocao = listaMemoria
+      ? listaMemoria.filter(
+          (existente) =>
+            existente.status_registro === "ativo" &&
+            !idsNovos.has(existente.id) &&
+            existente.origem?.gerada_por === "analise_popi" &&
+            (existente.secretaria_ids || []).includes(intel.secretaria_id) &&
+            (existente.popi_ids || []).includes(intel.popi_id)
+        )
+      : [...(docsPorId?.values() || [])]
+          .map((x) => x.data)
+          .filter(
+            (existente) =>
+              existente.status_registro === "ativo" &&
+              !idsNovos.has(existente.id) &&
+              existente.origem?.gerada_por === "analise_popi"
+          );
+
+    for (const existente of candidatasRemocao) {
       const campos = removerPopiDaRelacao(existente, intel.popi_id, agoraIso, uid);
       if (!campos) continue;
       try {
-        await updateDoc(d.ref, stripUndefinedDeep(campos));
+        const refDoc = docsPorId?.get(existente.id)?.ref
+          ?? doc(db, caminhoRelacoes(organizacaoId), existente.id);
+        await updateDoc(refDoc, stripUndefinedDeep(campos));
         resultado.atualizadas++;
+        if (listaMemoria) {
+          listaMemoria = aplicarRelacaoNaLista(listaMemoria, { ...existente, ...campos } as RelacaoCatalogo);
+        }
       } catch (err) {
         resultado.falhas++;
         console.warn(`Relações: não foi possível retirar o POPI de ${existente.id}.`, err);
       }
     }
+    if (listaMemoria && opcoes?.aoAtualizarLista) opcoes.aoAtualizarLista(listaMemoria);
   } catch (err) {
     resultado.falhas++;
     console.warn("Relações: falha ao registrar as relações do POPI.", err);
   }
-  if (resultado.criadas + resultado.atualizadas > 0) {
+  if (resultado.criadas + resultado.atualizadas > 0 && !opcoes?.semBump) {
     await bumpVersoesOrganizacao(organizacaoId, ["relacoes_versao"]);
   }
   return resultado;
@@ -316,10 +427,15 @@ export interface ContextoCruzadas {
   relacoesExistentes?: RelacaoCatalogo[];
 }
 
+export interface ContextoCruzadasComLote extends ContextoCruzadas {
+  /** Em lote de análise: o bump fica para o fim. */
+  semBump?: boolean;
+}
+
 /** Registra as relações que a análise transversal encontrou entre procedimentos. */
 export async function sincronizarRelacoesCruzadas(
   cruzadas: KgCrossRelationDoc[],
-  contexto: ContextoCruzadas
+  contexto: ContextoCruzadasComLote
 ): Promise<ResultadoGravacaoRelacoes & { gravadas: RelacaoCatalogo[] }> {
   const agoraIso = new Date().toISOString();
   const base = {
@@ -340,7 +456,7 @@ export async function sincronizarRelacoesCruzadas(
   }
   const aproveitadas = aproveitarIdsExistentes(relacoes, contexto.relacoesExistentes || []);
   const gravado = await gravarVarias(contexto.organizacaoId, aproveitadas, contexto.uid, agoraIso);
-  if (gravado.criadas + gravado.atualizadas > 0) {
+  if (gravado.criadas + gravado.atualizadas > 0 && !contexto.semBump) {
     await bumpVersoesOrganizacao(contexto.organizacaoId, ["relacoes_versao"]);
   }
   return gravado;

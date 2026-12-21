@@ -11,9 +11,14 @@ import { db } from "./firebase";
 import { KNOWLEDGE_ENTITY_TYPES, type PopiIntelligenceDoc } from "./types/intelligence";
 import type { AcaoValidacao, CatalogoPorTipo, EntidadeCatalogo, ValidacaoEntidade } from "./types/catalogo";
 import type { MembroOrganizacao, UserProfile } from "./types";
+import type { RelacaoCatalogo } from "./types/relacao";
 import { normalizeEntityStem } from "./utils/entityNormalization";
 import { stripUndefinedDeep } from "./firebaseIntelligenceSync";
-import { sincronizarRelacoesDoPopi, type ResultadoGravacaoRelacoes } from "./firebaseRelacoes";
+import {
+  carregarRelacoesDaOrganizacao,
+  sincronizarRelacoesDoPopi,
+  type ResultadoGravacaoRelacoes,
+} from "./firebaseRelacoes";
 import {
   desfazerFusaoNoBanco,
   fundirEntidadesNoBanco,
@@ -26,6 +31,7 @@ import {
 } from "./firebaseFusaoCore";
 import {
   agruparCatalogoPorTipo,
+  emptyCatalogoPorTipo,
   entradasDoPopi,
   idEntidadeCatalogo,
   montarValidacao,
@@ -55,8 +61,10 @@ import {
   anexarBumpNoBatch,
   bumpVersoesOrganizacao,
   executarEscritaComBump,
+  lerVersoesOrganizacao,
 } from "./firebaseMeta";
-import { lerColecaoComCache } from "./utils/leituraCacheada";
+import { lerColecaoComCache, publicarDadosNoCache, type AcessoCache } from "./utils/leituraCacheada";
+import { maxAtualizadoEm, mesclarPorId, subtrairSkewIso } from "./utils/leituraIncremental";
 import { isGlobalAdmin, isOrgAdmin } from "./permissions";
 
 const SECRETARIAS_POR_CONSULTA = 10;
@@ -163,7 +171,6 @@ export async function atualizarValidacaoDeEntidades(
     for (const fatia of fatias) await gravarFatia(fatia, false);
     if (fatias.length > 0) await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
   }
-  invalidarCacheCatalogo();
   return { validacao, atualizado_em: agoraIso };
 }
 
@@ -188,7 +195,6 @@ export async function salvarDefinicaoDaEntidade(
     comBump: () => gravar(true),
     semBump: () => gravar(false),
   });
-  invalidarCacheCatalogo();
   return campos;
 }
 
@@ -304,7 +310,6 @@ export async function renomearEntidade(
     semBump: () => gravar(false),
     gravou: (r) => r.ok,
   });
-  if (resultado.ok) invalidarCacheCatalogo();
   return resultado;
 }
 
@@ -345,7 +350,6 @@ export async function desfazerRenomeacaoDaEntidade(
     semBump: () => gravar(false),
     gravou: (r) => r.ok,
   });
-  if (resultado.ok) invalidarCacheCatalogo();
   return resultado;
 }
 
@@ -376,6 +380,18 @@ interface CacheCatalogo {
 /** Cópia em memória do catálogo visível para a pessoa, usada para montar o contexto da IA. */
 let cacheCatalogo: CacheCatalogo | null = null;
 
+/** Lote de análise/reanálise: catálogo e relações carregados 1× e atualizados em memória. */
+export interface LoteSincronizacaoCatalogo {
+  organizacaoId: string;
+  acesso: AcessoCatalogo;
+  catalogo: CatalogoPorTipo;
+  relacoes: RelacaoCatalogo[];
+  mudouCatalogo: boolean;
+  mudouRelacoes: boolean;
+}
+
+let loteAtivo: LoteSincronizacaoCatalogo | null = null;
+
 function chaveDoCache(organizacaoId: string, perfil: UserProfile | null): string {
   return `${organizacaoId}::${perfil?.uid || ""}`;
 }
@@ -384,22 +400,163 @@ export function guardarCatalogoEmCache(organizacaoId: string, perfil: UserProfil
   cacheCatalogo = { chave: chaveDoCache(organizacaoId, perfil), catalogo, carregadoEm: Date.now() };
 }
 
+function aplicarEntidadeNoCatalogo(catalogo: CatalogoPorTipo, entidade: EntidadeCatalogo): CatalogoPorTipo {
+  const lista = catalogo[entidade.tipo] || [];
+  const existe = lista.some((e) => e.id === entidade.id);
+  return {
+    ...catalogo,
+    [entidade.tipo]: existe ? lista.map((e) => (e.id === entidade.id ? entidade : e)) : [...lista, entidade],
+  };
+}
+
 function atualizarEntidadeNoCache(organizacaoId: string, perfil: UserProfile | null, entidade: EntidadeCatalogo): void {
   if (!cacheCatalogo || cacheCatalogo.chave !== chaveDoCache(organizacaoId, perfil)) return;
-  const lista = cacheCatalogo.catalogo[entidade.tipo] || [];
-  const existe = lista.some((e) => e.id === entidade.id);
   cacheCatalogo = {
     ...cacheCatalogo,
-    catalogo: {
-      ...cacheCatalogo.catalogo,
-      [entidade.tipo]: existe ? lista.map((e) => (e.id === entidade.id ? entidade : e)) : [...lista, entidade],
-    },
+    catalogo: aplicarEntidadeNoCatalogo(cacheCatalogo.catalogo, entidade),
   };
 }
 
 /** Depois de fundir ou desfazer, a IA precisa enxergar o catálogo novo na próxima análise. */
 export function invalidarCacheCatalogo(): void {
   cacheCatalogo = null;
+}
+
+export function watermarkDoCatalogo(catalogo: CatalogoPorTipo): string | null {
+  const datas: string[] = [];
+  for (const lista of Object.values(catalogo)) {
+    for (const e of lista || []) {
+      if (e.atualizado_em) datas.push(e.atualizado_em);
+    }
+  }
+  return maxAtualizadoEm(datas);
+}
+
+function acessoParaCache(acesso: AcessoCatalogo): AcessoCache | null {
+  const uid = acesso.perfil?.uid || "";
+  if (!uid) return null;
+  return { uid, perfil: acesso.perfil, membro: acesso.membro };
+}
+
+/** Publica catálogo já em memória no IndexedDB + snapshot admin, na versão atual do bump. */
+export async function publicarCatalogoEmCache(
+  organizacaoId: string,
+  acesso: AcessoCatalogo,
+  catalogo: CatalogoPorTipo
+): Promise<number | null> {
+  const cache = acessoParaCache(acesso);
+  if (!cache) return null;
+  guardarCatalogoEmCache(organizacaoId, acesso.perfil, catalogo);
+  const leitura = await lerVersoesOrganizacao(organizacaoId);
+  if (leitura.status !== "ok" && leitura.status !== "ausente") return null;
+  const versao = leitura.status === "ok" ? leitura.versoes.catalogo_versao : 0;
+  await publicarDadosNoCache({
+    orgId: organizacaoId,
+    acesso: cache,
+    tipo: "catalogo",
+    versao,
+    dados: { catalogo, tiposComFalha: [] as string[] },
+    snapshot: "snapshot_catalogo",
+    snapshotSomenteAdmin: true,
+    watermark: watermarkDoCatalogo(catalogo),
+  });
+  return versao;
+}
+
+export async function publicarRelacoesEmCache(
+  organizacaoId: string,
+  acesso: AcessoCatalogo,
+  relacoes: RelacaoCatalogo[]
+): Promise<number | null> {
+  const cache = acessoParaCache(acesso);
+  if (!cache) return null;
+  const leitura = await lerVersoesOrganizacao(organizacaoId);
+  if (leitura.status !== "ok" && leitura.status !== "ausente") return null;
+  const versao = leitura.status === "ok" ? leitura.versoes.relacoes_versao : 0;
+  await publicarDadosNoCache({
+    orgId: organizacaoId,
+    acesso: cache,
+    tipo: "relacoes",
+    versao,
+    dados: relacoes,
+    snapshot: "snapshot_relacoes",
+    snapshotSomenteAdmin: true,
+    watermark: maxAtualizadoEm(relacoes.map((r) => r.atualizado_em)),
+  });
+  return versao;
+}
+
+/**
+ * Abre um lote de sincronização: carrega catálogo e relações 1× (cache/snapshot/_meta)
+ * e mantém cópias em memória até `concluirLoteSincronizacao`.
+ */
+export async function iniciarLoteSincronizacao(
+  organizacaoId: string,
+  acesso: AcessoCatalogo
+): Promise<LoteSincronizacaoCatalogo> {
+  const { catalogo, tiposComFalha } = await carregarCatalogoDaOrganizacao(
+    organizacaoId,
+    acesso.perfil,
+    acesso.membro
+  );
+  const catalogoUsavel =
+    tiposComFalha.length === KNOWLEDGE_ENTITY_TYPES.length ? emptyCatalogoPorTipo() : catalogo;
+  guardarCatalogoEmCache(organizacaoId, acesso.perfil, catalogoUsavel);
+  const relacoes = await carregarRelacoesDaOrganizacao(organizacaoId, acesso.perfil, acesso.membro);
+  const lote: LoteSincronizacaoCatalogo = {
+    organizacaoId,
+    acesso,
+    catalogo: catalogoUsavel,
+    relacoes: [...relacoes],
+    mudouCatalogo: false,
+    mudouRelacoes: false,
+  };
+  loteAtivo = lote;
+  return lote;
+}
+
+/**
+ * Fecha o lote: um bump coalescido por campo, publica IndexedDB/snapshot da memória
+ * e devolve os dados frescos para a UI (sem reler coleções).
+ */
+export async function concluirLoteSincronizacao(
+  lote: LoteSincronizacaoCatalogo
+): Promise<{
+  catalogo: CatalogoPorTipo;
+  relacoes: RelacaoCatalogo[];
+  catalogoVersao: number | null;
+  relacoesVersao: number | null;
+}> {
+  try {
+    const campos: Array<"catalogo_versao" | "relacoes_versao"> = [];
+    if (lote.mudouCatalogo) campos.push("catalogo_versao");
+    if (lote.mudouRelacoes) campos.push("relacoes_versao");
+    if (campos.length > 0) {
+      await bumpVersoesOrganizacao(lote.organizacaoId, campos);
+    }
+    let catalogoVersao: number | null = null;
+    let relacoesVersao: number | null = null;
+    // Sempre atualiza a memória curta da IA; IndexedDB/snapshot só se houve escrita.
+    guardarCatalogoEmCache(lote.organizacaoId, lote.acesso.perfil, lote.catalogo);
+    if (lote.mudouCatalogo) {
+      catalogoVersao = await publicarCatalogoEmCache(lote.organizacaoId, lote.acesso, lote.catalogo);
+    }
+    if (lote.mudouRelacoes) {
+      relacoesVersao = await publicarRelacoesEmCache(lote.organizacaoId, lote.acesso, lote.relacoes);
+    }
+    return {
+      catalogo: lote.catalogo,
+      relacoes: lote.relacoes,
+      catalogoVersao,
+      relacoesVersao,
+    };
+  } finally {
+    if (loteAtivo === lote) loteAtivo = null;
+  }
+}
+
+export function loteSincronizacaoAtivo(): LoteSincronizacaoCatalogo | null {
+  return loteAtivo;
 }
 
 export function previaFusao(pedido: PedidoDeFusao): Promise<ResultadoPrevia> {
@@ -516,10 +673,16 @@ async function sincronizarAgora(
   acesso?: AcessoCatalogo
 ): Promise<ResultadoSincronizacaoCatalogo> {
   const resultado: ResultadoSincronizacaoCatalogo = { criadas: 0, atualizadas: 0, semMudanca: 0, falhas: 0 };
+  const lote =
+    loteAtivo && loteAtivo.organizacaoId === organizacaoId ? loteAtivo : null;
   let intel = intelOriginal;
   if (acesso) {
-    const catalogo = await obterCatalogoParaIA(organizacaoId, acesso);
-    if (catalogo) intel = reconciliarPopiComCatalogo({ ...intelOriginal, organizacao_id: organizacaoId }, catalogo, acesso);
+    const catalogo = lote
+      ? lote.catalogo
+      : await obterCatalogoParaIA(organizacaoId, acesso);
+    if (catalogo) {
+      intel = reconciliarPopiComCatalogo({ ...intelOriginal, organizacao_id: organizacaoId }, catalogo, acesso);
+    }
   }
   const entradas = entradasDoPopi(intel);
   const fila = [...entradas];
@@ -531,7 +694,13 @@ async function sincronizarAgora(
         if (feito.resultado === "criada") resultado.criadas++;
         else if (feito.resultado === "atualizada") resultado.atualizadas++;
         else resultado.semMudanca++;
-        if (acesso && feito.entidade) atualizarEntidadeNoCache(organizacaoId, acesso.perfil, feito.entidade);
+        if (feito.entidade) {
+          if (lote) {
+            lote.catalogo = aplicarEntidadeNoCatalogo(lote.catalogo, feito.entidade);
+            lote.mudouCatalogo = true;
+          }
+          if (acesso) atualizarEntidadeNoCache(organizacaoId, acesso.perfil, feito.entidade);
+        }
       } catch (err) {
         resultado.falhas++;
         console.warn(`Catálogo: não foi possível registrar ${entrada.tipo}/${entrada.id}.`, err);
@@ -540,10 +709,31 @@ async function sincronizarAgora(
   };
 
   await Promise.all(Array.from({ length: Math.min(GRAVACOES_EM_PARALELO, entradas.length) }, trabalhador));
-  resultado.relacoes = await sincronizarRelacoesDoPopi(intel, organizacaoId, uid);
+  resultado.relacoes = await sincronizarRelacoesDoPopi(intel, organizacaoId, uid, {
+    catalogo: lote?.catalogo,
+    relacoes: lote?.relacoes,
+    semBump: Boolean(lote),
+    aoAtualizarLista: lote
+      ? (lista) => {
+          lote.relacoes = lista;
+          lote.mudouRelacoes = true;
+        }
+      : undefined,
+  });
+  if (resultado.relacoes && resultado.relacoes.criadas + resultado.relacoes.atualizadas > 0 && lote) {
+    lote.mudouRelacoes = true;
+  }
   if (resultado.criadas + resultado.atualizadas > 0) {
-    invalidarCacheCatalogo();
-    await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+    if (lote) {
+      lote.mudouCatalogo = true;
+      // Sem invalidarCacheCatalogo nem bump: o lote reusa a memória até o fim.
+    } else {
+      // Análise unitária fora de lote: bump imediato e publica memória (sem invalidar).
+      await bumpVersoesOrganizacao(organizacaoId, ["catalogo_versao"]);
+      if (acesso && cacheCatalogo && cacheCatalogo.chave === chaveDoCache(organizacaoId, acesso.perfil)) {
+        await publicarCatalogoEmCache(organizacaoId, acesso, cacheCatalogo.catalogo);
+      }
+    }
   }
   return resultado;
 }
@@ -597,9 +787,45 @@ async function carregarCatalogoDireto(
 }
 
 /**
+ * Delta por `atualizado_em` (índice de campo único). Só para escopo admin/coleção inteira:
+ * membro com filtro de secretaria exigiria índice composto — aí o caller faz fallback completo.
+ * Soft-delete/arquivamento/fusão atualizam `atualizado_em`. Não há `deleteDoc` de entidades no app.
+ */
+async function carregarCatalogoIncrementalAdmin(
+  organizacaoId: string,
+  watermark: string,
+  base: CatalogoPorTipo
+): Promise<ResultadoCarregamentoCatalogo> {
+  const limite = subtrairSkewIso(watermark);
+  const delta: EntidadeCatalogo[] = [];
+  const tiposComFalha: string[] = [];
+  await Promise.all(
+    KNOWLEDGE_ENTITY_TYPES.map(async (tipo) => {
+      try {
+        const colecao = collection(db, caminhoCatalogo(organizacaoId, tipo));
+        const resposta = await getDocs(query(colecao, where("atualizado_em", ">", limite)));
+        for (const d of resposta.docs) delta.push(d.data() as EntidadeCatalogo);
+      } catch (err) {
+        tiposComFalha.push(tipo);
+        console.warn(`Catálogo: incremental falhou em ${tipo}.`, err);
+      }
+    })
+  );
+  if (tiposComFalha.length > 0) {
+    return { catalogo: base, tiposComFalha };
+  }
+  const porTipo = emptyCatalogoPorTipo();
+  for (const tipo of KNOWLEDGE_ENTITY_TYPES) {
+    porTipo[tipo] = mesclarPorId(base[tipo] || [], delta.filter((e) => e.tipo === tipo));
+  }
+  return { catalogo: porTipo, tiposComFalha: [] };
+}
+
+/**
  * Lê o catálogo visível para a pessoa. Risco, controle e dado são lidos por secretaria
  * (as regras só liberam a consulta com o filtro); os demais tipos vêm inteiros.
  * Reusa IndexedDB quando `_meta/versoes` bate; snapshot gzip só para admin.
+ * Com versão local atrás e watermark, tenta incremental (admin) antes do reload completo.
  */
 export async function carregarCatalogoDaOrganizacao(
   organizacaoId: string,
@@ -609,6 +835,7 @@ export async function carregarCatalogoDaOrganizacao(
   const uid = perfil?.uid || "";
   if (!uid) return carregarCatalogoDireto(organizacaoId, perfil, membro);
 
+  const verTudo = isGlobalAdmin(perfil) || isOrgAdmin(membro);
   const resultado = await lerColecaoComCache<ResultadoCarregamentoCatalogo>({
     orgId: organizacaoId,
     acesso: { uid, perfil, membro },
@@ -618,6 +845,26 @@ export async function carregarCatalogoDaOrganizacao(
     snapshotSomenteAdmin: true,
     carregarFirestore: () => carregarCatalogoDireto(organizacaoId, perfil, membro),
     cacheavel: (dados) => dados.tiposComFalha.length === 0,
+    watermarkDe: (dados) => watermarkDoCatalogo(dados.catalogo),
+    carregarIncremental: verTudo
+      ? async ({ watermark, dadosLocais }) => {
+          try {
+            const mesclado = await carregarCatalogoIncrementalAdmin(
+              organizacaoId,
+              watermark,
+              dadosLocais.catalogo
+            );
+            if (mesclado.tiposComFalha.length > 0) return { ok: false, motivo: "erro" };
+            return {
+              ok: true,
+              dados: mesclado,
+              watermark: watermarkDoCatalogo(mesclado.catalogo),
+            };
+          } catch {
+            return { ok: false, motivo: "erro" };
+          }
+        }
+      : async () => ({ ok: false, motivo: "inseguro" }),
   });
   return resultado.dados;
 }
@@ -641,6 +888,5 @@ export async function descartarPossivelDuplicata(
     comBump: () => gravar(true),
     semBump: () => gravar(false),
   });
-  invalidarCacheCatalogo();
   return { possivel_duplicata_de: null, atualizado_em: campos.atualizado_em };
 }

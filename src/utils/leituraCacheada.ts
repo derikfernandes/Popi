@@ -1,5 +1,6 @@
 /**
  * Orquestra memória curta + IndexedDB validado por versão + snapshot gzip + leitura normal.
+ * Quando a versão local está atrás e há watermark, tenta delta por `atualizado_em`.
  */
 import type { CatalogoPorTipo } from "../types/catalogo";
 import type { RelacaoCatalogo } from "../types/relacao";
@@ -15,6 +16,7 @@ import { chaveCache, escopoDeCache, versaoBate, versoesZeradas, type CampoVersao
 import { idbGet, idbSet, type RegistroCache } from "./idbCache";
 import { dedupeAsync } from "./cache";
 import { versaoNaoConfiavel } from "./versoesCacheEstado";
+import { podeTentarIncremental } from "./leituraIncremental";
 
 export interface AcessoCache {
   uid: string;
@@ -86,6 +88,21 @@ async function lerIdbSeVersaoBate<T>(
   return registro.dados;
 }
 
+async function lerRegistroIdb<T>(
+  opts: {
+    uid: string;
+    orgId: string;
+    escopo: string;
+    tipo: string;
+  },
+  deps: DependenciasLeituraCache
+): Promise<RegistroCache<T> | null> {
+  const registro = await deps.lerIdb<T>(chaveCache(opts));
+  if (!registro) return null;
+  if (registro.uid !== opts.uid || registro.orgId !== opts.orgId || registro.escopo !== opts.escopo) return null;
+  return registro;
+}
+
 async function gravarIdb<T>(
   opts: {
     uid: string;
@@ -94,6 +111,7 @@ async function gravarIdb<T>(
     tipo: string;
     versao: number;
     dados: T;
+    watermark?: string | null;
   },
   deps: DependenciasLeituraCache
 ): Promise<void> {
@@ -106,6 +124,7 @@ async function gravarIdb<T>(
     versao: opts.versao,
     dados: opts.dados,
     salvoEm: Date.now(),
+    watermark: opts.watermark ?? null,
   });
 }
 
@@ -135,6 +154,47 @@ export function agendarSnapshotAdmin(opts: {
   })();
 }
 
+/**
+ * Grava IndexedDB (e snapshot admin) a partir de dados já em memória,
+ * na versão informada — sem reler a coleção.
+ */
+export async function publicarDadosNoCache<T>(opts: {
+  orgId: string;
+  acesso: AcessoCache;
+  tipo: string;
+  versao: number;
+  dados: T;
+  snapshot?: TipoSnapshot;
+  snapshotSomenteAdmin?: boolean;
+  watermark?: string | null;
+}, deps: DependenciasLeituraCache = dependenciasPadrao): Promise<void> {
+  if (!opts.orgId || !opts.acesso.uid || opts.versao < 0) return;
+  const escopo = escopoDoAcesso(opts.acesso);
+  await gravarIdb({
+    uid: opts.acesso.uid,
+    orgId: opts.orgId,
+    escopo,
+    tipo: opts.tipo,
+    versao: opts.versao,
+    dados: opts.dados,
+    watermark: opts.watermark,
+  }, deps);
+  if (opts.snapshot && (!opts.snapshotSomenteAdmin || acessoEhAdmin(opts.acesso))) {
+    agendarSnapshotAdmin({
+      orgId: opts.orgId,
+      tipo: opts.snapshot,
+      versao: opts.versao,
+      acesso: opts.acesso,
+      dados: opts.dados,
+      gravarSnapshot: deps.gravarSnapshot,
+    });
+  }
+}
+
+export type ResultadoIncremental<T> =
+  | { ok: true; dados: T; watermark: string | null }
+  | { ok: false; motivo: "sem_watermark" | "inseguro" | "erro" };
+
 export async function lerColecaoComCache<T>(opts: {
   orgId: string;
   acesso: AcessoCache;
@@ -145,7 +205,19 @@ export async function lerColecaoComCache<T>(opts: {
   snapshotSomenteAdmin?: boolean;
   carregarFirestore: () => Promise<T>;
   cacheavel?: (dados: T) => boolean;
-}, deps: DependenciasLeituraCache = dependenciasPadrao): Promise<{ dados: T; origem: "idb" | "snapshot" | "firestore" | "firestore-sem-versao"; leiturasColecao: boolean }> {
+  /** Extrai o maior atualizado_em dos dados para leituras incrementais futuras. */
+  watermarkDe?: (dados: T) => string | null;
+  /**
+   * Quando a versão local < atual e há watermark, tenta delta.
+   * Fallback seguro: sem watermark, inseguro ou erro → leitura completa.
+   */
+  carregarIncremental?: (pedido: {
+    versaoLocal: number;
+    versaoAtual: number;
+    watermark: string;
+    dadosLocais: T;
+  }) => Promise<ResultadoIncremental<T>>;
+}, deps: DependenciasLeituraCache = dependenciasPadrao): Promise<{ dados: T; origem: "idb" | "snapshot" | "firestore" | "firestore-sem-versao" | "incremental"; leiturasColecao: boolean }> {
   const { orgId, acesso, tipo, campoVersao } = opts;
   if (!orgId || !acesso.uid) {
     const dados = await opts.carregarFirestore();
@@ -172,6 +244,52 @@ export async function lerColecaoComCache<T>(opts: {
         return { dados: cached, origem: "idb" as const, leiturasColecao: false };
       }
 
+      // Versão local atrás: tenta incremental com watermark antes da leitura completa.
+      const registroVelho = await lerRegistroIdb<T>({ uid: acesso.uid, orgId, escopo, tipo }, deps);
+      if (
+        registroVelho &&
+        opts.carregarIncremental &&
+        podeTentarIncremental({
+          versaoLocal: registroVelho.versao,
+          versaoAtual: versao,
+          watermark: registroVelho.watermark,
+        })
+      ) {
+        try {
+          const delta = await opts.carregarIncremental({
+            versaoLocal: registroVelho.versao,
+            versaoAtual: versao,
+            watermark: registroVelho.watermark!,
+            dadosLocais: registroVelho.dados,
+          });
+          if (delta.ok) {
+            const watermark = delta.watermark ?? opts.watermarkDe?.(delta.dados) ?? registroVelho.watermark ?? null;
+            await gravarIdb({
+              uid: acesso.uid,
+              orgId,
+              escopo,
+              tipo,
+              versao,
+              dados: delta.dados,
+              watermark,
+            }, deps);
+            if (opts.snapshot && admin) {
+              agendarSnapshotAdmin({
+                orgId,
+                tipo: opts.snapshot,
+                versao,
+                acesso,
+                dados: delta.dados,
+                gravarSnapshot: deps.gravarSnapshot,
+              });
+            }
+            return { dados: delta.dados, origem: "incremental" as const, leiturasColecao: true };
+          }
+        } catch (err) {
+          console.warn("Cache: leitura incremental falhou; recarregando completo.", err);
+        }
+      }
+
       const podeSnapshot =
         !!opts.snapshot &&
         versao >= 0 &&
@@ -179,7 +297,8 @@ export async function lerColecaoComCache<T>(opts: {
       if (podeSnapshot && opts.snapshot) {
         const snap = await deps.lerSnapshot<T>(orgId, opts.snapshot, versao);
         if (snap !== null) {
-          await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados: snap }, deps);
+          const watermark = opts.watermarkDe?.(snap) ?? null;
+          await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados: snap, watermark }, deps);
           return { dados: snap, origem: "snapshot" as const, leiturasColecao: false };
         }
       }
@@ -189,7 +308,8 @@ export async function lerColecaoComCache<T>(opts: {
     const podeGuardar = opts.cacheavel ? opts.cacheavel(dados) : true;
     if (cacheConfiavel && versoes && podeGuardar) {
       const versao = versoes[campoVersao] ?? 0;
-      await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados }, deps);
+      const watermark = opts.watermarkDe?.(dados) ?? null;
+      await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados, watermark }, deps);
       if (opts.snapshot && admin) {
         agendarSnapshotAdmin({
           orgId,

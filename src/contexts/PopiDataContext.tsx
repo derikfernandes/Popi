@@ -75,7 +75,8 @@ import {
   gravarPromptsUpdatedAtLocal,
   resolverPromptsComCache,
 } from "../utils/promptsCache";
-import { idbLimparTudo } from "../utils/idbCache";
+import { idbLimparMemoriaSessao } from "../utils/idbCache";
+import { invalidarCacheCatalogo } from "../firebaseCatalogo";
 import { invalidarVersoesMemoria } from "../firebaseMeta";
 import {
   orgScopedKey,
@@ -758,7 +759,9 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         clearOrgScopedLocalStorage(undefined);
         clearWorkspaceState();
         invalidarVersoesMemoria();
-        void idbLimparTudo();
+        invalidarCacheCatalogo();
+        // Mantém IndexedDB isolado por uid; limpa só o espelho em memória da sessão.
+        idbLimparMemoriaSessao();
       }
     });
 

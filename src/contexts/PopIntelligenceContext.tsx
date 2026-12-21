@@ -27,6 +27,9 @@ import {
 } from "../firebaseIntelligenceSync";
 import {
   carregarCatalogoDaOrganizacao,
+  concluirLoteSincronizacao,
+  iniciarLoteSincronizacao,
+  loteSincronizacaoAtivo,
   montarContextoCatalogoParaIA,
   sincronizarCatalogoDoPopi,
 } from "../firebaseCatalogo";
@@ -151,6 +154,8 @@ interface PopIntelligenceContextValue {
   clearValidation: (targetId: string) => Promise<void>;
   /** Depois de fundir ou desfazer, as relações mudam de lugar: recarrega do banco. */
   recarregarRelacoes: () => Promise<void>;
+  /** Aplica relações já em memória (após lote) sem reler o Firestore. */
+  aplicarRelacoesEmMemoria: (lista: RelacaoCatalogo[]) => void;
   /** Relações do catálogo que a pessoa pode ver (as mesmas do grafo). */
   relacoes: RelacaoCatalogo[];
   /** Liga a carga da base de inteligência (a página chama na primeira visita). */
@@ -187,6 +192,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
   const {
     catalogo,
     recarregar: recarregarCatalogo,
+    aplicarCatalogoEmMemoria,
     carregando: carregandoCatalogo,
     tiposComFalha: tiposCatalogoComFalha,
     ehAdmin: ehAdminCatalogo,
@@ -344,6 +350,10 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       console.warn("Relações: não foi possível carregar.", err);
     }
   }, [userProfile, orgId, membroAtivo]);
+
+  const aplicarRelacoesEmMemoria = useCallback((lista: RelacaoCatalogo[]) => {
+    setRelacoes(lista);
+  }, []);
 
   useEffect(() => {
     if (!ativo) return;
@@ -631,21 +641,35 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
 
       if (userProfile && linked.cross_relations.length > 0) {
         try {
-          const { catalogo: catalogoAtual } = await carregarCatalogoDaOrganizacao(orgId, userProfile, membroAtivo);
+          const lote = loteSincronizacaoAtivo();
+          const catalogoAtual = lote?.catalogo
+            ?? (await carregarCatalogoDaOrganizacao(orgId, userProfile, membroAtivo)).catalogo;
+          const relacoesExistentes = lote?.relacoes
+            ?? (await carregarRelacoesDaOrganizacao(orgId, userProfile, membroAtivo));
           const popiPorId = new Map(visiblePopis.map((p) => [p.id, p]));
-          await sincronizarRelacoesCruzadas(linked.cross_relations, {
+          const gravado = await sincronizarRelacoesCruzadas(linked.cross_relations, {
             organizacaoId: orgId,
             uid: userProfile.uid,
             catalogo: catalogoAtual,
             procedimentos: new Map(visiblePopis.map((p) => [p.id, { titulo: p.title }])),
             secretariaDoPopi: (popiId) => popiPorId.get(popiId)?.secretaria_id,
-            relacoesExistentes: await carregarRelacoesDaOrganizacao(orgId, userProfile, membroAtivo),
+            relacoesExistentes,
+            semBump: Boolean(lote),
           });
+          if (lote) {
+            for (const rel of gravado.gravadas) {
+              const idx = lote.relacoes.findIndex((r) => r.id === rel.id);
+              if (idx < 0) lote.relacoes.push(rel);
+              else lote.relacoes[idx] = rel;
+            }
+            if (gravado.criadas + gravado.atualizadas > 0) lote.mudouRelacoes = true;
+          }
         } catch (err) {
           console.warn("Relações: a análise foi concluída, mas as relações entre procedimentos não foram gravadas.", err);
         }
       }
-      await recarregarRelacoes();
+      // Em lote a UI recebe as relações no concluirLote; fora do lote recarrega.
+      if (!loteSincronizacaoAtivo()) await recarregarRelacoes();
     },
     [visiblePopis, orgId, userProfile, membroAtivo, recarregarRelacoes]
   );
@@ -683,7 +707,19 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       let totalRelationsExtracted = 0;
       let lastError: string | null = null;
 
+      let loteAtivoLocal: Awaited<ReturnType<typeof iniciarLoteSincronizacao>> | null = null;
       try {
+        if (orgId && userProfile) {
+          try {
+            loteAtivoLocal = await iniciarLoteSincronizacao(orgId, {
+              perfil: userProfile,
+              membro: membroAtivo,
+            });
+          } catch (err) {
+            console.warn("Catálogo: não foi possível abrir o lote em memória; seguindo sem ele.", err);
+          }
+        }
+
         const CONCURRENCY = 2;
         let completed = 0;
         let cursor = 0;
@@ -842,8 +878,21 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
         const pendentesFinais = sincronizacoesPendentesRef.current;
         sincronizacoesPendentesRef.current = [];
         await Promise.allSettled(pendentesFinais);
-        void recarregarCatalogo({ silencioso: true });
-        void recarregarRelacoes();
+        // Publica memória na versão nova do bump — sem recarregar coleções.
+        if (loteAtivoLocal) {
+          try {
+            const publicado = await concluirLoteSincronizacao(loteAtivoLocal);
+            aplicarCatalogoEmMemoria(publicado.catalogo);
+            aplicarRelacoesEmMemoria(publicado.relacoes);
+          } catch (err) {
+            console.warn(
+              "Catálogo: snapshot/IndexedDB do lote falhou; versões já novas — outros clientes não ficam com dados velhos.",
+              err
+            );
+            aplicarCatalogoEmMemoria(loteAtivoLocal.catalogo);
+            aplicarRelacoesEmMemoria(loteAtivoLocal.relacoes);
+          }
+        }
 
         if (processedIds.length > 0 && userProfile) {
           const { secretariaIds, scopeKey } = buildScopeKey(
@@ -886,8 +935,8 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       executeTransversalStage,
       orgId,
       membroAtivo,
-      recarregarCatalogo,
-      recarregarRelacoes,
+      aplicarCatalogoEmMemoria,
+      aplicarRelacoesEmMemoria,
     ]
   );
 
@@ -1303,6 +1352,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       validateRelation,
       clearValidation,
       recarregarRelacoes,
+      aplicarRelacoesEmMemoria,
       relacoes,
       ativar,
     }),
@@ -1342,6 +1392,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       validateRelation,
       clearValidation,
       recarregarRelacoes,
+      aplicarRelacoesEmMemoria,
       relacoes,
       ativar,
     ]

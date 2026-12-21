@@ -12,6 +12,11 @@ export interface RegistroCache<T = unknown> {
   versao: number;
   dados: T;
   salvoEm: number;
+  /**
+   * Maior `atualizado_em` conhecido nos dados. Base da leitura incremental
+   * quando a versão local fica atrás da atual.
+   */
+  watermark?: string | null;
 }
 
 const DB_NAME = "popi-org-cache-v1";
@@ -130,6 +135,15 @@ export async function idbLimparTudo(): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+/**
+ * Logout: limpa só o espelho em memória desta sessão.
+ * O IndexedDB permanece, isolado por `uid` na chave — o próximo login
+ * do mesmo usuário pode reaproveitar se a versão ainda bater.
+ */
+export function idbLimparMemoriaSessao(): void {
+  memoria.clear();
 }
 
 /** Só para testes. */
