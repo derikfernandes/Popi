@@ -193,6 +193,21 @@ function PopIntelligenceWorkspace() {
     }
   }, [filters.hiddenNodeIds, selectedNodeId, selectedEdge, clearSelection]);
 
+  useEffect(() => {
+    if (filters.showRejected) return;
+    if (selectedNode?.validation_status === "rejected") {
+      clearSelection();
+      return;
+    }
+    if (selectedEdge) {
+      const origem = graph.nodesById.get(selectedEdge.source);
+      const destino = graph.nodesById.get(selectedEdge.target);
+      if (origem?.validation_status === "rejected" || destino?.validation_status === "rejected") {
+        clearSelection();
+      }
+    }
+  }, [filters.showRejected, selectedNode, selectedEdge, graph.nodesById, clearSelection]);
+
   if ((!hidratacaoPedida || loading || syncingCloud) && graph.nodes.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">

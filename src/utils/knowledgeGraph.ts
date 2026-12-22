@@ -17,11 +17,12 @@ import {
   type ProjectedSubgraph,
   type RelatedPopiSummary,
 } from "../types/intelligence";
-import type { CatalogoPorTipo } from "../types/catalogo";
+import type { CatalogoPorTipo, EntidadeCatalogo, StatusValidacaoEntidade } from "../types/catalogo";
 import { agruparCatalogoPorTipo } from "./catalogoEntidades";
 import type { RelacaoCatalogo } from "../types/relacao";
 import {
   chaveDoGrafoDaRef,
+  chaveRef,
   indexarCatalogo,
   montarResolucaoDoCatalogo,
   type EquivalenciaCatalogo,
@@ -75,6 +76,27 @@ export function restaurarEntidadeDoGrafo(
   const next = new Set(ids || []);
   next.delete(nodeId);
   return next;
+}
+
+export function statusValidacaoDoCatalogo(
+  status: StatusValidacaoEntidade | undefined
+): HumanValidationStatus {
+  if (status === "validada") return "validated";
+  if (status === "rejeitada") return "rejected";
+  return "pending";
+}
+
+export function noRejeitadoNoGrafo(
+  node: Pick<GraphNode, "validation_status"> | null | undefined
+): boolean {
+  return node?.validation_status === "rejected";
+}
+
+export function arestaTocaEntidadeRejeitada(
+  edge: Pick<GraphEdge, "source" | "target">,
+  nodesById: ReadonlyMap<string, Pick<GraphNode, "validation_status">>
+): boolean {
+  return noRejeitadoNoGrafo(nodesById.get(edge.source)) || noRejeitadoNoGrafo(nodesById.get(edge.target));
 }
 
 function toRelatedPopiSummary(popi: POPI): RelatedPopiSummary {
@@ -838,6 +860,15 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       (a) => normalizePlainText(a) !== normalizePlainText(rawNode.name)
     );
 
+    const catalogoRef = rawNode.popi_id
+      ? { tipo: "procedimento" as const, id: rawNode.popi_id }
+      : rawNode.resolution
+        ? { tipo: rawNode.resolution.entidade.tipo, id: rawNode.resolution.entidade.id }
+        : null;
+    const entidadeDoCatalogo: EntidadeCatalogo | undefined = catalogoRef
+      ? indiceCatalogo.get(chaveRef(catalogoRef))
+      : undefined;
+
     const node: GraphNode = {
       id: rawNode.id,
       name: rawNode.name,
@@ -858,11 +889,8 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       confidence_level: confidenceToLevel(rawNode.maxConfidence),
       degree: activeDegreeByNode.get(rawNode.id) || 0,
       shared_across_popis: popiIds.length >= 2,
-      catalogo_ref: rawNode.popi_id
-        ? { tipo: "procedimento", id: rawNode.popi_id }
-        : rawNode.resolution
-          ? { tipo: rawNode.resolution.entidade.tipo, id: rawNode.resolution.entidade.id }
-          : null,
+      catalogo_ref: catalogoRef,
+      validation_status: statusValidacaoDoCatalogo(entidadeDoCatalogo?.validacao?.status),
       needs_human_review: rawNode.resolution?.revisarDuplicata || false,
       analyzed_at: rawNode.latestAnalyzedAt,
     };
@@ -897,12 +925,25 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
     if (status.state === "outdated") outdatedProceduresCount++;
   }
 
-  const activeEdges = finalizedEdges.filter((e) => e.validation_status !== "rejected");
+  const nosAtivos = finalizedNodes.filter((n) => !noRejeitadoNoGrafo(n));
+  const idsAtivos = new Set(nosAtivos.map((n) => n.id));
+  const activeEdges = finalizedEdges.filter(
+    (e) =>
+      e.validation_status !== "rejected" &&
+      idsAtivos.has(e.source) &&
+      idsAtivos.has(e.target)
+  );
   const documentedConnectionsCount = activeEdges.filter((e) => e.origin_kind === "documented").length;
   const inferredConnectionsCount = activeEdges.filter((e) => e.origin_kind === "inferred").length;
 
-  const relatedSectorsCount = finalizedNodes.filter(
-    (n) => n.entity_type === "setor" && n.degree > 0
+  const grauAtivoPorNo = new Map<string, number>();
+  for (const edge of activeEdges) {
+    grauAtivoPorNo.set(edge.source, (grauAtivoPorNo.get(edge.source) || 0) + 1);
+    grauAtivoPorNo.set(edge.target, (grauAtivoPorNo.get(edge.target) || 0) + 1);
+  }
+
+  const relatedSectorsCount = nosAtivos.filter(
+    (n) => n.entity_type === "setor" && (grauAtivoPorNo.get(n.id) || 0) > 0
   ).length;
 
   // Dependências entre procedimentos: arestas cross-POPI explícitas + pontes operacionais entre pares distintos de POPIs
@@ -912,7 +953,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       interProcedureDependencyKeys.add(`edge:${edge.id}`);
     }
   }
-  for (const node of finalizedNodes) {
+  for (const node of nosAtivos) {
     if (node.entity_type !== "procedimento" && node.source_popi_ids.length >= 2) {
       const sorted = [...node.source_popi_ids].sort();
       for (let i = 0; i < sorted.length; i++) {
@@ -925,6 +966,8 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
 
   const opportunityKeys = new Set<string>();
   for (const diag of safeDiagnostics) {
+    const chaves = diag.related_entity_keys || [];
+    if (chaves.length > 0 && chaves.every((id) => !idsAtivos.has(id))) continue;
     opportunityKeys.add(`diag:${diag.id}`);
   }
   for (const edge of activeEdges) {
@@ -955,7 +998,7 @@ export function assembleKnowledgeGraph(params: AssembleGraphParams): AssembledKn
       analyzedProceduresCount: safeExtractions.length,
       eligibleProceduresCount,
       outdatedProceduresCount,
-      entitiesCount: finalizedNodes.length,
+      entitiesCount: nosAtivos.length,
       connectionsCount: activeEdges.length,
       documentedConnectionsCount,
       inferredConnectionsCount,
@@ -1001,6 +1044,7 @@ export function projectFilteredGraph(
 
   for (const node of graph.nodes) {
     if (ocultas.has(node.id)) continue;
+    if (!filters.showRejected && noRejeitadoNoGrafo(node)) continue;
     if (!filters.entityTypes.has(node.entity_type)) continue;
     if (perspectiveEntityTypes && !perspectiveEntityTypes.has(node.entity_type)) continue;
     if (!passaMinimoDeLigacoes(node.degree, minimoGeral)) continue;
@@ -1045,6 +1089,7 @@ export function projectFilteredGraph(
 
   let candidateEdges = graph.edges.filter((edge) => {
     if (!filters.showRejected && edge.validation_status === "rejected") return false;
+    if (!filters.showRejected && arestaTocaEntidadeRejeitada(edge, graph.nodesById)) return false;
     if (!baseAllowedNodes.has(edge.source) || !baseAllowedNodes.has(edge.target)) {
       return false;
     }

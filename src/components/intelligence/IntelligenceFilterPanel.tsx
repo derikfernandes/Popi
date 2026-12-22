@@ -31,6 +31,7 @@ import {
   rotuloPopisDoItem,
   textoDoItemMaisConectado,
 } from "../../utils/knowledgeGraphVisual";
+import { arestaTocaEntidadeRejeitada, noRejeitadoNoGrafo } from "../../utils/knowledgeGraph";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
@@ -73,28 +74,34 @@ function IntelligenceFilterPanel({
   const [hideSearchQuery, setHideSearchQuery] = useState("");
   const ocultas = filters.hiddenNodeIds ?? new Set<string>();
 
+  const noOcultoPorRejeicao = (node: GraphNode) =>
+    !filters.showRejected && noRejeitadoNoGrafo(node);
+
   const entityCounts = useMemo(() => {
     const counts = new Map<KnowledgeEntityType, number>();
     for (const node of graph.nodes) {
       if (ocultas.has(node.id)) continue;
+      if (!filters.showRejected && noRejeitadoNoGrafo(node)) continue;
       if (!passaRegrasNaVistaDoGrafo(node.id, node.entity_type, node.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) continue;
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, idsNaVista, ocultas]);
+  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, filters.showRejected, idsNaVista, ocultas]);
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
     for (const edge of graph.edges) {
       if (!filters.showRejected && edge.validation_status === "rejected") continue;
+      if (!filters.showRejected && arestaTocaEntidadeRejeitada(edge, graph.nodesById)) continue;
       counts.set(edge.relation_type, (counts.get(edge.relation_type) || 0) + 1);
     }
     return counts;
-  }, [graph.edges, filters.showRejected]);
+  }, [graph.edges, graph.nodesById, filters.showRejected]);
 
   const secretariaOptions = useMemo(() => {
     const presentIds = new Set<string>();
     for (const n of graph.nodes) {
+      if (noOcultoPorRejeicao(n)) continue;
       for (const sid of n.secretaria_ids) presentIds.add(sid);
     }
     const base =
@@ -105,11 +112,12 @@ function IntelligenceFilterPanel({
       value: s.id,
       label: `${s.acronym} — ${s.name}`,
     }));
-  }, [graph.nodes, secretarias]);
+  }, [graph.nodes, secretarias, filters.showRejected]);
 
   const departmentOptions = useMemo(() => {
     const depts = new Set<string>();
     for (const n of graph.nodes) {
+      if (noOcultoPorRejeicao(n)) continue;
       if (
         filters.secretariaId !== "all" &&
         !n.secretaria_ids.includes(filters.secretariaId)
@@ -121,7 +129,7 @@ function IntelligenceFilterPanel({
       }
     }
     return Array.from(depts).map((d) => ({ value: d, label: d }));
-  }, [graph.nodes, filters.secretariaId]);
+  }, [graph.nodes, filters.secretariaId, filters.showRejected]);
 
   const criterioMaisConectados = filters.criterioMaisConectados ?? "popis";
   const incluirProcedimentosNoRanking = filters.incluirProcedimentosNoRanking ?? false;
@@ -141,6 +149,7 @@ function IntelligenceFilterPanel({
     return graph.nodes
       .filter((n) => {
         if (ocultas.has(n.id)) return false;
+        if (!filters.showRejected && noRejeitadoNoGrafo(n)) return false;
         if (!passaRegrasNaVistaDoGrafo(n.id, n.entity_type, n.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) return false;
         const hay = [
           n.name,
@@ -150,7 +159,7 @@ function IntelligenceFilterPanel({
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, idsNaVista, ocultas]);
+  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, filters.showRejected, idsNaVista, ocultas]);
 
   const hideSearchMatches = useMemo<GraphNode[]>(() => {
     const q = normalizePlainText(hideSearchQuery);
@@ -158,11 +167,12 @@ function IntelligenceFilterPanel({
     return graph.nodes
       .filter((n) => {
         if (ocultas.has(n.id)) return false;
+        if (!filters.showRejected && noRejeitadoNoGrafo(n)) return false;
         const hay = [n.name, ...n.aliases];
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, hideSearchQuery, ocultas]);
+  }, [graph.nodes, hideSearchQuery, ocultas, filters.showRejected]);
 
   const entidadesOcultas = useMemo(() => {
     return Array.from(ocultas)
@@ -804,7 +814,7 @@ function IntelligenceFilterPanel({
               }
               className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
             />
-            <span>Exibir relações rejeitadas</span>
+            <span>Exibir entidades e relações rejeitadas</span>
           </label>
         </div>
       </div>
