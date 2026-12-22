@@ -31,6 +31,7 @@ import {
   iniciarLoteSincronizacao,
   loteSincronizacaoAtivo,
   montarContextoCatalogoParaIA,
+  publicarRelacoesEmCache,
   sincronizarCatalogoDoPopi,
 } from "../firebaseCatalogo";
 import {
@@ -853,6 +854,11 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
           Array.from({ length: Math.min(CONCURRENCY, popiList.length) }, () => worker())
         );
 
+        // Relações cruzadas precisam do catálogo/relações já gravados no lote.
+        const pendentesAntesDoCruzamento = sincronizacoesPendentesRef.current;
+        sincronizacoesPendentesRef.current = [];
+        await Promise.allSettled(pendentesAntesDoCruzamento);
+
         if (!controller.signal.aborted) {
           await executeTransversalStage(workingExtractions, controller.signal);
         }
@@ -1246,7 +1252,17 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             secretariaDoPopi: (popiId) => popiPorId.get(popiId)?.secretaria_id,
           });
           if (resultado.ok) {
-            setRelacoes((prev) => [...prev.filter((r) => r.id !== resultado.relacao.id), resultado.relacao]);
+            const proximas = [
+              ...relacoesRef.current.filter((r) => r.id !== resultado.relacao.id),
+              resultado.relacao,
+            ];
+            relacoesRef.current = proximas;
+            setRelacoes(proximas);
+            void publicarRelacoesEmCache(
+              orgId,
+              { perfil: userProfile, membro: membroAtivo },
+              proximas
+            );
             return;
           }
         } catch (err) {
@@ -1276,7 +1292,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       }));
       await saveValidationToFirestore(valDoc);
     },
-    [userProfile, orgId, visiblePopis, catalogo, graph]
+    [userProfile, orgId, visiblePopis, catalogo, graph, membroAtivo]
   );
 
   const clearValidation = useCallback(
@@ -1297,7 +1313,17 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
             secretariaDoPopi: () => undefined,
           });
           if (resultado.ok) {
-            setRelacoes((prev) => [...prev.filter((r) => r.id !== resultado.relacao.id), resultado.relacao]);
+            const proximas = [
+              ...relacoesRef.current.filter((r) => r.id !== resultado.relacao.id),
+              resultado.relacao,
+            ];
+            relacoesRef.current = proximas;
+            setRelacoes(proximas);
+            void publicarRelacoesEmCache(
+              orgId,
+              { perfil: userProfile, membro: membroAtivo },
+              proximas
+            );
           }
         } catch (err) {
           console.warn("Relações: não foi possível limpar a validação.", err);
@@ -1311,7 +1337,7 @@ export function PopIntelligenceProvider({ children }: { children: ReactNode }) {
       });
       await deleteValidationFromFirestore(targetId, orgId);
     },
-    [graph, orgId, userProfile, catalogo]
+    [graph, orgId, userProfile, catalogo, membroAtivo]
   );
 
   const value = useMemo<PopIntelligenceContextValue>(

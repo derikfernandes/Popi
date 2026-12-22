@@ -592,6 +592,32 @@ async function main() {
   const finallyTrecho = intelCtxFonte.slice(finallyIdx, finallyIdx + 1200);
   assert.equal(finallyTrecho.includes("recarregarCatalogo"), false);
   assert.equal(finallyTrecho.includes("recarregarRelacoes()"), false);
+
+  // Ajuste 1: drenar sincronizações ANTES do estágio transversal; dreno permanece no finally.
+  const idxDrenoAntes = intelCtxFonte.indexOf("pendentesAntesDoCruzamento");
+  const idxTransversal = intelCtxFonte.indexOf("await executeTransversalStage(workingExtractions, controller.signal)");
+  assert.ok(idxDrenoAntes >= 0, "falta o dreno antes do cruzamento");
+  assert.ok(idxTransversal > idxDrenoAntes, "o dreno deve ocorrer antes de executeTransversalStage");
+  assert.ok(finallyIdx > idxTransversal, "o dreno do finally permanece para erro/abort");
+  assert.equal(intelCtxFonte.includes("Promise.allSettled(pendentesAntesDoCruzamento)"), true);
+  assert.equal(intelCtxFonte.includes("Promise.allSettled(pendentesFinais)"), true);
+
+  // Ajuste 2: obterCatalogoParaIA usa o lote ativo mesmo com cache curto expirado.
+  const catalogoFonteIA = readFileSync(resolve(process.cwd(), "src/firebaseCatalogo.ts"), "utf8");
+  const obterIdx = catalogoFonteIA.indexOf("export async function obterCatalogoParaIA");
+  const obterTrecho = catalogoFonteIA.slice(obterIdx, obterIdx + 700);
+  assert.equal(obterTrecho.includes("loteAtivo && loteAtivo.organizacaoId === organizacaoId"), true);
+  const idxLote = obterTrecho.indexOf("return loteAtivo.catalogo");
+  const idxTtl = obterTrecho.indexOf("VALIDADE_CACHE_MS");
+  assert.ok(idxLote >= 0 && idxTtl > idxLote, "lote ativo deve ser consultado antes do TTL de 5 min");
+
+  // Ajuste 3: snapshot antes do incremental.
+  const leituraFonte = readFileSync(resolve(process.cwd(), "src/utils/leituraCacheada.ts"), "utf8");
+  const leituraIdx = leituraFonte.indexOf("export async function lerColecaoComCache");
+  const leituraTrecho = leituraFonte.slice(leituraIdx);
+  const idxSnap = leituraTrecho.indexOf("deps.lerSnapshot");
+  const idxInc = leituraTrecho.indexOf("opts.carregarIncremental");
+  assert.ok(idxSnap >= 0 && idxInc > idxSnap, "snapshot deve ser tentado antes do incremental");
   const pageFonte = readFileSync(resolve(process.cwd(), "src/pages/PopIntelligencePage.tsx"), "utf8");
   assert.equal(pageFonte.includes("setTimeout(() => void recarregarCatalogo"), false);
   assert.equal(pageFonte.includes("1500"), false);
@@ -699,6 +725,83 @@ async function main() {
   );
   assert.equal(fluxoFb.origem, "firestore");
   assert.equal(leituras, 1);
+
+  // Ajuste 3: com snapshot válido, admin não chama incremental nem a coleção.
+  const snapAntesInc = depsDeTeste({ leitura: versoesOk(8), snapshot: { itens: ["snap-novo"] } });
+  const chaveSnapInc = "u-cache|org-prefeitura-sjc|admin|catalogo-snap-inc";
+  snapAntesInc.idb.set(chaveSnapInc, {
+    chave: chaveSnapInc,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-snap-inc",
+    versao: 7,
+    dados: { itens: ["velho"] },
+    salvoEm: Date.now(),
+    watermark: "2026-01-01T00:00:00.000Z",
+  });
+  leituras = 0;
+  let incrementalNaoDeveRodar = 0;
+  const fluxoSnapAntes = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-snap-inc",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: carregar,
+      carregarIncremental: async () => {
+        incrementalNaoDeveRodar += 1;
+        return { ok: true as const, dados: { itens: ["delta"] }, watermark: "x" };
+      },
+    },
+    snapAntesInc
+  );
+  assert.equal(fluxoSnapAntes.origem, "snapshot");
+  assert.equal(fluxoSnapAntes.leiturasColecao, false);
+  assert.deepEqual(fluxoSnapAntes.dados, { itens: ["snap-novo"] });
+  assert.equal(incrementalNaoDeveRodar, 0);
+  assert.equal(leituras, 0);
+
+  // Sem snapshot, o incremental continua valendo.
+  const semSnap = depsDeTeste({ leitura: versoesOk(9) });
+  const chaveSemSnap = "u-cache|org-prefeitura-sjc|admin|catalogo-sem-snap";
+  semSnap.idb.set(chaveSemSnap, {
+    chave: chaveSemSnap,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-sem-snap",
+    versao: 8,
+    dados: { itens: ["base"] },
+    salvoEm: Date.now(),
+    watermark: "2026-01-01T00:00:00.000Z",
+  });
+  let incrementalDepoisSnap = 0;
+  const fluxoSemSnap = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-sem-snap",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: carregar,
+      carregarIncremental: async ({ dadosLocais }) => {
+        incrementalDepoisSnap += 1;
+        return {
+          ok: true as const,
+          dados: { itens: [...(dadosLocais as { itens: string[] }).itens, "delta"] },
+          watermark: "2026-01-02T00:00:00.000Z",
+        };
+      },
+    },
+    semSnap
+  );
+  assert.equal(fluxoSemSnap.origem, "incremental");
+  assert.equal(incrementalDepoisSnap, 1);
+  assert.deepEqual(fluxoSemSnap.dados, { itens: ["base", "delta"] });
 
   // Isolamento uid após "logout" (só memória de sessão): IndexedDB de outro uid intacto.
   await idbSet({

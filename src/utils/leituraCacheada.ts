@@ -244,7 +244,21 @@ export async function lerColecaoComCache<T>(opts: {
         return { dados: cached, origem: "idb" as const, leiturasColecao: false };
       }
 
-      // Versão local atrás: tenta incremental com watermark antes da leitura completa.
+      // Admin: snapshot da versão nova antes do incremental (evita query de coleção).
+      const podeSnapshot =
+        !!opts.snapshot &&
+        versao >= 0 &&
+        (!opts.snapshotSomenteAdmin || admin);
+      if (podeSnapshot && opts.snapshot) {
+        const snap = await deps.lerSnapshot<T>(orgId, opts.snapshot, versao);
+        if (snap !== null) {
+          const watermark = opts.watermarkDe?.(snap) ?? null;
+          await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados: snap, watermark }, deps);
+          return { dados: snap, origem: "snapshot" as const, leiturasColecao: false };
+        }
+      }
+
+      // Sem snapshot: incremental com watermark; senão leitura completa.
       const registroVelho = await lerRegistroIdb<T>({ uid: acesso.uid, orgId, escopo, tipo }, deps);
       if (
         registroVelho &&
@@ -287,19 +301,6 @@ export async function lerColecaoComCache<T>(opts: {
           }
         } catch (err) {
           console.warn("Cache: leitura incremental falhou; recarregando completo.", err);
-        }
-      }
-
-      const podeSnapshot =
-        !!opts.snapshot &&
-        versao >= 0 &&
-        (!opts.snapshotSomenteAdmin || admin);
-      if (podeSnapshot && opts.snapshot) {
-        const snap = await deps.lerSnapshot<T>(orgId, opts.snapshot, versao);
-        if (snap !== null) {
-          const watermark = opts.watermarkDe?.(snap) ?? null;
-          await gravarIdb({ uid: acesso.uid, orgId, escopo, tipo, versao, dados: snap, watermark }, deps);
-          return { dados: snap, origem: "snapshot" as const, leiturasColecao: false };
         }
       }
     }

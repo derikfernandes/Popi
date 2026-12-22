@@ -88,6 +88,8 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   const [solicitado, setSolicitado] = useState(false);
   const [jaCarregou, setJaCarregou] = useState(false);
   const organizacaoDaUltimaLeitura = useRef<string | null>(null);
+  const catalogoRef = useRef(catalogo);
+  catalogoRef.current = catalogo;
 
   const solicitarCatalogo = useCallback(() => {
     setSolicitado(true);
@@ -180,12 +182,11 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
           quem,
           observacao
         );
-        setCatalogo((atual) => {
-          let proximo = atual;
-          for (const e of permitidas) proximo = substituir(proximo, e, escrito);
-          publicarAposEdicao(proximo);
-          return proximo;
-        });
+        let proximo = catalogoRef.current;
+        for (const e of permitidas) proximo = substituir(proximo, e, escrito);
+        catalogoRef.current = proximo;
+        setCatalogo(proximo);
+        publicarAposEdicao(proximo);
       }),
     [executar, organizacaoId, podeValidar, quem, publicarAposEdicao]
   );
@@ -195,11 +196,10 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       executar(async () => {
         if (!organizacaoId) return;
         const campos = await salvarDefinicaoDaEntidade(organizacaoId, entidade, texto, validarJunto, quem);
-        setCatalogo((atual) => {
-          const proximo = substituir(atual, entidade, campos);
-          publicarAposEdicao(proximo);
-          return proximo;
-        });
+        const proximo = substituir(catalogoRef.current, entidade, campos);
+        catalogoRef.current = proximo;
+        setCatalogo(proximo);
+        publicarAposEdicao(proximo);
       }),
     [executar, organizacaoId, quem, publicarAposEdicao]
   );
@@ -219,11 +219,10 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       executar(async () => {
         if (!organizacaoId) return;
         const campos = await descartarPossivelDuplicata(organizacaoId, entidade, quem.uid);
-        setCatalogo((atual) => {
-          const proximo = substituir(atual, entidade, campos);
-          publicarAposEdicao(proximo);
-          return proximo;
-        });
+        const proximo = substituir(catalogoRef.current, entidade, campos);
+        catalogoRef.current = proximo;
+        setCatalogo(proximo);
+        publicarAposEdicao(proximo);
       }),
     [executar, organizacaoId, quem.uid, publicarAposEdicao]
   );
@@ -236,11 +235,10 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       try {
         const resultado = await renomearEntidadeNoCatalogo(organizacaoId, entidade, novoNome, quem);
         if (resultado.ok) {
-          setCatalogo((atual) => {
-            const proximo = substituir(atual, entidade, resultado.campos);
-            publicarAposEdicao(proximo);
-            return proximo;
-          });
+          const proximo = substituir(catalogoRef.current, entidade, resultado.campos);
+          catalogoRef.current = proximo;
+          setCatalogo(proximo);
+          publicarAposEdicao(proximo);
         }
         return resultado;
       } catch (err) {
@@ -261,11 +259,10 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       try {
         const resultado = await desfazerRenomeacaoDaEntidade(organizacaoId, entidade, quem);
         if (resultado.ok) {
-          setCatalogo((atual) => {
-            const proximo = substituir(atual, entidade, resultado.campos);
-            publicarAposEdicao(proximo);
-            return proximo;
-          });
+          const proximo = substituir(catalogoRef.current, entidade, resultado.campos);
+          catalogoRef.current = proximo;
+          setCatalogo(proximo);
+          publicarAposEdicao(proximo);
         }
         return resultado;
       } catch (err) {

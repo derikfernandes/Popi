@@ -559,6 +559,11 @@ export function loteSincronizacaoAtivo(): LoteSincronizacaoCatalogo | null {
   return loteAtivo;
 }
 
+/** Só para testes: injeta o lote sem carregar Firestore. */
+export function definirLoteSincronizacaoParaTeste(lote: LoteSincronizacaoCatalogo | null): void {
+  loteAtivo = lote;
+}
+
 export function previaFusao(pedido: PedidoDeFusao): Promise<ResultadoPrevia> {
   return previaDaFusao(db, pedido);
 }
@@ -576,7 +581,11 @@ export async function desfazerFusao(pedido: PedidoDeDesfazer): Promise<Resultado
 }
 
 /** Catálogo para a IA. Nunca bloqueia o fluxo: se não der para ler, devolve null e a IA segue sem ele. */
-async function obterCatalogoParaIA(organizacaoId: string, acesso: AcessoCatalogo): Promise<CatalogoPorTipo | null> {
+export async function obterCatalogoParaIA(organizacaoId: string, acesso: AcessoCatalogo): Promise<CatalogoPorTipo | null> {
+  // Durante o lote, a IA usa o catálogo em memória (mesmo após o cache de 5 min expirar).
+  if (loteAtivo && loteAtivo.organizacaoId === organizacaoId) {
+    return loteAtivo.catalogo;
+  }
   const chave = chaveDoCache(organizacaoId, acesso.perfil);
   if (cacheCatalogo && cacheCatalogo.chave === chave && Date.now() - cacheCatalogo.carregadoEm < VALIDADE_CACHE_MS) {
     return cacheCatalogo.catalogo;
@@ -697,7 +706,7 @@ async function sincronizarAgora(
         if (feito.entidade) {
           if (lote) {
             lote.catalogo = aplicarEntidadeNoCatalogo(lote.catalogo, feito.entidade);
-            lote.mudouCatalogo = true;
+            if (feito.resultado !== "semMudanca") lote.mudouCatalogo = true;
           }
           if (acesso) atualizarEntidadeNoCache(organizacaoId, acesso.perfil, feito.entidade);
         }
@@ -716,7 +725,6 @@ async function sincronizarAgora(
     aoAtualizarLista: lote
       ? (lista) => {
           lote.relacoes = lista;
-          lote.mudouRelacoes = true;
         }
       : undefined,
   });
