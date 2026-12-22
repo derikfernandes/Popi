@@ -299,11 +299,16 @@ function no(id: string, degree: number, tipo: KnowledgeEntityType = "sistema"): 
 }
 
 const nos = [no("a", 3), no("b", 1), no("c", 1), no("d", 0)];
+const arestasDoGrafoMinimo = [
+  { id: "a-b", source: "a", target: "b", relation_type: "UTILIZA", origin_kind: "documented", confidence: 0.9, validation_status: "pending", secretaria_ids: [] },
+  { id: "a-c", source: "a", target: "c", relation_type: "UTILIZA", origin_kind: "documented", confidence: 0.9, validation_status: "pending", secretaria_ids: [] },
+  { id: "a-b-2", source: "a", target: "b", relation_type: "DEPENDE_DE", origin_kind: "documented", confidence: 0.9, validation_status: "pending", secretaria_ids: [] },
+] as unknown as GraphEdge[];
 const grafo = {
   nodes: nos,
-  edges: [],
+  edges: arestasDoGrafoMinimo,
   nodesById: new Map(nos.map((n) => [n.id, n])),
-  edgesById: new Map(),
+  edgesById: new Map(arestasDoGrafoMinimo.map((e) => [e.id, e])),
   edgesByNodeId: new Map(),
   diagnostics: [],
   metrics: {},
@@ -632,7 +637,13 @@ console.log("== Regra geral x regra por tipo ==");
 check("'Todos os tipos' mantém a conta de todas as relações ativas, mesmo com nós escondidos", () => {
   const g = montar(
     [noG("pi", "procedimento", 3), noG("x", "setor", 3), noG("s1", "sistema", 1), noG("s2", "sistema", 1)],
-    [aresta("e1", "pi", "x"), aresta("e2", "x", "s1"), aresta("e3", "x", "s2")]
+    [
+      aresta("e1", "pi", "x"),
+      aresta("e1b", "pi", "x", { relation_type: "DEPENDE_DE" as KnowledgeRelationType }),
+      aresta("e1c", "pi", "x", { relation_type: "RELACIONADO_A" as KnowledgeRelationType }),
+      aresta("e2", "x", "s1"),
+      aresta("e3", "x", "s2"),
+    ]
   );
   const soSetorEProc = { entityTypes: new Set<KnowledgeEntityType>(["procedimento", "setor"]) };
   assert.deepEqual(visiveis(g, todos(2), soSetorEProc), ["pi", "x"], "x tem 3 relações ativas, mesmo com 1 vizinho visível");
@@ -642,7 +653,18 @@ check("'Todos os tipos' mantém a conta de todas as relações ativas, mesmo com
 check("com as duas regras, o nó precisa passar nas duas, cada uma com o seu critério", () => {
   const g = montar(
     [noG("p1", "procedimento", 3), noG("p2", "procedimento", 3), noG("a", "setor", 2), noG("b", "setor", 4), noG("c", "setor", 4)],
-    [aresta("e1", "p1", "a"), aresta("e2", "p2", "a"), aresta("e3", "p1", "b"), aresta("e4", "p2", "b"), aresta("e5", "p1", "c")]
+    [
+      aresta("e1", "p1", "a"),
+      aresta("e2", "p2", "a"),
+      aresta("e3", "p1", "b"),
+      aresta("e4", "p2", "b"),
+      aresta("e5", "p1", "c"),
+      aresta("e6", "p2", "b", { relation_type: "DEPENDE_DE" as KnowledgeRelationType }),
+      aresta("e7", "p1", "b", { relation_type: "RELACIONADO_A" as KnowledgeRelationType }),
+      aresta("e8", "p1", "c", { relation_type: "DEPENDE_DE" as KnowledgeRelationType }),
+      aresta("e9", "p1", "c", { relation_type: "RELACIONADO_A" as KnowledgeRelationType }),
+      aresta("e10", "p1", "c", { relation_type: "IMPACTA" as KnowledgeRelationType }),
+    ]
   );
   const regras = [regra(TIPO_TODOS, 3), regra("setor", 2)];
   assert.deepEqual(visiveis(g, regras), ["p1", "p2", "b"], "a: grau 2 < 3 (geral); c: só 1 vizinho (tipo); b passa nas duas");
@@ -653,7 +675,7 @@ check("com as duas regras, o nó precisa passar nas duas, cada uma com o seu cri
 check("a regra geral age primeiro: o que ela esconde deixa de contar como vizinho visível", () => {
   const g = montar(
     [noG("pi", "procedimento", 2), noG("folha", "sistema", 1), noG("x", "setor", 2)],
-    [aresta("e1", "pi", "x"), aresta("e2", "folha", "x")]
+    [aresta("e1", "pi", "x"), aresta("e1b", "pi", "x", { relation_type: "DEPENDE_DE" as KnowledgeRelationType }), aresta("e2", "folha", "x")]
   );
   assert.deepEqual(visiveis(g, [regra("setor", 2)]), ["pi", "folha", "x"]);
   assert.deepEqual(visiveis(g, [regra(TIPO_TODOS, 2), regra("setor", 2)]), ["pi"], "folha (grau 1) sai pela geral, então x fica com 1 vizinho");

@@ -439,6 +439,11 @@ export interface GraphNode {
   shared_across_popis: boolean;
   /** Entidade do catálogo que este nó representa (null enquanto o catálogo não a registrou). */
   catalogo_ref: CatalogoRefLeve | null;
+  /**
+   * Validação da entidade no catálogo. Rejeitada some do grafo enquanto o filtro
+   * de rejeitadas estiver desligado; o nó e as relações continuam no catálogo.
+   */
+  validation_status?: HumanValidationStatus;
   /** Aviso de possível duplicata no catálogo, ainda sem decisão. */
   needs_human_review: boolean;
   analyzed_at: string;

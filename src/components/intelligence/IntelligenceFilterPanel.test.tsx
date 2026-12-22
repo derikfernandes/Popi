@@ -77,6 +77,8 @@ assert.match(html, /Exploração e Filtros/);
 assert.match(html, /Mínimo de ligações por tipo/);
 assert.match(html, /Secretaria \/ Unidade/);
 assert.match(html, /Categorias de Entidades/);
+assert.match(html, /Exibir entidades e relações rejeitadas/);
+assert.doesNotMatch(html, /Exibir relações rejeitadas/);
 assert.match(html, /data-testid="grafo-estilos-relacao"/);
 assert.match(html, /Documentada/);
 assert.match(html, /Inferida pela IA/);
@@ -127,6 +129,50 @@ assert.match(htmlComOculta, /data-testid="chip-oculta-pi"/);
 assert.match(htmlComOculta, /Mostrar todas/);
 assert.match(htmlComOculta, /data-testid="btn-mostrar-todas-ocultas"/);
 
+const noRejeitado: GraphNode = { ...no, id: "sei", name: "SEI", entity_type: "sistema", validation_status: "rejected" };
+const arestaRejeitada = {
+  id: "pi-sei",
+  source: no.id,
+  target: noRejeitado.id,
+  relation_type: "UTILIZA",
+  validation_status: "pending",
+} as AssembledKnowledgeGraph["edges"][number];
+const graphComRejeitada = {
+  nodes: [no, noRejeitado],
+  edges: [arestaRejeitada],
+  nodesById: new Map([
+    [no.id, no],
+    [noRejeitado.id, noRejeitado],
+  ]),
+  edgesById: new Map([[arestaRejeitada.id, arestaRejeitada]]),
+  edgesByNodeId: new Map(),
+  diagnostics: [],
+  metrics: {},
+} as unknown as AssembledKnowledgeGraph;
+
+const painelRejeitada = (showRejected: boolean) =>
+  renderToStaticMarkup(
+    React.createElement(IntelligenceFilterPanel, {
+      graph: graphComRejeitada,
+      idsNaVista: new Set([no.id]),
+      nosDoRecorte: [no],
+      arestasDoRecorte: [],
+      secretarias: [],
+      filters: { ...createDefaultGraphFilterState(), showRejected },
+      setFilters: () => {},
+      onResetFilters: () => {},
+      onFocusNode: () => {},
+      onHideNode: () => {},
+      onRestoreNode: () => {},
+      onRestoreAllHidden: () => {},
+      onCollapse: () => {},
+    })
+  );
+
+assert.match(painelRejeitada(false), /data-testid="filter-entity-count-sistema"[^>]*>0</);
+assert.match(painelRejeitada(true), /data-testid="filter-entity-count-sistema"[^>]*>1</);
+
 console.log("ok  painel de filtros do grafo sem o controle de profundidade da seleção");
 console.log("ok  categorias mostram pendências do Catálogo sem esconder o total do grafo");
 console.log("ok  painel de filtros permite ocultar e restaurar entidades da sessão");
+console.log("ok  categorias do painel não contam entidade rejeitada enquanto o filtro estiver desligado");

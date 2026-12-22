@@ -15,8 +15,12 @@ export interface PerspectiveInsight {
   nodeIds?: string[];
 }
 
+function noAtivo(node: GraphNode): boolean {
+  return node.validation_status !== "rejected";
+}
+
 function countByType(graph: AssembledKnowledgeGraph, type: KnowledgeEntityType): number {
-  return graph.nodes.filter((n) => n.entity_type === type).length;
+  return graph.nodes.filter((n) => n.entity_type === type && noAtivo(n)).length;
 }
 
 function topNode(nodes: GraphNode[]): GraphNode | null {
@@ -28,19 +32,26 @@ function topNode(nodes: GraphNode[]): GraphNode | null {
 }
 
 function activeEdges(graph: AssembledKnowledgeGraph) {
-  return graph.edges.filter((e) => e.validation_status !== "rejected");
+  return graph.edges.filter((e) => {
+    if (e.validation_status === "rejected") return false;
+    const origem = graph.nodesById.get(e.source);
+    const destino = graph.nodesById.get(e.target);
+    return origem?.validation_status !== "rejected" && destino?.validation_status !== "rejected";
+  });
 }
 
 export function findRisksWithoutControl(graph: AssembledKnowledgeGraph): GraphNode[] {
   return graph.nodes.filter((node) => {
-    if (node.entity_type !== "risco") return false;
-    const edges = (graph.edgesByNodeId.get(node.id) || []).filter(
-      (e) => e.validation_status !== "rejected"
-    );
+    if (node.entity_type !== "risco" || !noAtivo(node)) return false;
+    const edges = (graph.edgesByNodeId.get(node.id) || []).filter((e) => {
+      if (e.validation_status === "rejected") return false;
+      const other = graph.nodesById.get(e.source === node.id ? e.target : e.source);
+      return other?.validation_status !== "rejected";
+    });
     return !edges.some((e) => {
       if (e.relation_type !== "MITIGA_RISCO" && e.relation_type !== "CONTROLA") return false;
       const other = graph.nodesById.get(e.source === node.id ? e.target : e.source);
-      return Boolean(other) && other!.entity_type !== "risco";
+      return Boolean(other) && other!.entity_type !== "risco" && noAtivo(other!);
     });
   });
 }
@@ -80,7 +91,7 @@ export function computePerspectiveInsights(
       ];
     }
     case "organizacional": {
-      const cargos = graph.nodes.filter((n) => n.entity_type === "cargo");
+      const cargos = graph.nodes.filter((n) => n.entity_type === "cargo" && noAtivo(n));
       const top = topNode(cargos);
       return [
         { id: "setores", label: "Setores", value: String(countByType(graph, "setor")) },
@@ -100,7 +111,7 @@ export function computePerspectiveInsights(
       ];
     }
     case "sistemas": {
-      const sistemas = graph.nodes.filter((n) => n.entity_type === "sistema");
+      const sistemas = graph.nodes.filter((n) => n.entity_type === "sistema" && noAtivo(n));
       const shared = sistemas.filter((n) => n.source_popi_ids.length >= 2);
       const top = topNode(sistemas);
       return [
