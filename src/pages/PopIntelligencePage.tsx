@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { linkEhDoCatalogo } from "../utils/linkEntidade";
 import { ocultarEntidadeDoGrafo, restaurarEntidadeDoGrafo } from "../utils/knowledgeGraph";
 import { AlertCircle, ChevronDown, PanelTopClose, X } from "lucide-react";
@@ -25,7 +25,7 @@ import { computePerspectiveInsights } from "../utils/perspectiveInsights";
 
 function PopIntelligenceWorkspace() {
   const { formSecretarias, syncingCloud } = usePopiData();
-  const { recarregar: recarregarCatalogo, pendentes } = useCatalogo();
+  const { pendentes } = useCatalogo();
   const {
     ativar,
     loading,
@@ -63,22 +63,11 @@ function PopIntelligenceWorkspace() {
     setDiagnosticScope,
   } = usePopIntelligence();
 
-  const estavaAnalisando = useRef(false);
   const [hidratacaoPedida, setHidratacaoPedida] = useState(false);
   useEffect(() => {
     ativar();
     setHidratacaoPedida(true);
   }, [ativar]);
-  useEffect(() => {
-    if (progress.running) {
-      estavaAnalisando.current = true;
-      return;
-    }
-    if (!estavaAnalisando.current) return;
-    estavaAnalisando.current = false;
-    const timer = window.setTimeout(() => void recarregarCatalogo({ silencioso: true }), 1500);
-    return () => window.clearTimeout(timer);
-  }, [progress.running, recarregarCatalogo]);
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);

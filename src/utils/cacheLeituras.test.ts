@@ -10,7 +10,7 @@ import {
   snapshotPodeSobrescrever,
   versaoBate,
 } from "./orgMetaVersoes.ts";
-import { idbGet, idbLimparTudo, idbLimparUsuario, idbSet } from "./idbCache.ts";
+import { idbGet, idbLimparMemoriaSessao, idbLimparTudo, idbLimparUsuario, idbMemoriaTamanho, idbSet } from "./idbCache.ts";
 import {
   compactarJson,
   descompactarJson,
@@ -34,6 +34,7 @@ import {
   marcarVersoesNaoConfiaveis,
   versaoNaoConfiavel,
 } from "./versoesCacheEstado.ts";
+import { mesclarPorId, podeTentarIncremental } from "./leituraIncremental.ts";
 
 function entidade(parcial: Partial<EntidadeCatalogo> & Pick<EntidadeCatalogo, "id" | "nome" | "status_registro">): EntidadeCatalogo {
   return {
@@ -118,7 +119,7 @@ async function main() {
   // Miss quando a versão muda: o registro antigo continua no IDB, mas a versão não bate.
   assert.equal(versaoBate(hit?.versao, 5), false);
 
-  // Logout limpa o cache do usuário.
+  // Limpeza por uid remove só aquele usuário (isolamento estrito).
   await idbLimparUsuario("u1");
   assert.equal(await idbGet(chaveSjc), null);
 
@@ -575,6 +576,249 @@ async function main() {
   assert.equal(syncFonte.includes("deleteSecretaria"), false);
   const secretariasAdmin = readFileSync(resolve(process.cwd(), "src/components/SecretariaAdmin.tsx"), "utf8");
   assert.equal(/excluir|deleteSecretaria|apagar secretaria/i.test(secretariasAdmin), false);
+
+  // Fase 3: logout não apaga IndexedDB; só memória de sessão.
+  const popiDataFonte = readFileSync(resolve(process.cwd(), "src/contexts/PopiDataContext.tsx"), "utf8");
+  assert.equal(popiDataFonte.includes("idbLimparTudo"), false);
+  assert.equal(popiDataFonte.includes("idbLimparMemoriaSessao"), true);
+  assert.equal(popiDataFonte.includes("invalidarCacheCatalogo"), true);
+
+  // Fase 3: sem recarga pós-análise nem setTimeout 1,5s.
+  const intelCtxFonte = readFileSync(resolve(process.cwd(), "src/contexts/PopIntelligenceContext.tsx"), "utf8");
+  assert.equal(intelCtxFonte.includes("iniciarLoteSincronizacao"), true);
+  assert.equal(intelCtxFonte.includes("concluirLoteSincronizacao"), true);
+  assert.equal(intelCtxFonte.includes("aplicarCatalogoEmMemoria"), true);
+  const finallyIdx = intelCtxFonte.indexOf("const pendentesFinais = sincronizacoesPendentesRef.current");
+  const finallyTrecho = intelCtxFonte.slice(finallyIdx, finallyIdx + 1200);
+  assert.equal(finallyTrecho.includes("recarregarCatalogo"), false);
+  assert.equal(finallyTrecho.includes("recarregarRelacoes()"), false);
+
+  // Ajuste 1: drenar sincronizações ANTES do estágio transversal; dreno permanece no finally.
+  const idxDrenoAntes = intelCtxFonte.indexOf("pendentesAntesDoCruzamento");
+  const idxTransversal = intelCtxFonte.indexOf("await executeTransversalStage(workingExtractions, controller.signal)");
+  assert.ok(idxDrenoAntes >= 0, "falta o dreno antes do cruzamento");
+  assert.ok(idxTransversal > idxDrenoAntes, "o dreno deve ocorrer antes de executeTransversalStage");
+  assert.ok(finallyIdx > idxTransversal, "o dreno do finally permanece para erro/abort");
+  assert.equal(intelCtxFonte.includes("Promise.allSettled(pendentesAntesDoCruzamento)"), true);
+  assert.equal(intelCtxFonte.includes("Promise.allSettled(pendentesFinais)"), true);
+
+  // Ajuste 2: obterCatalogoParaIA usa o lote ativo mesmo com cache curto expirado.
+  const catalogoFonteIA = readFileSync(resolve(process.cwd(), "src/firebaseCatalogo.ts"), "utf8");
+  const obterIdx = catalogoFonteIA.indexOf("export async function obterCatalogoParaIA");
+  const obterTrecho = catalogoFonteIA.slice(obterIdx, obterIdx + 700);
+  assert.equal(obterTrecho.includes("loteAtivo && loteAtivo.organizacaoId === organizacaoId"), true);
+  const idxLote = obterTrecho.indexOf("return loteAtivo.catalogo");
+  const idxTtl = obterTrecho.indexOf("VALIDADE_CACHE_MS");
+  assert.ok(idxLote >= 0 && idxTtl > idxLote, "lote ativo deve ser consultado antes do TTL de 5 min");
+
+  // Ajuste 3: snapshot antes do incremental.
+  const leituraFonte = readFileSync(resolve(process.cwd(), "src/utils/leituraCacheada.ts"), "utf8");
+  const leituraIdx = leituraFonte.indexOf("export async function lerColecaoComCache");
+  const leituraTrecho = leituraFonte.slice(leituraIdx);
+  const idxSnap = leituraTrecho.indexOf("deps.lerSnapshot");
+  const idxInc = leituraTrecho.indexOf("opts.carregarIncremental");
+  assert.ok(idxSnap >= 0 && idxInc > idxSnap, "snapshot deve ser tentado antes do incremental");
+  const pageFonte = readFileSync(resolve(process.cwd(), "src/pages/PopIntelligencePage.tsx"), "utf8");
+  assert.equal(pageFonte.includes("setTimeout(() => void recarregarCatalogo"), false);
+  assert.equal(pageFonte.includes("1500"), false);
+
+  // Fase 3: lote em memória — sem invalidarCache entre POPIs na sincronização.
+  const catalogoSync = readFileSync(resolve(process.cwd(), "src/firebaseCatalogo.ts"), "utf8");
+  const syncAgoraIdx = catalogoSync.indexOf("async function sincronizarAgora");
+  const syncAgora = catalogoSync.slice(syncAgoraIdx, syncAgoraIdx + 3500);
+  assert.equal(syncAgora.includes("invalidarCacheCatalogo()"), false);
+  assert.equal(syncAgora.includes("loteAtivo"), true);
+  assert.equal(catalogoSync.includes("iniciarLoteSincronizacao"), true);
+  assert.equal(catalogoSync.includes("concluirLoteSincronizacao"), true);
+
+  // Fase 3: relações usam catálogo em memória; getDoc é fallback.
+  const relSync = readFileSync(resolve(process.cwd(), "src/firebaseRelacoes.ts"), "utf8");
+  assert.equal(relSync.includes("OpcoesSincronizacaoRelacoes"), true);
+  assert.equal(relSync.includes("resolverEntidadeFinal"), true);
+  assert.equal(relSync.includes("carregarRelacoesIncrementalAdmin"), true);
+  assert.equal(catalogoSync.includes("carregarCatalogoIncrementalAdmin"), true);
+  // Sem deleteDoc de entidades/relações no app (só soft-delete / status_registro).
+  assert.equal(/\bdeleteDoc\s*\(/.test(catalogoSync), false);
+  assert.equal(/\bdeleteDoc\s*\(/.test(relSync), false);
+
+  // Incremental: merge sem duplicar; fallback sem watermark.
+  const baseInc = [
+    entidade({ id: "e1", nome: "A", status_registro: "ativo", atualizado_em: "2026-01-01T00:00:00.000Z" }),
+    entidade({ id: "e2", nome: "B", status_registro: "ativo", atualizado_em: "2026-01-02T00:00:00.000Z" }),
+  ];
+  const deltaInc = [
+    entidade({ id: "e2", nome: "B2", status_registro: "ativo", atualizado_em: "2026-01-03T00:00:00.000Z" }),
+    entidade({ id: "e3", nome: "C", status_registro: "arquivado", atualizado_em: "2026-01-03T00:00:00.000Z" }),
+  ];
+  const mescladoInc = mesclarPorId(baseInc, deltaInc);
+  assert.equal(mescladoInc.length, 3);
+  assert.equal(mescladoInc.find((e) => e.id === "e2")?.nome, "B2");
+  assert.equal(mescladoInc.find((e) => e.id === "e3")?.status_registro, "arquivado");
+  assert.equal(podeTentarIncremental({ versaoLocal: 1, versaoAtual: 2, watermark: null }), false);
+
+  // Fluxo incremental no lerColecaoComCache.
+  const incDeps = depsDeTeste({ leitura: versoesOk(5) });
+  const chaveInc = "u-cache|org-prefeitura-sjc|admin|catalogo-inc";
+  incDeps.idb.set(chaveInc, {
+    chave: chaveInc,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-inc",
+    versao: 3,
+    dados: { itens: ["velho"] },
+    salvoEm: Date.now(),
+    watermark: "2026-01-01T00:00:00.000Z",
+  });
+  leituras = 0;
+  let incrementalChamado = 0;
+  const fluxoInc = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-inc",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+      carregarIncremental: async ({ dadosLocais }) => {
+        incrementalChamado += 1;
+        return {
+          ok: true as const,
+          dados: { itens: [...(dadosLocais as { itens: string[] }).itens, "novo"] },
+          watermark: "2026-01-02T00:00:00.000Z",
+        };
+      },
+    },
+    incDeps
+  );
+  assert.equal(fluxoInc.origem, "incremental");
+  assert.equal(incrementalChamado, 1);
+  assert.equal(leituras, 0);
+  assert.deepEqual(fluxoInc.dados, { itens: ["velho", "novo"] });
+  assert.equal(incDeps.idb.get(chaveInc)?.versao, 5);
+  assert.equal(incDeps.idb.get(chaveInc)?.watermark, "2026-01-02T00:00:00.000Z");
+
+  // Fallback seguro quando incremental recusa (sem watermark / inseguro).
+  const fallbackDeps = depsDeTeste({ leitura: versoesOk(6) });
+  const chaveFb = "u-cache|org-prefeitura-sjc|admin|catalogo-fb";
+  fallbackDeps.idb.set(chaveFb, {
+    chave: chaveFb,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-fb",
+    versao: 4,
+    dados: { itens: ["x"] },
+    salvoEm: Date.now(),
+    // sem watermark → podeTentarIncremental false → leitura completa
+  });
+  leituras = 0;
+  const fluxoFb = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-fb",
+      campoVersao: "catalogo_versao",
+      carregarFirestore: carregar,
+      carregarIncremental: async () => ({ ok: false as const, motivo: "sem_watermark" as const }),
+    },
+    fallbackDeps
+  );
+  assert.equal(fluxoFb.origem, "firestore");
+  assert.equal(leituras, 1);
+
+  // Ajuste 3: com snapshot válido, admin não chama incremental nem a coleção.
+  const snapAntesInc = depsDeTeste({ leitura: versoesOk(8), snapshot: { itens: ["snap-novo"] } });
+  const chaveSnapInc = "u-cache|org-prefeitura-sjc|admin|catalogo-snap-inc";
+  snapAntesInc.idb.set(chaveSnapInc, {
+    chave: chaveSnapInc,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-snap-inc",
+    versao: 7,
+    dados: { itens: ["velho"] },
+    salvoEm: Date.now(),
+    watermark: "2026-01-01T00:00:00.000Z",
+  });
+  leituras = 0;
+  let incrementalNaoDeveRodar = 0;
+  const fluxoSnapAntes = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-snap-inc",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: carregar,
+      carregarIncremental: async () => {
+        incrementalNaoDeveRodar += 1;
+        return { ok: true as const, dados: { itens: ["delta"] }, watermark: "x" };
+      },
+    },
+    snapAntesInc
+  );
+  assert.equal(fluxoSnapAntes.origem, "snapshot");
+  assert.equal(fluxoSnapAntes.leiturasColecao, false);
+  assert.deepEqual(fluxoSnapAntes.dados, { itens: ["snap-novo"] });
+  assert.equal(incrementalNaoDeveRodar, 0);
+  assert.equal(leituras, 0);
+
+  // Sem snapshot, o incremental continua valendo.
+  const semSnap = depsDeTeste({ leitura: versoesOk(9) });
+  const chaveSemSnap = "u-cache|org-prefeitura-sjc|admin|catalogo-sem-snap";
+  semSnap.idb.set(chaveSemSnap, {
+    chave: chaveSemSnap,
+    uid: "u-cache",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo-sem-snap",
+    versao: 8,
+    dados: { itens: ["base"] },
+    salvoEm: Date.now(),
+    watermark: "2026-01-01T00:00:00.000Z",
+  });
+  let incrementalDepoisSnap = 0;
+  const fluxoSemSnap = await lerColecaoComCache(
+    {
+      orgId: "org-prefeitura-sjc",
+      acesso,
+      tipo: "catalogo-sem-snap",
+      campoVersao: "catalogo_versao",
+      snapshot: "snapshot_catalogo",
+      snapshotSomenteAdmin: true,
+      carregarFirestore: carregar,
+      carregarIncremental: async ({ dadosLocais }) => {
+        incrementalDepoisSnap += 1;
+        return {
+          ok: true as const,
+          dados: { itens: [...(dadosLocais as { itens: string[] }).itens, "delta"] },
+          watermark: "2026-01-02T00:00:00.000Z",
+        };
+      },
+    },
+    semSnap
+  );
+  assert.equal(fluxoSemSnap.origem, "incremental");
+  assert.equal(incrementalDepoisSnap, 1);
+  assert.deepEqual(fluxoSemSnap.dados, { itens: ["base", "delta"] });
+
+  // Isolamento uid após "logout" (só memória de sessão): IndexedDB de outro uid intacto.
+  await idbSet({
+    chave: chaveOutro,
+    uid: "u2",
+    orgId: "org-prefeitura-sjc",
+    escopo: "admin",
+    tipo: "catalogo",
+    versao: 1,
+    dados: { dono: "u2" },
+    salvoEm: Date.now(),
+  });
+  assert.ok(idbMemoriaTamanho() >= 1);
+  idbLimparMemoriaSessao();
+  assert.equal(idbMemoriaTamanho(), 0);
+  // Chaves diferentes por uid — u2 não lê cache de u1.
+  assert.notEqual(chaveSjc, chaveOutro);
 
   console.log("cacheLeituras: ok");
 }

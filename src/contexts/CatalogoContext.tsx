@@ -12,6 +12,7 @@ import {
   fundirEntidades as fundirEntidadesNoCatalogo,
   guardarCatalogoEmCache,
   previaFusao as previaFusaoNoCatalogo,
+  publicarCatalogoEmCache,
   reclassificarEntidade,
   salvarDefinicaoDaEntidade,
 } from "../firebaseCatalogo";
@@ -39,6 +40,8 @@ interface CatalogoContextValue {
   /** Pede a carga do catálogo. Telas que não usam o catálogo não chamam. */
   solicitarCatalogo: () => void;
   recarregar: (opcoes?: { silencioso?: boolean }) => Promise<void>;
+  /** Aplica catálogo já em memória (após lote/edição) sem reler o Firestore. */
+  aplicarCatalogoEmMemoria: (proximo: CatalogoPorTipo) => void;
   podeValidar: (entidade: EntidadeCatalogo) => boolean;
   validar: (entidades: EntidadeCatalogo[], acao: AcaoValidacao, observacao?: string) => Promise<boolean>;
   salvarDefinicao: (entidade: EntidadeCatalogo, texto: string, validarJunto: boolean) => Promise<boolean>;
@@ -85,6 +88,8 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
   const [solicitado, setSolicitado] = useState(false);
   const [jaCarregou, setJaCarregou] = useState(false);
   const organizacaoDaUltimaLeitura = useRef<string | null>(null);
+  const catalogoRef = useRef(catalogo);
+  catalogoRef.current = catalogo;
 
   const solicitarCatalogo = useCallback(() => {
     setSolicitado(true);
@@ -103,6 +108,20 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       } finally {
         setCarregando(false);
       }
+    },
+    [organizacaoId, userProfile, membroAtivo]
+  );
+
+  const aplicarCatalogoEmMemoria = useCallback((proximo: CatalogoPorTipo) => {
+    setCatalogo(proximo);
+    setTiposComFalha([]);
+    setJaCarregou(true);
+  }, []);
+
+  const publicarAposEdicao = useCallback(
+    (proximo: CatalogoPorTipo) => {
+      if (!organizacaoId || !userProfile) return;
+      void publicarCatalogoEmCache(organizacaoId, { perfil: userProfile, membro: membroAtivo }, proximo);
     },
     [organizacaoId, userProfile, membroAtivo]
   );
@@ -163,13 +182,13 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
           quem,
           observacao
         );
-        setCatalogo((atual) => {
-          let proximo = atual;
-          for (const e of permitidas) proximo = substituir(proximo, e, escrito);
-          return proximo;
-        });
+        let proximo = catalogoRef.current;
+        for (const e of permitidas) proximo = substituir(proximo, e, escrito);
+        catalogoRef.current = proximo;
+        setCatalogo(proximo);
+        publicarAposEdicao(proximo);
       }),
-    [executar, organizacaoId, podeValidar, quem]
+    [executar, organizacaoId, podeValidar, quem, publicarAposEdicao]
   );
 
   const salvarDefinicao = useCallback(
@@ -177,9 +196,12 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       executar(async () => {
         if (!organizacaoId) return;
         const campos = await salvarDefinicaoDaEntidade(organizacaoId, entidade, texto, validarJunto, quem);
-        setCatalogo((atual) => substituir(atual, entidade, campos));
+        const proximo = substituir(catalogoRef.current, entidade, campos);
+        catalogoRef.current = proximo;
+        setCatalogo(proximo);
+        publicarAposEdicao(proximo);
       }),
-    [executar, organizacaoId, quem]
+    [executar, organizacaoId, quem, publicarAposEdicao]
   );
 
   const mudarTipo = useCallback(
@@ -197,9 +219,12 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       executar(async () => {
         if (!organizacaoId) return;
         const campos = await descartarPossivelDuplicata(organizacaoId, entidade, quem.uid);
-        setCatalogo((atual) => substituir(atual, entidade, campos));
+        const proximo = substituir(catalogoRef.current, entidade, campos);
+        catalogoRef.current = proximo;
+        setCatalogo(proximo);
+        publicarAposEdicao(proximo);
       }),
-    [executar, organizacaoId, quem.uid]
+    [executar, organizacaoId, quem.uid, publicarAposEdicao]
   );
 
   const renomear = useCallback(
@@ -209,7 +234,12 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       setErro(null);
       try {
         const resultado = await renomearEntidadeNoCatalogo(organizacaoId, entidade, novoNome, quem);
-        if (resultado.ok) setCatalogo((atual) => substituir(atual, entidade, resultado.campos));
+        if (resultado.ok) {
+          const proximo = substituir(catalogoRef.current, entidade, resultado.campos);
+          catalogoRef.current = proximo;
+          setCatalogo(proximo);
+          publicarAposEdicao(proximo);
+        }
         return resultado;
       } catch (err) {
         console.warn("Catálogo: não foi possível renomear.", err);
@@ -218,7 +248,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
         setOcupado(false);
       }
     },
-    [organizacaoId, ehAdmin, quem]
+    [organizacaoId, ehAdmin, quem, publicarAposEdicao]
   );
 
   const desfazerRenomeacao = useCallback(
@@ -228,7 +258,12 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       setErro(null);
       try {
         const resultado = await desfazerRenomeacaoDaEntidade(organizacaoId, entidade, quem);
-        if (resultado.ok) setCatalogo((atual) => substituir(atual, entidade, resultado.campos));
+        if (resultado.ok) {
+          const proximo = substituir(catalogoRef.current, entidade, resultado.campos);
+          catalogoRef.current = proximo;
+          setCatalogo(proximo);
+          publicarAposEdicao(proximo);
+        }
         return resultado;
       } catch (err) {
         console.warn("Catálogo: não foi possível desfazer a renomeação.", err);
@@ -237,7 +272,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
         setOcupado(false);
       }
     },
-    [organizacaoId, ehAdmin, quem]
+    [organizacaoId, ehAdmin, quem, publicarAposEdicao]
   );
 
   const pendentes = useMemo(() => pendentesPorTipo(catalogo), [catalogo]);
@@ -343,6 +378,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       limparErro: () => setErro(null),
       solicitarCatalogo,
       recarregar,
+      aplicarCatalogoEmMemoria,
       podeValidar,
       validar,
       salvarDefinicao,
@@ -366,6 +402,7 @@ export function CatalogoProvider({ children }: { children: React.ReactNode }) {
       erro,
       solicitarCatalogo,
       recarregar,
+      aplicarCatalogoEmMemoria,
       podeValidar,
       validar,
       salvarDefinicao,
