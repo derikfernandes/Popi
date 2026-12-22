@@ -3,6 +3,7 @@ import type { POPI } from "../types";
 import type { EntidadeCatalogo, StatusValidacaoEntidade } from "../types/catalogo";
 import {
   KNOWLEDGE_ENTITY_TYPES,
+  TIPO_TODOS,
   type ExtractedPopiEntity,
   type ExtractedPopiRelation,
   type KnowledgeEntityType,
@@ -18,6 +19,8 @@ import { buildNormalizedEntityKey, normalizeEntityStem } from "./entityNormaliza
 import {
   assembleKnowledgeGraph,
   createDefaultGraphFilterState,
+  grauParaFiltroDeLigacoes,
+  grausVisiveisSemRejeitadas,
   projectFilteredGraph,
 } from "./knowledgeGraph.ts";
 import { CONSULTA_PADRAO, consultarCatalogo } from "./consultaCatalogo.ts";
@@ -141,10 +144,10 @@ function analise(): PopiIntelligenceDoc {
   } as PopiIntelligenceDoc;
 }
 
-function montar(catalogo: EntidadeCatalogo[]) {
+function montar(catalogo: EntidadeCatalogo[], analiseUsada: PopiIntelligenceDoc = analise()) {
   return assembleKnowledgeGraph({
     visiblePopis: [popi()],
-    extractions: { "popi-1": analise() },
+    extractions: { "popi-1": analiseUsada },
     catalogo: agruparCatalogoPorTipo(catalogo),
     organizacaoId: "org-a",
   });
@@ -254,6 +257,46 @@ check("contadores e graus ativos não incluem entidade rejeitada nem as ligaçõ
   const setor = noPorNome(rejeitada, "Compras");
   assert.ok(setor);
   assert.equal(rejeitada.metrics.relatedSectorsCount, base.metrics.relatedSectorsCount);
+});
+
+check("mínimo 2 usa o grau visível: 1 ligação visível + 1 com rejeitada sai com showRejected false e fica com true", () => {
+  const analiseGrau = analise();
+  analiseGrau.relations = [
+    ligacao(sei, "procedimento_atual"),
+    ligacao(risco, sei),
+    ligacao(risco, "procedimento_atual"),
+  ];
+  const grafo = montar(
+    [ent("sistema", "SEI", "rejeitada"), ent("risco", "Atraso"), ent("setor", "Compras")],
+    analiseGrau
+  );
+  const noAtraso = noPorNome(grafo, "Atraso");
+  assert.ok(noAtraso.degree >= 2, "o grau montado ainda soma a ligação com a entidade rejeitada");
+  const grausVisiveis = grausVisiveisSemRejeitadas(grafo);
+  assert.equal(grauParaFiltroDeLigacoes(noAtraso, false, grausVisiveis), 1);
+  assert.equal(grauParaFiltroDeLigacoes(noAtraso, true, null), noAtraso.degree);
+
+  const minimoDois = [{ tipo: TIPO_TODOS, minimo: 2 }];
+  const semRejeitadas = projectFilteredGraph(
+    grafo,
+    { ...createDefaultGraphFilterState(), regrasLigacoes: minimoDois },
+    semSelecao
+  );
+  assert.equal(
+    semRejeitadas.nodes.some((n) => n.id === noAtraso.id),
+    false,
+    "com showRejected false o mínimo 2 não conta a ligação escondida"
+  );
+
+  const comRejeitadas = projectFilteredGraph(
+    grafo,
+    { ...createDefaultGraphFilterState(), showRejected: true, regrasLigacoes: minimoDois },
+    semSelecao
+  );
+  assert.ok(
+    comRejeitadas.nodes.some((n) => n.id === noAtraso.id),
+    "com showRejected true o filtro mínimo continua usando node.degree"
+  );
 });
 
 check("catálogo continua listando a entidade rejeitada no filtro Rejeitadas", () => {

@@ -99,6 +99,32 @@ export function arestaTocaEntidadeRejeitada(
   return noRejeitadoNoGrafo(nodesById.get(edge.source)) || noRejeitadoNoGrafo(nodesById.get(edge.target));
 }
 
+/**
+ * Grau de cada nó só com as ligações que o grafo mostra quando rejeitadas estão ocultas:
+ * ignora aresta rejeitada e aresta cuja origem ou destino é entidade rejeitada.
+ */
+export function grausVisiveisSemRejeitadas(
+  graph: Pick<AssembledKnowledgeGraph, "edges" | "nodesById">
+): Map<string, number> {
+  const graus = new Map<string, number>();
+  for (const edge of graph.edges) {
+    if (edge.validation_status === "rejected") continue;
+    if (arestaTocaEntidadeRejeitada(edge, graph.nodesById)) continue;
+    graus.set(edge.source, (graus.get(edge.source) || 0) + 1);
+    graus.set(edge.target, (graus.get(edge.target) || 0) + 1);
+  }
+  return graus;
+}
+
+export function grauParaFiltroDeLigacoes(
+  node: Pick<GraphNode, "id" | "degree">,
+  showRejected: boolean,
+  grausVisiveis: ReadonlyMap<string, number> | null
+): number {
+  if (showRejected || !grausVisiveis) return node.degree;
+  return grausVisiveis.get(node.id) ?? 0;
+}
+
 function toRelatedPopiSummary(popi: POPI): RelatedPopiSummary {
   return {
     id: popi.id,
@@ -1037,6 +1063,7 @@ export function projectFilteredGraph(
 
   const minimoGeral = minimoGeralDeLigacoes(filters.regrasLigacoes);
   const ocultas = filters.hiddenNodeIds ?? new Set<string>();
+  const grausVisiveis = filters.showRejected ? null : grausVisiveisSemRejeitadas(graph);
 
   // 1. Filtra nós elegíveis por secretaria, departamento e categoria
   const baseAllowedNodes = new Set<string>();
@@ -1047,7 +1074,7 @@ export function projectFilteredGraph(
     if (!filters.showRejected && noRejeitadoNoGrafo(node)) continue;
     if (!filters.entityTypes.has(node.entity_type)) continue;
     if (perspectiveEntityTypes && !perspectiveEntityTypes.has(node.entity_type)) continue;
-    if (!passaMinimoDeLigacoes(node.degree, minimoGeral)) continue;
+    if (!passaMinimoDeLigacoes(grauParaFiltroDeLigacoes(node, filters.showRejected, grausVisiveis), minimoGeral)) continue;
 
     if (
       filters.secretariaId !== "all" &&

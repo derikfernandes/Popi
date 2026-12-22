@@ -31,7 +31,12 @@ import {
   rotuloPopisDoItem,
   textoDoItemMaisConectado,
 } from "../../utils/knowledgeGraphVisual";
-import { arestaTocaEntidadeRejeitada, noRejeitadoNoGrafo } from "../../utils/knowledgeGraph";
+import {
+  arestaTocaEntidadeRejeitada,
+  grauParaFiltroDeLigacoes,
+  grausVisiveisSemRejeitadas,
+  noRejeitadoNoGrafo,
+} from "../../utils/knowledgeGraph";
 import FiltroMinimoLigacoes from "./FiltroMinimoLigacoes";
 
 interface IntelligenceFilterPanelProps {
@@ -77,16 +82,22 @@ function IntelligenceFilterPanel({
   const noOcultoPorRejeicao = (node: GraphNode) =>
     !filters.showRejected && noRejeitadoNoGrafo(node);
 
+  const grausVisiveis = useMemo(
+    () => (filters.showRejected ? null : grausVisiveisSemRejeitadas(graph)),
+    [graph, filters.showRejected]
+  );
+
   const entityCounts = useMemo(() => {
     const counts = new Map<KnowledgeEntityType, number>();
     for (const node of graph.nodes) {
       if (ocultas.has(node.id)) continue;
       if (!filters.showRejected && noRejeitadoNoGrafo(node)) continue;
-      if (!passaRegrasNaVistaDoGrafo(node.id, node.entity_type, node.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) continue;
+      const grau = grauParaFiltroDeLigacoes(node, filters.showRejected, grausVisiveis);
+      if (!passaRegrasNaVistaDoGrafo(node.id, node.entity_type, grau, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) continue;
       counts.set(node.entity_type, (counts.get(node.entity_type) || 0) + 1);
     }
     return counts;
-  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, filters.showRejected, idsNaVista, ocultas]);
+  }, [graph.nodes, filters.regrasLigacoes, filters.entityTypes, filters.showRejected, idsNaVista, ocultas, grausVisiveis]);
 
   const relationCounts = useMemo(() => {
     const counts = new Map<KnowledgeRelationType, number>();
@@ -150,7 +161,8 @@ function IntelligenceFilterPanel({
       .filter((n) => {
         if (ocultas.has(n.id)) return false;
         if (!filters.showRejected && noRejeitadoNoGrafo(n)) return false;
-        if (!passaRegrasNaVistaDoGrafo(n.id, n.entity_type, n.degree, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) return false;
+        const grau = grauParaFiltroDeLigacoes(n, filters.showRejected, grausVisiveis);
+        if (!passaRegrasNaVistaDoGrafo(n.id, n.entity_type, grau, filters.regrasLigacoes, idsNaVista, filters.entityTypes)) return false;
         const hay = [
           n.name,
           ...n.aliases,
@@ -159,7 +171,7 @@ function IntelligenceFilterPanel({
         return hay.some((h) => normalizePlainText(h).includes(q));
       })
       .slice(0, 6);
-  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, filters.showRejected, idsNaVista, ocultas]);
+  }, [graph.nodes, filters.searchQuery, filters.regrasLigacoes, filters.entityTypes, filters.showRejected, idsNaVista, ocultas, grausVisiveis]);
 
   const hideSearchMatches = useMemo<GraphNode[]>(() => {
     const q = normalizePlainText(hideSearchQuery);
