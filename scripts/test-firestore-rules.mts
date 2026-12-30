@@ -288,6 +288,27 @@ async function main() {
     );
   });
 
+  await check("T20b regravar o POPI inteiro em outro ano, mantendo year → ok", async () => {
+    const db = env.authenticatedContext("user-a").firestore();
+    await assertSucceeds(
+      setDoc(doc(db, "popis/popi-a"), {
+        ...popi("popi-a", "sec-a", "user-a", "org-a"),
+        updated_at: "2027-01-02T00:00:00.000Z",
+      })
+    );
+  });
+
+  await check("T20c edição que troca o year do POPI → negado", async () => {
+    const db = env.authenticatedContext("user-a").firestore();
+    await assertFails(
+      setDoc(doc(db, "popis/popi-a"), {
+        ...popi("popi-a", "sec-a", "user-a", "org-a"),
+        year: 2027,
+        updated_at: "2027-01-02T00:00:00.000Z",
+      })
+    );
+  });
+
   await check("T21 update secretaria muda organizacao_id → negado", async () => {
     const db = env.authenticatedContext("admin-global").firestore();
     await assertFails(

@@ -57,7 +57,7 @@ import {
   filterPopisForUser,
   isOrgAdmin,
 } from "../permissions";
-import { generateSequentialNumberAndReportNumber } from "../utils/sequentialNumber";
+import { comNumeracaoAtual, numeracaoAoSalvar } from "../utils/sequentialNumber";
 import { withOrganizacaoId } from "../utils/organizacaoId";
 import {
   buildDocumentFromGeneration,
@@ -930,33 +930,22 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
         throw new Error("Sem acesso à secretaria");
       }
 
-      const currentYear = new Date().getFullYear();
       const isNew = !selectedPopiId;
       const targetId = selectedPopiId || `popi-gen-${Date.now()}`;
       const matchedSec = secretarias.find((s) => s.id === meta.secretariaId);
       const secName = matchedSec ? matchedSec.name : "Geral";
 
-      let reportNumber = "";
-      let seqNo = 1;
-
-      if (isNew) {
-        const calc = generateSequentialNumberAndReportNumber(
-          secretarias,
-          popis,
-          meta.secretariaId,
-          currentYear
-        );
-        reportNumber = calc.reportNo;
-        seqNo = calc.seq;
-      } else {
-        const existing = popis.find((p) => p.id === targetId);
-        reportNumber = existing?.report_number || "";
-        seqNo = existing?.sequential_number || 1;
-      }
-
       const existing = !isNew
         ? popis.find((p) => p.id === targetId)
         : undefined;
+      const numeracao = numeracaoAoSalvar({
+        isNew,
+        existing,
+        secretarias,
+        popis,
+        secretariaId: meta.secretariaId,
+        anoAtual: new Date().getFullYear(),
+      });
       const creatorUid = currentUser ? currentUser.uid : "user-current";
       const creatorEmail = currentUser?.email || "";
       const creatorName =
@@ -983,9 +972,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const popiObj: POPI = withOrganizacaoId(
         {
           id: targetId,
-          report_number: reportNumber,
-          sequential_number: seqNo,
-          year: currentYear,
+          ...numeracao,
           secretaria_id: meta.secretariaId,
           secretaria_name: secName,
           title: meta.title,
@@ -1350,7 +1337,7 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       // Versões antigas podem não ter organizacao_id; preserva do POPI/secretaria/perfil.
       const restoredPopi: POPI = withOrganizacaoId(
         {
-          ...snap.popi,
+          ...comNumeracaoAtual(snap.popi, currentPopi),
           ...(currentPopi?.organizacao_id
             ? { organizacao_id: currentPopi.organizacao_id }
             : snap.popi.organizacao_id
