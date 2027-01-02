@@ -27,6 +27,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
 } from "firebase/firestore";
 
 import {
@@ -43,6 +44,7 @@ import { planejarDesfazerRenomeacao, planejarRenomeacao, renomeacaoQuePodeDesfaz
 import { desfazerFusaoNoBanco, fundirEntidadesNoBanco, previaDaFusao } from "../src/firebaseFusaoCore";
 import type { RefEntidade } from "../src/types/relacao";
 import { listOrgDocs, listPopisForOrg, listSecretariasForOrg } from "../src/orgQueries";
+import { ContadorIndisponivelError, gerarSequenciaDeCriacao, reservarSequencia } from "../src/firebaseNumeracao";
 
 const PROJECT_ID = "popi-rules-test";
 const RULES_PATH = resolve(process.cwd(), "firestore.rules");
@@ -2372,6 +2374,116 @@ async function main() {
       }, { merge: true })
     );
   });
+
+  console.log("\n== Numeração dos POPIs (counters) ==");
+
+  const semearNumeracao = (alvo: RulesTestEnvironment) =>
+    alvo.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "users/num-global"), profile("num-global", "admin"));
+      for (const uid of ["num-admin", "num-u1", "num-u2", "num-fora"]) {
+        await setDoc(doc(db, `users/${uid}`), profile(uid, "usuario"));
+      }
+      for (const orgId of ["org-num", "org-num-2"]) await setDoc(doc(db, `organizacoes/${orgId}`), org(orgId, "num-global"));
+      await setDoc(doc(db, "organizacoes/org-num/membros/num-admin"), membro("num-admin", "org-num", "admin"));
+      await setDoc(doc(db, "organizacoes/org-num/membros/num-u1"), membro("num-u1", "org-num", "usuario", ["num-sec"]));
+      await setDoc(doc(db, "organizacoes/org-num/membros/num-u2"), membro("num-u2", "org-num", "usuario", ["num-sec"]));
+      await setDoc(doc(db, "organizacoes/org-num-2/membros/num-fora"), membro("num-fora", "org-num-2", "usuario", ["num-sec-2"]));
+      await setDoc(doc(db, "secretarias/num-sec"), secretaria("num-sec", "org-num"));
+      await setDoc(doc(db, "secretarias/num-sec-2"), secretaria("num-sec-2", "org-num-2"));
+      for (const seq of [3, 5]) {
+        await setDoc(doc(db, `popis/num-${seq}`), {
+          ...popi(`num-${seq}`, "num-sec", "num-u1", "org-num"),
+          sequential_number: seq,
+        });
+      }
+    });
+  await semearNumeracao(env);
+  const numDb = (uid: string) => env.authenticatedContext(uid).firestore() as never as Firestore;
+  const pedidoNum = { organizacaoId: "org-num", secretariaId: "num-sec", ano: 2026 };
+
+  await check("NUM1 criações simultâneas recebem números diferentes, a partir do maior existente", async () => {
+    const pessoas = ["num-u1", "num-u2", "num-admin", "num-u1", "num-u2", "num-global"];
+    const numeros = await Promise.all(pessoas.map((uid) => reservarSequencia(numDb(uid), pedidoNum)));
+    const ordenados = [...numeros].sort((a, b) => a - b).join();
+    if (ordenados !== "6,7,8,9,10,11") throw new Error(`números: ${ordenados}`);
+  });
+
+  await check("NUM2 excluir o último POPI não devolve o número dele", async () => {
+    const db = numDb("num-u1");
+    const sequencia = await reservarSequencia(db, pedidoNum);
+    const ref = doc(db, "popis/num-ultimo");
+    await assertSucceeds(setDoc(ref, { ...popi("num-ultimo", "num-sec", "num-u1", "org-num"), sequential_number: sequencia }));
+    await assertSucceeds(deleteDoc(ref));
+    const seguinte = await reservarSequencia(db, pedidoNum);
+    if (seguinte !== sequencia + 1) throw new Error(`esperava ${sequencia + 1}, veio ${seguinte}`);
+  });
+
+  await check("NUM3 ano novo recomeça do 1 e número já conhecido pelo app é respeitado", async () => {
+    const db = numDb("num-u1");
+    const primeiro = await reservarSequencia(db, { ...pedidoNum, ano: 2027 });
+    const depois = await reservarSequencia(db, { ...pedidoNum, ano: 2027, maiorConhecido: 20 });
+    if (primeiro !== 1 || depois !== 21) throw new Error(`veio ${primeiro} e ${depois}`);
+  });
+
+  await check("NUM4 contador não desce, não repete, não é apagado nem listado", async () => {
+    const db = numDb("num-admin");
+    const ref = doc(db, "counters/num-sec_2026");
+    const atual = (await getDoc(ref)).data() as { last_number: number };
+    await assertFails(updateDoc(ref, { last_number: atual.last_number - 1 }));
+    await assertFails(updateDoc(ref, { last_number: atual.last_number, updated_at: "2026-02-02T00:00:00.000Z" }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(getDocs(collection(db, "counters")));
+  });
+
+  await check("NUM5 quem não acessa a secretaria não lê nem move o contador dela", async () => {
+    const db = numDb("num-fora");
+    await assertFails(getDoc(doc(db, "counters/num-sec_2026")));
+    const contador = (id: string, extra: Record<string, unknown>) => ({
+      id, organizacao_id: "org-num-2", secretaria_id: "num-sec-2", year: 2026, last_number: 1, updated_at: now, ...extra,
+    });
+    await assertFails(setDoc(doc(db, "counters/num-sec_2030"), contador("num-sec_2030", { organizacao_id: "org-num", secretaria_id: "num-sec", year: 2030 })));
+    // Secretaria alheia declarada na própria organização, e id que não corresponde à secretaria.
+    await assertFails(setDoc(doc(db, "counters/num-sec_2030"), contador("num-sec_2030", { secretaria_id: "num-sec", year: 2030 })));
+    await assertFails(setDoc(doc(db, "counters/num-sec_2030"), contador("num-sec_2030", { year: 2030 })));
+    await assertSucceeds(setDoc(doc(db, "counters/num-sec-2_2026"), contador("num-sec-2_2026", {})));
+  });
+
+  await check("NUM6 mover de organização renumera; fora disso a sequência não muda", async () => {
+    const global = numDb("num-global");
+    await assertFails(updateDoc(doc(numDb("num-u1"), "popis/num-5"), { sequential_number: 50 }));
+    await assertFails(updateDoc(doc(numDb("num-admin"), "popis/num-5"), { sequential_number: 50 }));
+    await assertFails(updateDoc(doc(global, "popis/num-5"), { sequential_number: 50 }));
+    const sequencia = await reservarSequencia(global, { organizacaoId: "org-num-2", secretariaId: "num-sec-2", ano: 2026 });
+    if (sequencia !== 2) throw new Error(`esperava 2, veio ${sequencia}`);
+    const destino = { organizacao_id: "org-num-2", secretaria_id: "num-sec-2", sequential_number: sequencia };
+    await assertFails(updateDoc(doc(numDb("num-admin"), "popis/num-5"), destino));
+    await assertFails(updateDoc(doc(global, "popis/num-5"), { ...destino, year: 2027 }));
+    await assertSucceeds(updateDoc(doc(global, "popis/num-5"), destino));
+  });
+
+  // Entre o deploy do app e a publicação das rules, `counters` ainda não está liberado.
+  const envSemContador = await initializeTestEnvironment({
+    projectId: `${PROJECT_ID}-sem-contador`,
+    firestore: {
+      rules: readFileSync(RULES_PATH, "utf8").replace("match /counters/{counterId}", "match /counters_desligado/{counterId}"),
+      host: "127.0.0.1",
+      port: 8080,
+    },
+  });
+  await envSemContador.clearFirestore();
+  await semearNumeracao(envSemContador);
+
+  await check("NUM7 sem as rules novas, criar POPI segue o maior número do banco; reservar avisa", async () => {
+    const db = envSemContador.authenticatedContext("num-u1").firestore() as never as Firestore;
+    const sequencia = await gerarSequenciaDeCriacao(db, { ...pedidoNum, maiorConhecido: 3 });
+    if (sequencia !== 6) throw new Error(`esperava 6, veio ${sequencia}`);
+    await reservarSequencia(db, pedidoNum).then(
+      () => { throw new Error("deveria recusar"); },
+      (err) => { if (!(err instanceof ContadorIndisponivelError)) throw err; }
+    );
+  });
+  await envSemContador.cleanup();
 
   await env.cleanup();
 

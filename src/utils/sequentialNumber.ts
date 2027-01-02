@@ -1,54 +1,32 @@
-import type { POPI, Secretaria } from "../types";
-
-export function generateSequentialNumberAndReportNumber(
-  secretarias: Secretaria[],
-  popis: POPI[],
-  secId: string,
-  year: number
-): { seq: number; reportNo: string } {
-  const matchedSec = secretarias.find((s) => s.id === secId);
-  const acronym = matchedSec ? matchedSec.name : "Geral";
-
-  const matchedPopis = popis.filter(
-    (p) => p.secretaria_id === secId && p.year === year
-  );
-  const maxSeq = matchedPopis.reduce(
-    (max, curr) => (curr.sequential_number > max ? curr.sequential_number : max),
-    0
-  );
-  const nextSeq = maxSeq + 1;
-
-  const formattedNum = String(nextSeq).padStart(3, "0");
-  const reportNo = `Secretaria ${acronym} - Nº ${formattedNum} - ${year}`;
-
-  return { seq: nextSeq, reportNo };
-}
+import type { POPI } from "../types";
 
 export type NumeracaoPopi = Pick<POPI, "report_number" | "sequential_number" | "year">;
 
+/** Maior sequência já usada pela secretaria no ano; 0 quando ainda não há POPI. */
+export function maiorSequencia(popis: POPI[], secretariaId: string, ano: number): number {
+  return popis
+    .filter((p) => p.secretaria_id === secretariaId && p.year === ano)
+    .reduce((maior, p) => Math.max(maior, p.sequential_number || 0), 0);
+}
+
+/** Numeração de um POPI que acabou de receber a sequência (criação ou troca de organização). */
+export function novaNumeracao(nomeSecretaria: string, sequencia: number, ano: number): NumeracaoPopi {
+  const numero = String(sequencia).padStart(3, "0");
+  return {
+    report_number: `Secretaria ${nomeSecretaria} - Nº ${numero} - ${ano}`,
+    sequential_number: sequencia,
+    year: ano,
+  };
+}
+
 /**
- * Numeração a gravar ao salvar o formulário. O ano e a sequência são definidos na criação e
- * nunca mudam: as rules recusam a edição que troca qualquer um dos dois, mesmo na virada do ano.
+ * Numeração a gravar ao editar. O ano e a sequência são definidos na criação e não mudam na
+ * edição: as rules recusam a troca de qualquer um dos dois, mesmo na virada do ano.
  */
-export function numeracaoAoSalvar(opts: {
-  isNew: boolean;
-  /** POPI em edição, como está salvo. */
-  existing: NumeracaoPopi | undefined;
-  secretarias: Secretaria[];
-  popis: POPI[];
-  secretariaId: string;
-  anoAtual: number;
-}): NumeracaoPopi {
-  const { isNew, existing, secretarias, popis, secretariaId, anoAtual } = opts;
-  if (isNew) {
-    const { seq, reportNo } = generateSequentialNumberAndReportNumber(
-      secretarias,
-      popis,
-      secretariaId,
-      anoAtual
-    );
-    return { report_number: reportNo, sequential_number: seq, year: anoAtual };
-  }
+export function numeracaoDaEdicao(
+  existing: NumeracaoPopi | undefined,
+  anoAtual: number
+): NumeracaoPopi {
   return {
     report_number: existing?.report_number || "",
     sequential_number: existing?.sequential_number || 1,

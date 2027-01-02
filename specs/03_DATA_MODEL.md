@@ -162,9 +162,12 @@ counters
 
 ## 10. counters
 
+Um documento por secretaria e ano, em `counters/{secretaria_id}_{ano}`.
+
 ```json
 {
   "id": "secretaria_uuid_2026",
+  "organizacao_id": "organizacao_uuid",
   "secretaria_id": "secretaria_uuid",
   "year": 2026,
   "last_number": 4,
@@ -172,19 +175,19 @@ counters
 }
 ```
 
+O contador só sobe. As rules recusam diminuir, repetir ou apagar.
+
 ## 11. Regra de geração do número
 
-Pseudocódigo:
+Implementada em `src/firebaseNumeracao.ts`:
 
-```javascript
-function gerarNumeroRelatorio(secretariaNome, secretariaId, ano) {
-  const counter = buscarCounter(secretariaId, ano);
-  const proximoNumero = counter.last_number + 1;
-  const numeroFormatado = String(proximoNumero).padStart(3, "0");
-  atualizarCounter(secretariaId, ano, proximoNumero);
-  return `Secretaria ${secretariaNome} - Nº ${numeroFormatado} - ${ano}`;
-}
-```
+1. Se o contador ainda não existe, ele começa depois do maior número já usado pela secretaria no ano.
+2. O próximo número é reservado em transação, antes de gravar o POPI. Duas criações simultâneas recebem números diferentes.
+3. O número de um POPI excluído não volta a ser usado. Se a gravação do POPI falhar depois da reserva, o número é pulado.
+4. Editar o POPI ou restaurar uma versão não muda ano, sequência nem número.
+5. Mover o POPI para outra organização (só admin global) gera um número novo na secretaria de destino, no mesmo ano.
+
+Formato: `Secretaria [NOME] - Nº [000] - [ANO]`.
 
 ## 12. Regras de versionamento
 

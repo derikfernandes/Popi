@@ -162,6 +162,7 @@ export interface POPIVersion {
 
 export interface Counter {
   id: string; // `${secretaria_id}_${year}`
+  organizacao_id: string;
   secretaria_id: string;
   year: number;
   last_number: number;

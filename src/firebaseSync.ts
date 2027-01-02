@@ -16,6 +16,13 @@ import {
   MembroOrganizacao,
 } from './types';
 import { handleFirestoreError, OperationType } from './firebaseErrors';
+import {
+  gerarSequenciaDeCriacao,
+  reservarSequencia,
+  type PedidoDeSequencia,
+} from './firebaseNumeracao';
+import { belongsToOrganizacao } from './utils/orgIsolation';
+import { novaNumeracao } from './utils/sequentialNumber';
 import { DEFAULT_PROMPTS } from './constants/defaultPrompts';
 import { listPopisForOrg, listSecretariasForOrg, type OrgQueryOptions } from './orgQueries';
 import {
@@ -211,6 +218,11 @@ export async function loadSecretariasFromFirestore(
 }
 
 // --- POPI MASTER ---
+/** Próximo número da secretaria no ano, para um POPI novo. */
+export function gerarSequenciaPopi(pedido: PedidoDeSequencia): Promise<number> {
+  return gerarSequenciaDeCriacao(db, pedido);
+}
+
 export async function savePOPIToFirestore(popi: POPI): Promise<void> {
   const path = `popis/${popi.id}`;
   try {
@@ -268,6 +280,7 @@ export async function loadPOPIByIdFromFirestore(
 /**
  * Move um POPI para outra organização (só admin global nas rules).
  * Atualiza secretaria + organizacao_id e, se existir, `popi_intelligence`.
+ * O POPI recebe um número novo na secretaria de destino, no mesmo ano.
  * Documentos kg_* antigos ficam órfãos da org origem — próxima análise regenera.
  */
 export async function movePopiToOrganizacao(params: {
@@ -289,8 +302,21 @@ export async function movePopiToOrganizacao(params: {
     throw new Error('POPI não encontrado.');
   }
 
+  const numeracao = belongsToOrganizacao(existing.organizacao_id, targetOrganizacaoId)
+    ? {}
+    : novaNumeracao(
+        targetSecretaria.name,
+        await reservarSequencia(db, {
+          organizacaoId: targetOrganizacaoId,
+          secretariaId: targetSecretaria.id,
+          ano: existing.year,
+        }),
+        existing.year
+      );
+
   const updated: POPI = {
     ...existing,
+    ...numeracao,
     organizacao_id: targetOrganizacaoId,
     secretaria_id: targetSecretaria.id,
     secretaria_name: targetSecretaria.name,
@@ -331,6 +357,7 @@ export async function movePopiToOrganizacao(params: {
       await updateDoc(intelRef, {
         organizacao_id: targetOrganizacaoId,
         secretaria_id: targetSecretaria.id,
+        report_number: updated.report_number,
       });
     }
 

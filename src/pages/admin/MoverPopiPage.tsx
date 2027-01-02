@@ -123,7 +123,7 @@ export default function MoverPopiPage() {
       setMessage(
         `POPI "${moved.title}" movido para ${
           orgs.find((o) => o.id === targetOrgId)?.nome || targetOrgId
-        } / ${selectedSec.name}.`
+        } / ${selectedSec.name}. Novo número: ${moved.report_number}.`
       );
       setPopis((prev) => prev.filter((p) => p.id !== moved.id));
       setPopiId("");
@@ -155,8 +155,10 @@ export default function MoverPopiPage() {
           </h2>
           <p className="text-sm text-slate-500">
             Só admin global. A secretaria de destino deve pertencer à org
-            destino. Extrações kg_* antigas não migram — rode o Intelligence de
-            novo depois.
+            destino. O POPI recebe um número novo na secretaria de destino, no
+            mesmo ano; o texto já gerado continua com o número antigo e precisa
+            ser editado. Extrações kg_* antigas não migram — rode o Intelligence
+            de novo depois.
           </p>
         </div>
         <button

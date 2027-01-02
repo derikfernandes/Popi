@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
-import { comNumeracaoAtual, numeracaoAoSalvar } from "./sequentialNumber.ts";
-import type { POPI, Secretaria } from "../types";
+import {
+  comNumeracaoAtual,
+  maiorSequencia,
+  novaNumeracao,
+  numeracaoDaEdicao,
+} from "./sequentialNumber.ts";
+import type { POPI } from "../types";
 
 const agora = "2026-05-10T12:00:00.000Z";
-
-const secretarias: Secretaria[] = ["Saúde", "Gestão"].map((name, i) => ({
-  id: `sec-${i + 1}`,
-  name,
-  official_name: name,
-  acronym: name.slice(0, 2),
-  active: true,
-  created_at: agora,
-  updated_at: agora,
-  organizacao_id: "org-a",
-}));
 
 function popi(id: string, seq: number, year: number, secretariaId = "sec-1"): POPI {
   return {
@@ -40,34 +34,26 @@ function popi(id: string, seq: number, year: number, secretariaId = "sec-1"): PO
 }
 
 const de2026 = popi("popi-1", 7, 2026);
-const popis = [popi("popi-0", 6, 2026), de2026];
-const base = { secretarias, popis, secretariaId: "sec-1" };
 
 // Editar em 2027 um POPI de 2026 mantém ano, sequência e número (as rules recusam a troca).
-assert.deepEqual(
-  numeracaoAoSalvar({ ...base, isNew: false, existing: de2026, anoAtual: 2027 }),
-  { report_number: "Secretaria Saúde - Nº 007 - 2026", sequential_number: 7, year: 2026 }
-);
+assert.deepEqual(numeracaoDaEdicao(de2026, 2027), {
+  report_number: "Secretaria Saúde - Nº 007 - 2026",
+  sequential_number: 7,
+  year: 2026,
+});
 
-// Trocar a secretaria na edição também não renumera.
-assert.deepEqual(
-  numeracaoAoSalvar({ ...base, secretariaId: "sec-2", isNew: false, existing: de2026, anoAtual: 2027 }),
-  { report_number: "Secretaria Saúde - Nº 007 - 2026", sequential_number: 7, year: 2026 }
-);
+// A maior sequência é por secretaria e ano, e não depende da ordem da lista.
+const popis = [de2026, popi("popi-0", 6, 2026), popi("popi-2", 40, 2025), popi("popi-3", 12, 2026, "sec-2")];
+assert.equal(maiorSequencia(popis, "sec-1", 2026), 7);
+assert.equal(maiorSequencia(popis, "sec-2", 2026), 12);
+assert.equal(maiorSequencia(popis, "sec-1", 2027), 0);
 
-// Criar no mesmo ano continua a sequência; em ano novo ou em outra secretaria, recomeça do 001.
-assert.deepEqual(
-  numeracaoAoSalvar({ ...base, isNew: true, existing: undefined, anoAtual: 2026 }),
-  { report_number: "Secretaria Saúde - Nº 008 - 2026", sequential_number: 8, year: 2026 }
-);
-assert.deepEqual(
-  numeracaoAoSalvar({ ...base, isNew: true, existing: undefined, anoAtual: 2027 }),
-  { report_number: "Secretaria Saúde - Nº 001 - 2027", sequential_number: 1, year: 2027 }
-);
-assert.deepEqual(
-  numeracaoAoSalvar({ ...base, secretariaId: "sec-2", isNew: true, existing: undefined, anoAtual: 2026 }),
-  { report_number: "Secretaria Gestão - Nº 001 - 2026", sequential_number: 1, year: 2026 }
-);
+assert.deepEqual(novaNumeracao("Gestão", 1, 2027), {
+  report_number: "Secretaria Gestão - Nº 001 - 2027",
+  sequential_number: 1,
+  year: 2027,
+});
+assert.equal(novaNumeracao("Gestão", 1234, 2027).report_number, "Secretaria Gestão - Nº 1234 - 2027");
 
 // Restaurar uma versão gravada com o ano errado volta o conteúdo, mas mantém a numeração atual.
 const snapshotComAnoErrado = { ...de2026, title: "Título antigo", year: 2027 };

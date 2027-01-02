@@ -49,6 +49,7 @@ Below are the 12 exploitation vectors targeted by the system:
 28. **T38–T39**: Admin de org não edita prompts globais nem membros de outra org.
 29. **T27_PENDING_NO_ORG**: Usuário pendente não lê organizações.
 30. **T40**: Subcoleções (`inputs`) seguem a organização do POPI pai.
+31. **NUM1–NUM7**: Numeração (`counters`) sem número repetido em criações simultâneas; o contador só sobe, não é apagado e só é acessado por quem acessa a secretaria; a sequência do POPI só muda quando o admin global troca a organização.
 
 Rodar: `npm run test:rules` (requer Java + emulador Firestore).
 

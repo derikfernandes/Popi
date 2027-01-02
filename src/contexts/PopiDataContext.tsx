@@ -28,6 +28,7 @@ import {
   saveSecretariaToFirestore,
   loadSecretariasFromFirestore,
   savePOPIToFirestore,
+  gerarSequenciaPopi,
   loadPOPIsFromFirestore,
   deletePOPIFromFirestore,
   purgeOrphanPopiTreesFromFirestore,
@@ -57,7 +58,12 @@ import {
   filterPopisForUser,
   isOrgAdmin,
 } from "../permissions";
-import { comNumeracaoAtual, numeracaoAoSalvar } from "../utils/sequentialNumber";
+import {
+  comNumeracaoAtual,
+  maiorSequencia,
+  novaNumeracao,
+  numeracaoDaEdicao,
+} from "../utils/sequentialNumber";
 import { withOrganizacaoId } from "../utils/organizacaoId";
 import {
   buildDocumentFromGeneration,
@@ -938,14 +944,6 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       const existing = !isNew
         ? popis.find((p) => p.id === targetId)
         : undefined;
-      const numeracao = numeracaoAoSalvar({
-        isNew,
-        existing,
-        secretarias,
-        popis,
-        secretariaId: meta.secretariaId,
-        anoAtual: new Date().getFullYear(),
-      });
       const creatorUid = currentUser ? currentUser.uid : "user-current";
       const creatorEmail = currentUser?.email || "";
       const creatorName =
@@ -966,6 +964,28 @@ export function PopiDataProvider({ children }: { children: ReactNode }) {
       ) {
         setCloudError("Este POPI pertence a outra organização.");
         throw new Error("POPI de outra organização");
+      }
+
+      const anoAtual = new Date().getFullYear();
+      let numeracao = numeracaoDaEdicao(existing, anoAtual);
+      if (isNew) {
+        const maiorConhecido = maiorSequencia(popis, meta.secretariaId, anoAtual);
+        try {
+          const sequencia = currentUser
+            ? await gerarSequenciaPopi({
+                organizacaoId: activeOrgId,
+                secretariaId: meta.secretariaId,
+                ano: anoAtual,
+                maiorConhecido,
+              })
+            : maiorConhecido + 1;
+          numeracao = novaNumeracao(secName, sequencia, anoAtual);
+        } catch (err) {
+          setCloudError(
+            "Não foi possível gerar o número do POPI, e ele não foi salvo. Verifique a conexão e tente de novo."
+          );
+          throw err;
+        }
       }
 
       // Garante organizacao_id no write (legado resolve para a org ativa / perfil).

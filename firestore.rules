@@ -651,6 +651,27 @@ service cloud.firestore {
       return orgImutavel() || isGlobalAdmin();
     }
 
+    /** A sequência só muda quando o admin global leva o POPI para outra organização. */
+    function sequenciaImutavelOuTrocaDeOrg() {
+      return request.resource.data.sequential_number == resource.data.sequential_number
+        || (!orgImutavel() && isGlobalAdmin());
+    }
+
+    function podeGravarContador(counterId, data) {
+      return isActiveUser()
+        && data.keys().hasOnly(['id', 'organizacao_id', 'secretaria_id', 'year', 'last_number', 'updated_at'])
+        && data.id == counterId
+        && data.organizacao_id is string
+        && data.secretaria_id is string
+        && data.year is number
+        && counterId == data.secretaria_id + '_' + string(int(data.year))
+        && data.last_number is number
+        && data.last_number >= 1
+        && data.updated_at is string && data.updated_at.size() <= 40
+        && canAccessSecretariaIn(data.organizacao_id, data.secretaria_id)
+        && secretariaDaOrg(data.secretaria_id, data.organizacao_id);
+    }
+
     function isValidOrganizacao(data) {
       return data.id is string && data.id.size() <= 128
           && data.nome is string && data.nome.size() <= 256
@@ -938,6 +959,20 @@ service cloud.firestore {
     // 3. POPI Master Documents — isolados por organização
     // Legado sem organizacao_id conta como Prefeitura SJC.
     // list: admin da org consulta por organizacao_id; usuário inclui secretaria_id.
+    // Numeração dos POPIs: um contador por secretaria e ano. Só sobe, para que um
+    // número já entregue não volte a ser usado.
+    match /counters/{counterId} {
+      allow get: if isActiveUser()
+        && (resource == null
+            || canAccessSecretariaIn(resource.data.organizacao_id, resource.data.secretaria_id));
+      allow list: if false;
+      allow create: if podeGravarContador(counterId, request.resource.data);
+      allow update: if podeGravarContador(counterId, request.resource.data)
+        && request.resource.data.organizacao_id == resource.data.organizacao_id
+        && request.resource.data.last_number > resource.data.last_number;
+      allow delete: if false;
+    }
+
     match /popis/{popiId} {
       allow get: if canAccessSecretariaIn(
         docOrgId(resource.data),
@@ -966,7 +1001,7 @@ service cloud.firestore {
       allow update: if isActiveUser()
         && isValidPOPI(request.resource.data)
         && request.resource.data.created_at == resource.data.created_at
-        && request.resource.data.sequential_number == resource.data.sequential_number
+        && sequenciaImutavelOuTrocaDeOrg()
         && request.resource.data.year == resource.data.year
         && request.resource.data.id == resource.data.id
         && orgImutavelOuAdminGlobal()

@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { useNavigate, useParams } from "../router";
 import { ROUTES } from "../constants/routes";
 import { usePopiData } from "../contexts/PopiDataContext";
@@ -24,6 +24,8 @@ export default function PopiFormPage() {
   } = usePopiData();
 
   const selectedPopiId = popiId ?? null;
+  // Evita que um segundo clique em salvar crie outro POPI enquanto o primeiro é gravado.
+  const salvandoRef = useRef(false);
   const importReviewInfo = selectedPopiId
     ? readImportReviewInfo(selectedPopiId)
     : null;
@@ -71,9 +73,15 @@ export default function PopiFormPage() {
           }
         }}
         onSave={async (formInputs, meta) => {
-          const id = await handleSavePOPIForm(formInputs, meta, selectedPopiId);
-          clearImportReviewInfo(id);
-          navigate(ROUTES.mapeamentoPopi(id));
+          if (salvandoRef.current) return;
+          salvandoRef.current = true;
+          try {
+            const id = await handleSavePOPIForm(formInputs, meta, selectedPopiId);
+            clearImportReviewInfo(id);
+            navigate(ROUTES.mapeamentoPopi(id));
+          } finally {
+            salvandoRef.current = false;
+          }
         }}
         popiId={selectedPopiId || undefined}
         activePopi={activePopi}
